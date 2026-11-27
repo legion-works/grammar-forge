@@ -25,7 +25,11 @@ test.each<[string, string, string, string]>([
     ["aws", "Key: ", "AKIA" + "ABCD01234567EFGH", "."],
     ["aws", "Key: ", "ASIA" + "ABCD01234567EFGH", "."],
     ["jwt", "Key: ", "eyJabc.ZGVm.signature", "."],
-    ["bearer", "Authorization: Bearer ", "xY123_+/-=", "; next"],
+    ["bearer", "Authorization: Bearer ", "xY123_+/-" + "abcdefgh=", "; next"],
+    ["bearer", "Bearer ", "mixedCaseLettersOnly", "; next"],
+    ["bearer", "Bearer ", "lowercasevalue123", "; next"],
+    ["basic", "authorization: BASIC ", Buffer.from("demo:example").toString("base64"), "; next"],
+    ["gitlab", "Key: ", "glpat-" + "AbCdEfGhIjK12_4567890", "."],
     ["password", "password" + "=", "fake!value", " next"],
     ["password", "--password" + "=", "fake!value", " next"],
     ["password", "--password" + " \t", "fake!value", " next"],
@@ -48,7 +52,7 @@ test.each<[string, string, string, string]>([
 
 test("sorts ranges and keeps the first shape when matches overlap", () => {
     const prefix = "Bearer ";
-    const providerKey = "sk-" + "abcD12_-";
+    const providerKey = "sk-" + "abcD12_-abcdefgh";
     const separator = ", then ";
     const awsKey = "AKIA" + "ABCD01234567EFGH";
     const secondStart = prefix.length + providerKey.length + separator.length;
@@ -68,6 +72,12 @@ test.each([
     "The UUID is 550e8400-e29b-41d4-a716-446655440000.",
     "Open https://example.test/path?q=1 for the guide.",
     "Use sk-learn for this example.",
+    "The bearer of bad news arrived early.",
+    "Bearer of bad news arrived early.",
+    "Bearer counterrevolutionaries arrived early.",
+    "The string bearer mixedCaseLettersOnly is an example.",
+    "An incomplete token is " + "glpat-" + "abcDE01234567890123" + ".",
+    "Say Basic dXNlcjpwYXNz in this example.",
     "Read the file at /usr/local/share/project-v2/readme.md.",
     "const apiKey = getKey()",
     "The marker is a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1.",
