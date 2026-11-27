@@ -32,4 +32,15 @@ describe('isLocalBridgeUrl', () => {
         expect(isLocalBridgeUrl('data:text/html,x')).toBe(false)
         expect(isLocalBridgeUrl('ws://127.0.0.1:8000')).toBe(false)
     })
+
+    it.each([
+        ['http://127.1.2.3:8000', true],
+        ['http://[::1]:8000', true],
+        ['http://localhost:8000', true],
+        ['https://192.168.1.5', false],
+        ['https://127.0.0.1.example.test', false],
+        ['ftp://localhost', false],
+    ] as const)('checks strict loopback scope for %s', (url, expected) => {
+        expect(isLocalBridgeUrl(url, 'loopback')).toBe(expected)
+    })
 })

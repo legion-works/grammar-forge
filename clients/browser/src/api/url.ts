@@ -1,4 +1,4 @@
-export function isLocalBridgeUrl(raw: string): boolean {
+export function isLocalBridgeUrl(raw: string, scope: 'local' | 'loopback' = 'local'): boolean {
     let u: URL
     try {
         u = new URL(raw)
@@ -23,6 +23,7 @@ export function isLocalBridgeUrl(raw: string): boolean {
     if (oct.some((o) => o > 255)) return false
     const [a, b] = oct
     if (a === 127) return true
+    if (scope === 'loopback') return false
     if (a === 10) return true
     if (a === 192 && b === 168) return true
     if (a === 172 && b >= 16 && b <= 31) return true
