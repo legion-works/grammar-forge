@@ -1,0 +1,133 @@
+import { EventEmitter } from "node:events";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as setupModule from "./oc2-setup";
+import { createDetailsPanelController } from "./details-panel-view";
+import * as statusModule from "./oc2-status";
+
+vi.mock("@opentui/solid", async () => {
+    const { createRenderEffect } = await import("solid-js/dist/solid.js") as typeof import("solid-js");
+    return {
+        createElement: (tag: string) => ({ tag, text: "", props: new Map() }),
+        effect: createRenderEffect,
+        setProp: (node: { props: Map<string, unknown> }, key: string, value: unknown) => node.props.set(key, value),
+        insert: (node: { text: string }, read: () => string) => createRenderEffect(() => { node.text = read(); }),
+    };
+});
+vi.mock("solid-js", () => import("solid-js/dist/solid.js"));
+
+function host(version = "2.3.2", options: unknown = {}, renderer: object = Object.assign(new EventEmitter(), { currentFocusedEditor: null })) {
+    const show = vi.fn();
+    const removeSlot = vi.fn();
+    const slot = vi.fn(() => removeSlot);
+    const layer = vi.fn<(create: () => { enabled?: boolean | (() => boolean); commands?: readonly { id?: string }[] }) => void>();
+    return { app: { version }, options, renderer, ui: { toast: { show }, slot }, keymap: { layer } };
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("OpenCode 2 setup", () => {
+    it.each(["2.3.2", "2.4.2"])("allows %s and claims only prompt.footer.status", (version) => {
+        const context = host(version);
+        expect(setupModule).toHaveProperty("setupOc2");
+        const cleanup = setupModule.setupOc2(context);
+        expect(context.ui.toast.show).not.toHaveBeenCalled();
+        expect(context.ui.slot).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ append: "prompt.footer.status" }));
+        cleanup?.();
+    });
+
+    it("shows one toast and stops on untested versions unless explicitly overridden", () => {
+        const refused = host("2.5.0", { allowUntestedHostVersion: "true" });
+        expect(setupModule.setupOc2(refused)).toBeUndefined();
+        expect(refused.ui.toast.show).toHaveBeenCalledTimes(1);
+        expect(refused.ui.slot).not.toHaveBeenCalled();
+        expect(refused.keymap.layer).not.toHaveBeenCalled();
+        const overridden = host("2.5.0", { allowUntestedHostVersion: true });
+        setupModule.setupOc2(overridden)?.();
+        expect(overridden.ui.toast.show).not.toHaveBeenCalled();
+        expect(overridden.ui.slot).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(["currentFocusedEditor", "editBuffer.on", "extmarks.registerType", "setSelection", "insertText"])(
+        "shows one toast and stops if %s is missing", (name) => {
+            vi.spyOn(console, "error").mockImplementation(() => undefined);
+            const renderer = new EventEmitter();
+            const candidate: Record<string, unknown> = {
+                getClipboardText() {}, editBuffer: new EventEmitter(),
+                extmarks: { registerType() {}, getTypeId: () => 1 }, setSelection() {}, insertText() {}, deleteSelection() {},
+            };
+            if (name !== "currentFocusedEditor") {
+                if (name === "editBuffer.on") candidate.editBuffer = {};
+                else if (name === "extmarks.registerType") candidate.extmarks = {};
+                else delete candidate[name];
+                Object.assign(renderer, { currentFocusedEditor: candidate });
+            }
+            const context = host("2.3.2", {}, renderer);
+            expect(setupModule.setupOc2(context)).toBeUndefined();
+            expect(context.ui.toast.show).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: expect.stringContaining(name) }));
+            expect(context.ui.slot).not.toHaveBeenCalled();
+            expect(context.keymap.layer).not.toHaveBeenCalled();
+            expect(renderer.eventNames()).toEqual([]);
+        },
+    );
+
+    it("unregisters the slot and listeners, permanently disables keys, and never registers rephrase or completion", () => {
+        const renderer = Object.assign(new EventEmitter(), { currentFocusedEditor: null });
+        const context = host("2.3.2", { rephraseHotkey: "ctrl+r", completionEnabled: true }, renderer);
+        const cleanup = setupModule.setupOc2(context);
+        const layers = context.keymap.layer.mock.calls.map(([read]) => read());
+        expect(layers.flatMap((layer) => layer.commands?.map(({ id }) => id))).toEqual(expect.arrayContaining([
+            "grammarforge.applyAll", "grammarforge.review.next", "grammarforge.review.prev", "grammarforge.details.apply",
+        ]));
+        expect(layers.flatMap((layer) => layer.commands?.map(({ id }) => id)).join()).not.toMatch(/rephrase|completion/);
+        expect(renderer.listenerCount("focused_editor")).toBe(1);
+        cleanup?.();
+        cleanup?.();
+        expect(renderer.eventNames()).toEqual([]);
+        expect(context.ui.slot.mock.results[0]?.value).toHaveBeenCalledTimes(1);
+        for (const layer of layers) expect(typeof layer.enabled === "function" && layer.enabled()).toBe(false);
+    });
+
+    it("validates fields and refuses non-loopback URLs including LAN addresses unless opted in", () => {
+        expect(setupModule.resolveOc2Options({
+            bridgeUrl: "http://", realtimeDelayMs: -1, allowRemoteBridge: 1, applyAllHotkey: " ",
+            cycleNextHotkey: " Alt+N ", cyclePrevHotkey: ["a"], nextIssueHotkey: 5, prevIssueHotkey: "ALT+P",
+            completionEnabled: true,
+        })).toMatchObject({
+            bridgeUrl: "http://127.0.0.1:8000", realtimeDelayMs: 500, allowRemoteBridge: false,
+            applyAllHotkey: "ctrl+.", cycleNextHotkey: "alt+n", cyclePrevHotkey: "ctrl+p",
+            nextIssueHotkey: "ctrl+g", prevIssueHotkey: "alt+p", completionEnabled: false,
+        });
+        const refused = host("2.3.2", { bridgeUrl: "http://192.168.1.5:8000" });
+        expect(setupModule.setupOc2(refused)).toBeUndefined();
+        expect(refused.ui.toast.show).toHaveBeenCalledTimes(1);
+        expect(refused.ui.slot).not.toHaveBeenCalled();
+        const remote = host("2.3.2", { bridgeUrl: "https://bridge.example", allowRemoteBridge: true });
+        setupModule.setupOc2(remote)?.();
+        expect(remote.ui.toast.show).not.toHaveBeenCalled();
+        expect(remote.ui.slot).toHaveBeenCalledTimes(1);
+    });
+
+    it("renders a status update and a pinned replacement through a mounted slot", async () => {
+        expect(statusModule).toHaveProperty("renderStatusSlot");
+        const { createRoot, createSignal } = await import("solid-js");
+        const controller = createDetailsPanelController();
+        const { node, setBridge, dispose } = createRoot((dispose) => {
+            const [bridge, setBridge] = createSignal<"checking" | "ready">("checking");
+            const node = statusModule.renderStatusSlot(controller, bridge, () => undefined) as unknown as { text: string };
+            return { node, setBridge, dispose };
+        });
+        try {
+            expect(node.text).toBe("GrammarForge: checking…");
+            controller.setStatusText("1 issue");
+            setBridge("ready");
+            expect(node.text).toBe("1 issue · bridge ready");
+            controller.setView({
+                kind: "suggestion", item: { category: "grammar", original: "go", replacement: "goes" },
+                index: 0, total: 1, displayStart: 3, cycleNextKey: "ctrl+n", cyclePrevKey: "ctrl+p",
+            });
+            expect(node.text).toContain("goes · return apply");
+        } finally {
+            dispose();
+        }
+    });
+});

@@ -1,0 +1,159 @@
+import { createSignal } from "solid-js";
+import { createComposerAdapter } from "./composer-adapter";
+import { logDebug } from "./debug";
+import { createDetailsPanelController } from "./details-panel-view";
+import { renderStatusSlot, type BridgeState } from "./oc2-status";
+import type { TuiApi } from "./opencode-types";
+import { resolveSettings, startOrchestrator } from "./orchestrator";
+
+type ToastVariant = "info" | "success" | "warning" | "error";
+type HostLayer = {
+    priority?: number;
+    enabled?: () => boolean;
+    commands: Array<{ id: string; title?: string; bind: string | false; run: () => void | false }>;
+};
+
+export interface Oc2Context {
+    app: { version: string };
+    options: unknown;
+    renderer: unknown;
+    theme?: { text: { muted: unknown } };
+    keymap: { layer(factory: () => HostLayer): void; shortcuts?(id: string): readonly string[] };
+    ui: {
+        toast: { show(options: { message: string; variant: ToastVariant }): void };
+        slot(claim: { append: "prompt.footer.status"; render(input: { mode: "normal" | "shell" }): unknown }): () => void;
+    };
+}
+
+const supportedVersions = new Set(["2.3.2", "2.4.2"]);
+const defaultBridge = "http://127.0.0.1:8000";
+const hotkeyFields = [
+    "applyAllHotkey", "cycleNextHotkey", "cyclePrevHotkey", "nextIssueHotkey", "prevIssueHotkey",
+] as const;
+
+function bridgeUrl(value: unknown): string {
+    if (typeof value === "string") {
+        try {
+            const url = new URL(value);
+            if ((url.protocol === "https:" || url.protocol === "http:") &&
+                !url.username && !url.password && !url.search && !url.hash) {
+                return url.href.replace(/\/+$/, "");
+            }
+        } catch { /* Use the default for an invalid URL. */ }
+    }
+    return defaultBridge;
+}
+
+function loopback(value: string): boolean {
+    const host = new URL(value).hostname;
+    return host === "localhost" || host === "[::1]" || host.startsWith("127.") && /^127(?:\.\d+){3}$/.test(host);
+}
+
+export function resolveOc2Options(options: unknown) {
+    const raw = options && typeof options === "object" && !Array.isArray(options)
+        ? options as Record<string, unknown> : {};
+    const delay = raw.realtimeDelayMs;
+    const valid: Record<string, unknown> = {
+        bridgeUrl: bridgeUrl(raw.bridgeUrl),
+        allowRemoteBridge: raw.allowRemoteBridge === true,
+        realtimeDelayMs: typeof delay === "number" && Number.isSafeInteger(delay) && delay >= 0 && delay <= 2_147_483_647
+            ? delay : undefined,
+    };
+    for (const key of hotkeyFields) {
+        const value = raw[key];
+        if (typeof value === "string" && !/\p{Cc}/u.test(value)) valid[key] = value;
+    }
+    return { ...resolveSettings(valid), allowUntestedHostVersion: raw.allowUntestedHostVersion === true };
+}
+
+export function setupOc2(context: Oc2Context): (() => void) | undefined {
+    const disposers = new Set<() => void>();
+    let stopped = false;
+    const cleanup = () => {
+        if (stopped) return;
+        stopped = true;
+        for (const dispose of [...disposers].reverse()) {
+            try { dispose(); } catch { logDebug("OC2 cleanup failed"); }
+        }
+        disposers.clear();
+    };
+    const stopWithToast = (reason: string) => {
+        if (stopped) return;
+        cleanup();
+        try { context.ui.toast.show({ message: `GrammarForge disabled: ${reason}`, variant: "warning" }); }
+        catch { logDebug("OC2 warning toast failed"); }
+    };
+    try {
+        const settings = resolveOc2Options(context.options);
+        if (!supportedVersions.has(context.app.version) && !settings.allowUntestedHostVersion) {
+            stopWithToast(`untested OpenCode version ${context.app.version}`);
+            return;
+        }
+        if (!settings.allowRemoteBridge && !loopback(settings.bridgeUrl)) {
+            stopWithToast("the bridge URL must be loopback unless allowRemoteBridge is true");
+            return;
+        }
+
+        const adapter = createComposerAdapter(context.renderer, stopWithToast);
+        if (stopped) return;
+        disposers.add(adapter.dispose);
+        const controller = createDetailsPanelController();
+        disposers.add(controller.dispose);
+        const [bridge, setBridge] = createSignal<BridgeState>("idle");
+
+        const api: TuiApi = {
+            prompt: adapter.prompt,
+            theme: { syntax: adapter.syntax },
+            lifecycle: { onDispose: (dispose) => {
+                disposers.add(dispose);
+                return () => { disposers.delete(dispose); };
+            } },
+            ui: { toast: ({ message, variant }) => {
+                context.ui.toast.show({
+                    message, variant: variant === "success" || variant === "warning" || variant === "error" ? variant : "info",
+                });
+            } },
+            keymap: { registerLayer(layer) {
+                const enabled = () => !stopped && active && Boolean(adapter.prompt.ref()) && (layer.enabled?.() ?? true);
+                const commands = (layer.commands ?? []).flatMap(({ name, title, run }) => {
+                    if (name.startsWith("grammarforge.rephrase") || name.startsWith("grammarforge.completion")) return [];
+                    return [{
+                        id: name, title, bind: layer.bindings?.find(({ cmd }) => cmd === name)?.key ?? false as const,
+                        run(): void | false {
+                            try {
+                                if (!enabled()) return false;
+                                run();
+                            } catch {
+                                stopWithToast("a key handler failed");
+                                return false;
+                            }
+                        },
+                    }];
+                });
+                if (commands.length === 0) return () => undefined;
+                let active = true;
+                // OpenCode owns removal. Disable immediately if this adapter stops first.
+                context.keymap.layer(() => ({ priority: layer.priority, enabled, commands }));
+                return () => { active = false; };
+            } },
+        };
+        disposers.add(startOrchestrator(api, { ...settings, completionEnabled: false }, {
+            panelRenderer: () => controller,
+            onBridgeState: setBridge,
+            // A loopback endpoint must not redirect a prompt to a different host.
+            fetch: (url, init) => fetch(url, { ...init, redirect: "error" }),
+        }));
+        disposers.add(context.ui.slot({
+            append: "prompt.footer.status",
+            render: ({ mode }) => mode === "normal" ? renderStatusSlot(
+                controller, bridge, () => context.theme?.text.muted,
+                () => context.keymap.shortcuts?.("grammarforge.details.apply")[0] ?? "return",
+            ) : null,
+        }));
+        logDebug("OC2 plugin ready", { version: context.app.version });
+        return cleanup;
+    } catch {
+        stopWithToast("setup failed");
+        return;
+    }
+}
