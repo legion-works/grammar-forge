@@ -16,7 +16,7 @@
 // All state transitions call GF_TUI_DEBUG=1 file logging (see
 // src/debug.ts) for live-smoke instrumentation.
 
-import { BridgeClient, type SignalEvent } from "@/api/client";
+import { BridgeClient, type BridgeFetch, type SignalEvent } from "@/api/client";
 import { verifyByteSpan } from "@/api/offset";
 import { buildRenderableItems, isSpanStillValid, type RenderableItem } from "@/lib/pipeline";
 import { createSignalQueue } from "@/signal/queue";
@@ -36,7 +36,7 @@ import {
     bunSegmentWidth,
 } from "./display-width";
 import { collectPartRanges, overlapsAnyRange, type DisplaySpan } from "./part-filter";
-import { maskPastePlaceholders } from "./paste-mask";
+import { maskPasteRanges } from "./paste-mask";
 import { maskSecretShapes } from "./secret-mask";
 import { hitTestEndInclusive } from "./hit-test";
 import { createDetailsState, type DetailsState } from "./details-state";
@@ -309,6 +309,8 @@ export interface OrchestratorDeps {
     /** Ghost text render controller — Path A self-render, wired by
      *  tui-entry.tsx. Path B swaps to promptRef.ghostText at one call-site. */
     ghostRenderer?: GhostRenderer;
+    fetch?: BridgeFetch;
+    onBridgeState?: (state: "checking" | "ready" | "unavailable") => void;
 }
 
 /** Minimal shape of the item the panel needs to build its view-model.
@@ -345,7 +347,7 @@ export function startOrchestrator(
 
     const settings = resolveSettings(options);
     const displayWidthOf = makeDisplayWidth(bunSegmentWidth);
-    const client = new BridgeClient(settings.bridgeUrl, settings.allowRemoteBridge);
+    const client = new BridgeClient(settings.bridgeUrl, settings.allowRemoteBridge, deps?.fetch);
     const signalQueue = createSignalQueue({ send: (events) => client.signal(events) });
     const correctFn = deps?.correct ?? ((req: CorrectRequest) => client.correct(req));
     const rephraseFn = deps?.rephrase ?? ((req: RephraseRequest) => client.rephrase(req));
@@ -463,6 +465,7 @@ export function startOrchestrator(
     };
 
     const runCheck = async (ref: PromptRef): Promise<void> => {
+        if (api.prompt?.ref() !== ref) return;
         const text = ref.text;
         logDebug("check start", { textLength: text.length, seq: state.checkSeq + 1 });
         if (text === "") {
@@ -486,15 +489,14 @@ export function startOrchestrator(
             logDebug("check skipped (text unchanged since last check)", {});
             return;
         }
-        // Mask paste placeholders so the bridge sees neutral whitespace instead
-        // of placeholder tokens like "[Pasted ~5 lines]". Equal-length replacement
-        // preserves all downstream offsets — no remapping needed. ONLY bridgeText
-        // is sent to the bridge; everything else (stale guard, buildRenderableItems,
-        // display spans, decorations) uses the original `text`.
-        const parts = ref.current?.parts ?? [];
-        const pasteMaskedText = maskPastePlaceholders(text, parts);
+        // The bridge gets spaces in place of the masked text. UTF-16 offsets stay the same.
+        // UTF-8 byte offsets can change, so remap them on the response path.
+        const snapshot = ref.current;
+        if (api.prompt?.ref() !== ref) return;
+        const parts = snapshot?.parts ?? [];
+        const { text: pasteMaskedText, ranges: pasteRanges } = maskPasteRanges(text, parts);
         if (pasteMaskedText.length !== text.length) {
-            // Invariant: maskPastePlaceholders must return equal-length output.
+            // Invariant: maskPasteRanges must return equal-length output.
             // This branch should never be reached; it is a defensive assertion.
             // P0-2 FIX: FAIL CLOSED. Sending `text` (the original, UNMASKED
             // buffer) here would defeat the entire point of masking — a paste
@@ -515,8 +517,10 @@ export function startOrchestrator(
             });
         }
         const { text: bridgeText, ranges: secretRanges } = maskSecretShapes(pasteMaskedText);
+        const maskedRanges = [...pasteRanges, ...secretRanges];
         const seq = ++state.checkSeq;
         try {
+            deps?.onBridgeState?.("checking");
             const res = await correctFn({
                 text: bridgeText,
                 source: SIGNAL_SOURCE,
@@ -540,11 +544,11 @@ export function startOrchestrator(
                 logDebug("check dropped (text drifted)", {});
                 return;
             }
-            const suggestions = secretRanges.length > 0 && Array.isArray(res.suggestions)
+            const suggestions = maskedRanges.length > 0 && Array.isArray(res.suggestions)
                 ? res.suggestions.flatMap((suggestion) => {
                     const span = verifyByteSpan(bridgeText, suggestion.span);
-                    if (!span || overlapsAnyRange(span, secretRanges)) return [];
-                    if (span.start === span.end && secretRanges.some(({ start, end }) => start <= span.start && span.start < end)) {
+                    if (!span || overlapsAnyRange(span, maskedRanges)) return [];
+                    if (span.start === span.end && maskedRanges.some(({ start, end }) => start <= span.start && span.start < end)) {
                         return [];
                     }
                     // Spaces can change UTF-8 byte offsets but not code-unit offsets.
@@ -567,6 +571,7 @@ export function startOrchestrator(
                 suggestionCount: res.suggestions?.length ?? 0,
                 itemCount: builtItems.length,
                 items: builtItems.map((it) => ({
+                    model: it.model,
                     category: it.category,
                     original: it.original,
                     replacement: it.replacements?.[0],
@@ -575,6 +580,7 @@ export function startOrchestrator(
                 })),
             });
             renderDecorations(ref, state.items);
+            deps?.onBridgeState?.("ready");
             pushStatusLine();
             // Identity-swap detection (secondary): if items.count is the
             // same as before but the pinned item's (hlStart, hlEnd,
@@ -585,6 +591,9 @@ export function startOrchestrator(
             // also gets a "signature" snapshot for the identity check.
             detailsState.itemsChanged(state.items.length, state.items.map(snapshotOfItem));
         } catch (e) {
+            if (seq === state.checkSeq && api.prompt?.ref() === ref && ref.text === text) {
+                deps?.onBridgeState?.("unavailable");
+            }
             // Bridge unreachable / errored: silent idle, retry on the next change.
             logDebug("check errored", {
                 message: e instanceof Error ? e.message : String(e),
@@ -749,7 +758,7 @@ export function startOrchestrator(
                 displayWidthOf,
             );
             const replacement = item.replacements[0] ?? "";
-            live.replaceRange(ds.start, ds.end, replacement);
+            if (live.replaceRange(ds.start, ds.end, replacement, item.original) === false) continue;
             if (typeof item.id === "number") {
                 const ev: SignalEvent = {
                     id: item.id,
@@ -1362,7 +1371,7 @@ export function startOrchestrator(
                 { start: item.cuStart, end: item.cuEnd },
                 displayWidthOf,
             );
-            ref.replaceRange(displaySpan.start, displaySpan.end, replacement);
+            if (ref.replaceRange(displaySpan.start, displaySpan.end, replacement, item.original) === false) return;
             if (typeof item.id === "number") {
                 const ev: SignalEvent = {
                     id: item.id,
@@ -1737,6 +1746,7 @@ export function startOrchestrator(
     }
 
     return (): void => {
+        state.checkSeq++;
         if (state.debounceTimer !== null) {
             clearTimeout(state.debounceTimer);
             state.debounceTimer = null;

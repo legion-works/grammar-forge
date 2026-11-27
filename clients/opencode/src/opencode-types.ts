@@ -10,6 +10,7 @@ export interface PromptPartSourceText {
 
 export interface PromptPart {
     type: string;
+    displayRange?: { start: number; end: number };
     // Mirrors the real TuiPromptInfo part union (packages/plugin/src/tui.ts):
     //   - TextPart (extended): source?.text?.{start,end,value}
     //   - AgentPart:           source?.{start,end,value}     (no .text nesting)
@@ -64,7 +65,7 @@ export interface PromptRef {
      */
     offsetToScreen?(offset: number): { x: number; y: number } | null;
     getTextRange(startOffset: number, endOffset: number): string;
-    replaceRange(startOffset: number, endOffset: number, replacement: string): void;
+    replaceRange(startOffset: number, endOffset: number, replacement: string, expected?: string): void | boolean;
     readonly extmarks: PromptExtmarks;
     focus(): void;
 }

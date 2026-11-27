@@ -1,0 +1,356 @@
+import { logDebug } from "./debug";
+import type { PromptApi, PromptExtmarks, PromptInfo, PromptPart, PromptRef, SyntaxStyleApi } from "./opencode-types";
+
+type Listener = () => void;
+type Frame = () => Promise<void>;
+type MarkOptions = Parameters<PromptExtmarks["create"]>[0];
+type HostMark = MarkOptions & { id: number };
+type Style = Parameters<SyntaxStyleApi["registerStyle"]>[1];
+
+interface Editor {
+    readonly plainText: string;
+    readonly isDestroyed?: boolean;
+    readonly editBuffer: {
+        on(event: string, listener: Listener): void;
+        off(event: string, listener: Listener): void;
+        cellOffsetToStringIndex?(offset: number): number;
+    };
+    readonly extmarks: Omit<PromptExtmarks, "getAllForTypeId"> & {
+        getTypeId(name: string): number | null;
+        getAllForTypeId(typeId: number): HostMark[];
+    };
+    readonly syntaxStyle?: SyntaxStyleApi | null;
+    cursorOffset: number;
+    getTextRange(start: number, end: number): string;
+    setSelection(start: number, end: number): void;
+    insertText(text: string): void;
+    deleteSelection(): void;
+    focus(): void;
+}
+
+interface Renderer {
+    readonly currentFocusedEditor: unknown;
+    on(event: "focused_editor", listener: (current: unknown, previous: unknown) => void): void;
+    off(event: "focused_editor", listener: (current: unknown, previous: unknown) => void): void;
+    setFrameCallback?(callback: Frame): void;
+    removeFrameCallback?(callback: Frame): void;
+}
+
+interface Decoration {
+    hostId?: number;
+    options: MarkOptions;
+}
+
+const issueType = "grammarforge-issue";
+const promptPartType = "prompt-part";
+
+function composerCandidate(value: unknown): value is Editor {
+    return typeof value === "object" && value !== null &&
+        Object.hasOwn(value, "getClipboardText") &&
+        typeof (value as { getClipboardText?: unknown }).getClipboardText === "function";
+}
+
+function missingEditorMember(editor: Editor): string | undefined {
+    if (typeof editor.editBuffer?.on !== "function") return "editBuffer.on";
+    if (typeof editor.extmarks?.registerType !== "function") return "extmarks.registerType";
+    if (typeof editor.setSelection !== "function") return "setSelection";
+    if (typeof editor.insertText !== "function") return "insertText";
+    if (typeof editor.extmarks.getTypeId !== "function") return "extmarks.getTypeId";
+    if (typeof editor.editBuffer.off !== "function") return "editBuffer.off";
+    if (typeof editor.deleteSelection !== "function") return "deleteSelection";
+    return undefined;
+}
+
+function readPrompt(editor: Editor, partTypeId: number): PromptInfo {
+    const input = editor.plainText;
+    const parts: PromptPart[] = [];
+    for (const mark of editor.extmarks.getAllForTypeId(partTypeId)) {
+        if (!mark.virtual) continue;
+        const value = editor.getTextRange(mark.start, mark.end);
+        const prefix = editor.getTextRange(0, mark.start);
+        const nativeStart = editor.editBuffer.cellOffsetToStringIndex?.(mark.start);
+        const nativeEnd = editor.editBuffer.cellOffsetToStringIndex?.(mark.end);
+        const start = nativeStart === prefix.length ? nativeStart : prefix.length;
+        const end = nativeEnd === start + value.length ? nativeEnd : start + value.length;
+        if (!value || !input.startsWith(prefix + value)) throw new Error("Invalid prompt-part range");
+        parts.push({ type: "text", source: { text: { start, end, value } }, displayRange: mark });
+    }
+    return { input, parts };
+}
+
+export function createComposerAdapter(host: unknown, onFailure: (reason: string) => void) {
+    const renderer = host as Renderer;
+    const changes = new Set<Listener>();
+    const cursors = new Set<Listener>();
+    const styleDefinitions = new Map<string, { id: number; style: Style }>();
+    const hostStyleIds = new WeakMap<SyntaxStyleApi, Map<number, number>>();
+    let nextStyleId = 0;
+    let stopped = false;
+    let frameRegistered = false;
+    let focusRegistered = false;
+    let attached: ReturnType<typeof attach> | undefined;
+    let focusQueued = false;
+
+    function report(operation: string): void {
+        // Host errors can contain prompt text. Log only the operation name.
+        console.error(`GrammarForge: ${operation}`);
+        logDebug("OC2 adapter failure", { operation });
+    }
+
+    function release(operation: string, action: () => void): void {
+        try { action(); } catch { report(operation); }
+    }
+
+    function detach(): void {
+        const previous = attached;
+        attached = undefined;
+        previous?.dispose();
+    }
+
+    function dispose(): void {
+        if (stopped) return;
+        stopped = true;
+        if (focusRegistered) release("remove focus listener", () => renderer.off("focused_editor", focusChanged));
+        if (frameRegistered) release("remove frame callback", () => renderer.removeFrameCallback?.(frame));
+        detach();
+        changes.clear();
+        cursors.clear();
+    }
+
+    function fail(reason: string): void {
+        if (stopped) return;
+        report(reason);
+        dispose();
+        release("report adapter failure", () => onFailure(reason));
+    }
+
+    function guarded<T>(operation: string, fallback: T, action: () => T): T {
+        try { return action(); } catch { fail(operation); return fallback; }
+    }
+
+    function attach(editor: Editor, partTypeId: number) {
+        const marks = new Map<number, Decoration>();
+        let nextMarkId = 0;
+        let typeId: number | undefined;
+        let markedText = editor.plainText;
+        let previousStyle = editor.syntaxStyle;
+        let queued = false;
+        let contentPending = false;
+        let cursorPending = false;
+        const alive = () => attached?.ref === ref && !editor.isDestroyed;
+        const focused = () => alive() && renderer.currentFocusedEditor === editor;
+        const ownMarks = () => typeId === undefined ? [] : editor.extmarks.getAllForTypeId(typeId);
+
+        const paint = (decoration: Decoration): void => {
+            const style = editor.syntaxStyle;
+            if (!style || typeId === undefined) return;
+            const id = decoration.options.styleId;
+            let ids = hostStyleIds.get(style);
+            if (!ids) hostStyleIds.set(style, ids = new Map());
+            let styleId = id === undefined ? undefined : ids.get(id);
+            if (id !== undefined && styleId === undefined) {
+                const definition = [...styleDefinitions].find(([, entry]) => entry.id === id);
+                if (!definition) return;
+                styleId = style.registerStyle(definition[0], definition[1].style);
+                ids.set(id, styleId);
+            }
+            decoration.hostId = editor.extmarks.create({ ...decoration.options, typeId, styleId, virtual: false });
+        };
+
+        const reconcile = (): void => {
+            if (!alive() || marks.size === 0) return;
+            const text = editor.plainText;
+            const style = editor.syntaxStyle;
+            const live = new Map(ownMarks().map((mark) => [mark.id, mark]));
+            for (const [id, decoration] of marks) {
+                const mark = decoration.hostId === undefined ? undefined : live.get(decoration.hostId);
+                // Keep the offsets from the host. Use saved offsets only if the text is the same.
+                if (mark) {
+                    live.delete(mark.id);
+                    decoration.options = { ...decoration.options, start: mark.start, end: mark.end };
+                } else if (text !== markedText) {
+                    marks.delete(id);
+                    continue;
+                }
+                if (!mark || style !== previousStyle) {
+                    if (mark) editor.extmarks.delete(mark.id);
+                    decoration.hostId = undefined;
+                    paint(decoration);
+                }
+            }
+            for (const id of live.keys()) editor.extmarks.delete(id);
+            markedText = text;
+            previousStyle = style;
+        };
+
+        const observe = (content: boolean, cursor: boolean): void => {
+            contentPending ||= content;
+            cursorPending ||= cursor;
+            if (queued) return;
+            queued = true;
+            // One replacement can cause two events before the host completes the edit.
+            queueMicrotask(() => guarded("read composer changes", undefined, () => {
+                queued = false;
+                const content = contentPending;
+                const cursor = cursorPending;
+                contentPending = cursorPending = false;
+                if (!focused()) return;
+                reconcile();
+                if (content) for (const callback of changes) callback();
+                if (cursor) for (const callback of cursors) callback();
+            }));
+        };
+        const content = () => observe(true, false);
+        const cursor = () => observe(false, true);
+
+        const ref: PromptRef = {
+            get text() { return guarded("read composer text", "", () => alive() ? editor.plainText : ""); },
+            get current() {
+                return guarded<PromptInfo>("read composer parts", { input: "", parts: [] }, () =>
+                    alive() ? readPrompt(editor, partTypeId) : { input: "", parts: [] });
+            },
+            get cursorOffset() { return guarded("read composer cursor", 0, () => alive() ? editor.cursorOffset : 0); },
+            getTextRange: (start, end) => guarded("read composer range", "", () =>
+                alive() ? editor.getTextRange(start, end) : ""),
+            replaceRange: (start, end, replacement, expected) => guarded("edit composer range", false, () => {
+                if (!focused() || expected === undefined || !Number.isSafeInteger(start) ||
+                    !Number.isSafeInteger(end) || start < 0 || end < start ||
+                    editor.getTextRange(start, end) !== expected) return false;
+                const before = editor.getTextRange(0, start);
+                if (!editor.plainText.startsWith(before + expected)) return false;
+                if (start === end && editor.editBuffer.cellOffsetToStringIndex &&
+                    editor.editBuffer.cellOffsetToStringIndex(start) !== before.length) return false;
+                const beforeMarks = editor.extmarks.getAllForTypeId(partTypeId);
+                if (beforeMarks.some((mark) => mark.start < end && mark.end > start)) return false;
+                if (start === end) editor.cursorOffset = start;
+                else editor.setSelection(start, end);
+                if (replacement) editor.insertText(replacement);
+                else if (start !== end) editor.deleteSelection();
+                logDebug("OC2 range edit", {
+                    before: beforeMarks.map(({ id, start, end, styleId }) => ({ id, start, end, styleId })),
+                    after: editor.extmarks.getAllForTypeId(partTypeId)
+                        .map(({ id, start, end, styleId }) => ({ id, start, end, styleId })),
+                });
+                return true;
+            }),
+            setCursorOffset: (offset) => guarded("move composer cursor", undefined, () => {
+                if (focused()) editor.cursorOffset = offset;
+            }),
+            focus: () => guarded("focus composer", undefined, () => { if (alive()) editor.focus(); }),
+            extmarks: {
+                registerType: () => guarded("register issue mark type", -1, () => {
+                    if (!alive()) return -1;
+                    typeId ??= editor.extmarks.getTypeId(issueType) ?? editor.extmarks.registerType(issueType);
+                    return typeId;
+                }),
+                create: (options) => guarded("create issue mark", -1, () => {
+                    if (!alive() || typeId === undefined || options.typeId !== typeId) return -1;
+                    markedText = editor.plainText;
+                    const id = ++nextMarkId;
+                    const decoration = { options };
+                    marks.set(id, decoration);
+                    paint(decoration);
+                    return id;
+                }),
+                getAllForTypeId: (id) => guarded("read issue marks", [], () =>
+                    id === typeId && alive()
+                        ? [...marks].map(([id, { options: { start, end } }]) => ({ id, start, end }))
+                        : []),
+                delete: (id) => guarded("delete issue mark", false, () => {
+                    const decoration = marks.get(id);
+                    if (!decoration) return false;
+                    marks.delete(id);
+                    if (alive() && ownMarks().some((mark) => mark.id === decoration.hostId)) {
+                        editor.extmarks.delete(decoration.hostId!);
+                    }
+                    return true;
+                }),
+            },
+        };
+        return {
+            editor, ref, focused, reconcile, observe,
+            listen() {
+                editor.editBuffer.on("content-changed", content);
+                editor.editBuffer.on("cursor-changed", cursor);
+            },
+            dispose() {
+                release("remove content listener", () => editor.editBuffer.off("content-changed", content));
+                release("remove cursor listener", () => editor.editBuffer.off("cursor-changed", cursor));
+                release("remove issue marks", () => {
+                    if (!editor.isDestroyed) for (const mark of ownMarks()) editor.extmarks.delete(mark.id);
+                });
+                marks.clear();
+            },
+        };
+    }
+
+    function activate(): void {
+        if (stopped) return;
+        if (attached?.editor.isDestroyed) detach();
+        const candidate = renderer.currentFocusedEditor;
+        if (!composerCandidate(candidate) || candidate.isDestroyed) return;
+        const missing = missingEditorMember(candidate);
+        if (missing) return fail(`missing ${missing}`);
+        const partTypeId = candidate.extmarks.getTypeId(promptPartType);
+        if (partTypeId == null) return;
+        if (candidate !== attached?.editor) {
+            detach();
+            attached = attach(candidate, partTypeId);
+            attached.listen();
+            logDebug("OC2 composer attached");
+        }
+        attached?.observe(true, true);
+    }
+
+    function focusChanged(): void {
+        if (focusQueued) return;
+        focusQueued = true;
+        queueMicrotask(() => guarded("follow composer focus", undefined, () => {
+            focusQueued = false;
+            activate();
+        }));
+    }
+
+    async function frame(): Promise<void> {
+        guarded("reconcile issue marks", undefined, () => {
+            if (attached?.editor.isDestroyed) detach();
+            else attached?.reconcile();
+        });
+    }
+
+    const subscribe = (listeners: Set<Listener>, callback: Listener) => {
+        if (!stopped) listeners.add(callback);
+        return () => { listeners.delete(callback); };
+    };
+    const prompt: PromptApi = {
+        ref: () => guarded("find focused composer", undefined as PromptRef | undefined, () =>
+            attached?.focused() ? attached.ref : undefined),
+        onChange: (callback) => subscribe(changes, callback),
+        onCursorChange: (callback) => subscribe(cursors, callback),
+    };
+    // Keep stable style IDs for the orchestrator when OpenCode replaces its syntaxStyle.
+    const syntax: SyntaxStyleApi = {
+        registerStyle(name, style) {
+            const id = styleDefinitions.get(name)?.id ?? ++nextStyleId;
+            styleDefinitions.set(name, { id, style });
+            return id;
+        },
+        getStyleId: (name) => styleDefinitions.get(name)?.id ?? null,
+    };
+
+    guarded("set up composer adapter", undefined, () => {
+        if (!renderer || !("currentFocusedEditor" in renderer)) return fail("missing currentFocusedEditor");
+        if (typeof renderer.on !== "function" || typeof renderer.off !== "function") {
+            return fail("missing renderer focus events");
+        }
+        focusRegistered = true;
+        renderer.on("focused_editor", focusChanged);
+        // A theme switch or mark-only clear can occur without a buffer event.
+        if (renderer.setFrameCallback && renderer.removeFrameCallback) {
+            frameRegistered = true;
+            renderer.setFrameCallback(frame);
+        }
+        activate();
+    });
+    return { prompt, syntax: () => syntax, dispose };
+}

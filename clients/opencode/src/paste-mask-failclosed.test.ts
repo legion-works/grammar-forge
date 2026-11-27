@@ -16,7 +16,7 @@ vi.mock("./paste-mask", () => ({
     // Deliberately broken: returns a SHORTER string than the input, simulating
     // the pre-fix code-point/code-unit misalignment bug (or any future
     // regression that reintroduces a length mismatch).
-    maskPastePlaceholders: (text: string) => text.slice(0, Math.max(0, text.length - 1)),
+    maskPasteRanges: (text: string) => ({ text: text.slice(0, Math.max(0, text.length - 1)), ranges: [] }),
 }));
 
 import { startOrchestrator, type OrchestratorDeps } from "./orchestrator";

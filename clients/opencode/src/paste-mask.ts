@@ -38,7 +38,12 @@ import type { PromptPart } from "./opencode-types";
  * The returned string is ALWAYS the same length as `text`.
  */
 export function maskPastePlaceholders(text: string, parts: ReadonlyArray<PromptPart>): string {
-    if (parts.length === 0 || text.length === 0) return text;
+    return maskPasteRanges(text, parts).text;
+}
+
+export function maskPasteRanges(text: string, parts: ReadonlyArray<PromptPart>) {
+    const ranges: Array<{ start: number; end: number }> = [];
+    if (parts.length === 0 || text.length === 0) return { text, ranges };
 
     // Work on a char array so we can do in-place range fills efficiently.
     // We only allocate if at least one part actually needs masking.
@@ -63,6 +68,7 @@ export function maskPastePlaceholders(text: string, parts: ReadonlyArray<PromptP
 
         // Self-verify: are start/end UTF-16 code-unit offsets into text?
         if (text.slice(start, end) === value) {
+            ranges.push({ start, end });
             // Offsets are code-unit — mask [start, end) directly.
             for (let i = start; i < end; i++) {
                 chars[i] = " ";
@@ -72,6 +78,7 @@ export function maskPastePlaceholders(text: string, parts: ReadonlyArray<PromptP
             // Replace ALL occurrences (there should be exactly one, but be safe).
             let pos = text.indexOf(value);
             while (pos !== -1) {
+                ranges.push({ start: pos, end: pos + value.length });
                 for (let i = pos; i < pos + value.length; i++) {
                     chars[i] = " ";
                 }
@@ -81,6 +88,5 @@ export function maskPastePlaceholders(text: string, parts: ReadonlyArray<PromptP
         }
     }
 
-    if (chars === null) return text;
-    return chars.join("");
+    return { text: chars === null ? text : chars.join(""), ranges };
 }

@@ -11,6 +11,10 @@ export interface DisplaySpan {
 export function collectPartRanges(parts: readonly PromptPart[]): DisplaySpan[] {
     const ranges: DisplaySpan[] = [];
     for (const part of parts) {
+        if (part.displayRange) {
+            ranges.push(part.displayRange);
+            continue;
+        }
         const source = part.source;
         if (!source) continue;
         // Prefer source.text.{start,end} (TextPart-extended, FilePart);

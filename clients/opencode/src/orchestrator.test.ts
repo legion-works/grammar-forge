@@ -1483,27 +1483,30 @@ describe("startOrchestrator", () => {
         stop();
     });
 
-    test("runCheck sends masked secrets and drops overlapping suggestions at bridge byte offsets", async () => {
-        const before = "😀 漢字 password" + "=";
-        const secret = "秘密🔒";
+    test.each(["secret", "paste part"])("runCheck masks a %s and drops overlapping suggestions at bridge byte offsets", async (kind) => {
+        const before = kind === "secret" ? "😀 漢字 password" + "=" : "😀 漢字 ";
+        const maskedValue = "秘密🔒";
         const after = " We has an issue";
-        const text = before + secret + after;
-        const masked = before + " ".repeat(secret.length) + after;
-        const secretByteStart = Buffer.byteLength(before);
+        const text = before + maskedValue + after;
+        const masked = before + " ".repeat(maskedValue.length) + after;
+        const maskedByteStart = Buffer.byteLength(before);
         const keptByteStart = Buffer.byteLength(masked.slice(0, masked.indexOf("has")));
         const correct = vi.fn<NonNullable<OrchestratorDeps["correct"]>>(async (req) => ({
             original: req.text,
             score: 90,
             suggestions: [
-                { span: { start: secretByteStart - 1, end: secretByteStart + 1 }, replacement: "", model: "harper" },
-                { span: { start: secretByteStart + 2, end: secretByteStart + 2 }, replacement: "x", model: "harper" },
+                { span: { start: maskedByteStart - 1, end: maskedByteStart + 1 }, replacement: "", model: "harper" },
+                { span: { start: maskedByteStart + 2, end: maskedByteStart + 2 }, replacement: "x", model: "harper" },
                 { span: { start: keptByteStart, end: keptByteStart + 3 }, replacement: "have", model: "harper" },
             ],
         }));
         const replaceRange = vi.fn();
         const ref = {
             text,
-            current: { input: text, parts: [] },
+            current: { input: text, parts: kind === "secret" ? [] : [{
+                type: "text",
+                source: { text: { start: before.length, end: before.length + maskedValue.length, value: maskedValue } },
+            }] },
             cursorOffset: 0,
             extmarks: {
                 registerType: () => 1,
