@@ -31,9 +31,9 @@ describe("resolveSettings", () => {
         const s = resolveSettings(undefined);
         expect(s.bridgeUrl).toBe("http://localhost:8000");
         expect(s.realtimeDelayMs).toBe(500);
-        expect(s.applyAllHotkey).toBe("ctrl+.");
-        expect(s.cycleNextHotkey).toBe("ctrl+n");
-        expect(s.cyclePrevHotkey).toBe("ctrl+p");
+        expect(s.applyAllHotkey).toBe("alt+;");
+        expect(s.cycleNextHotkey).toBe("alt+n");
+        expect(s.cyclePrevHotkey).toBe("alt+p");
         expect(s.allowRemoteBridge).toBe(false);
     });
     test("honors valid overrides and strips trailing slash", () => {
@@ -52,16 +52,16 @@ describe("resolveSettings", () => {
         expect(s.cyclePrevHotkey).toBe("[");
         expect(s.allowRemoteBridge).toBe(true);
     });
-    test("cycle defaults are ctrl+n / ctrl+p (not / and .)", () => {
+    test("cycle defaults use Alt+N and Alt+P", () => {
         const s = resolveSettings({});
-        expect(s.cycleNextHotkey).toBe("ctrl+n");
-        expect(s.cyclePrevHotkey).toBe("ctrl+p");
+        expect(s.cycleNextHotkey).toBe("alt+n");
+        expect(s.cyclePrevHotkey).toBe("alt+p");
     });
 
-    test("nextIssueHotkey / prevIssueHotkey settings (default ctrl+g / ctrl+shift+g)", () => {
+    test("issue navigation defaults to Alt+J and Alt+K", () => {
         const s = resolveSettings({});
-        expect(s.nextIssueHotkey).toBe("ctrl+g");
-        expect(s.prevIssueHotkey).toBe("ctrl+shift+g");
+        expect(s.nextIssueHotkey).toBe("alt+j");
+        expect(s.prevIssueHotkey).toBe("alt+k");
     });
     test("nextIssueHotkey / prevIssueHotkey are rebindable", () => {
         const s = resolveSettings({ nextIssueHotkey: "ctrl+n", prevIssueHotkey: "ctrl+p" });
@@ -80,9 +80,9 @@ describe("resolveSettings", () => {
         });
         expect(s.bridgeUrl).toBe("http://localhost:8000");
         expect(s.realtimeDelayMs).toBe(500);
-        expect(s.applyAllHotkey).toBe("ctrl+.");
-        expect(s.cycleNextHotkey).toBe("ctrl+n");
-        expect(s.cyclePrevHotkey).toBe("ctrl+p");
+        expect(s.applyAllHotkey).toBe("alt+;");
+        expect(s.cycleNextHotkey).toBe("alt+n");
+        expect(s.cyclePrevHotkey).toBe("alt+p");
         expect(s.allowRemoteBridge).toBe(false);
     });
 
@@ -759,11 +759,10 @@ describe("startOrchestrator", () => {
         // No pin → enabled() reports false (bindings don't fire).
         expect(detailsLayer!.enabled!()).toBe(false);
         const detailsKeys = (detailsLayer?.bindings ?? []).map((b) => b.key);
-        expect(detailsKeys).toContain("alt+return");
+        expect(detailsKeys).toContain("alt+.");
         expect(detailsKeys).toContain("alt+x");
-        // Cycle keys are now ctrl+n/ctrl+p (not "/"/".").
-        expect(detailsKeys).toContain("ctrl+n");
-        expect(detailsKeys).toContain("ctrl+p");
+        expect(detailsKeys).toContain("alt+n");
+        expect(detailsKeys).toContain("alt+p");
         expect(detailsKeys).not.toContain("/");
         expect(detailsKeys).not.toContain(".");
         expect(detailsKeys.filter((key) => ["return", "escape", "x"].includes(key))).toEqual([]);
@@ -771,7 +770,7 @@ describe("startOrchestrator", () => {
             (l.commands ?? []).some((c) => c.name === "grammarforge.applyAll"),
         );
         const applyAllKeys = (applyAllLayer?.bindings ?? []).map((b) => b.key);
-        expect(applyAllKeys).toContain("ctrl+.");
+        expect(applyAllKeys).toContain("alt+;");
         stop();
     });
 
@@ -851,7 +850,7 @@ describe("startOrchestrator", () => {
         stop();
     });
 
-    test("alt+return: applies, dismisses the details card, and schedules a new check", async () => {
+    test("alt+.: applies, dismisses the details card, and schedules a new check", async () => {
         // After applying a pinned suggestion,
         // the details card must dismiss (pinnedIndex → null), stale
         // underlines must be cleared (activeExtmarkIds empty), and
@@ -947,7 +946,7 @@ describe("startOrchestrator", () => {
         onCursorChangeCb();
 
         // Invoke the command associated with the default modified apply binding.
-        const applyFn = bindings.get("alt+return");
+        const applyFn = bindings.get("alt+.");
         expect(applyFn).toBeDefined();
         applyFn!();
 
@@ -1156,7 +1155,7 @@ describe("startOrchestrator", () => {
 
         expect(extmarkCounter).toBeGreaterThanOrEqual(1);
 
-        // Invoke applyAll (ctrl+. handler).
+        // Invoke the apply-all handler.
         const applyAllFn = commandHandlers.get("grammarforge.applyAll");
         expect(applyAllFn).toBeDefined();
         applyAllFn!();
@@ -1338,9 +1337,9 @@ describe("startOrchestrator", () => {
         stop();
     });
 
-    test("cycle bindings: details layer uses ctrl+n for cycleNext and ctrl+p for cyclePrev (not './')", () => {
+    test("cycle bindings: details layer uses Alt+N and Alt+P", () => {
         // Regression guard: after the rebind, the details layer must bind
-        // "ctrl+n" → cycleNext and "ctrl+p" → cyclePrev. "/" and "." must NOT appear.
+        // Plain slash and period must not appear.
         const layers: Array<{
             priority?: number;
             enabled?: () => boolean;
@@ -1394,8 +1393,8 @@ describe("startOrchestrator", () => {
         const cycleNextBinding = bindings.find((b) => b.cmd === "grammarforge.details.cycleNext");
         const cyclePrevBinding = bindings.find((b) => b.cmd === "grammarforge.details.cyclePrev");
 
-        expect(cycleNextBinding?.key).toBe("ctrl+n");
-        expect(cyclePrevBinding?.key).toBe("ctrl+p");
+        expect(cycleNextBinding?.key).toBe("alt+n");
+        expect(cyclePrevBinding?.key).toBe("alt+p");
 
         // "/", "." must not appear as binding keys.
         const allKeys = bindings.map((b) => b.key);

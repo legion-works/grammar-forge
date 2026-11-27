@@ -2,6 +2,8 @@ import { catchError, createSignal } from "solid-js";
 import { isLocalBridgeUrl } from "@/api/url";
 import { createComposerAdapter } from "./composer-adapter";
 import { logDebug } from "./debug";
+import { composerHotkeyDefaults } from "./hotkey-defaults";
+import { hostKeybinds } from "./host-keybinds.generated";
 import { createDetailsPanelController } from "./details-panel-view";
 import { renderStatusSlot, type BridgeState } from "./oc2-status";
 import type { TuiApi } from "./opencode-types";
@@ -28,10 +30,14 @@ export interface Oc2Context {
 
 const supportedVersions = new Set(["2.3.2", "2.4.2"]);
 const defaultBridge = "http://127.0.0.1:8000";
-const hotkeyFields = [
-    "applyAllHotkey", "cycleNextHotkey", "cyclePrevHotkey", "nextIssueHotkey", "prevIssueHotkey",
-    "applyPinnedHotkey", "ignorePinnedHotkey",
-] as const;
+const hotkeyFields = Object.keys(composerHotkeyDefaults);
+
+function normalizeKeybind(binding: string): string {
+    const parts = binding.split("+");
+    const key = parts.pop();
+    return [...new Set(parts.map((modifier) => modifier === "meta" ? "alt" : modifier))]
+        .sort().concat(key === "enter" ? "return" : key === "esc" ? "escape" : key ?? "").join("+");
+}
 
 function bridgeUrl(value: unknown): string {
     if (typeof value === "string") {
@@ -46,7 +52,7 @@ function bridgeUrl(value: unknown): string {
     return defaultBridge;
 }
 
-export function resolveOc2Options(options: unknown) {
+export function resolveOc2Options(options: unknown, version?: string) {
     const raw = options && typeof options === "object" && !Array.isArray(options)
         ? options as Record<string, unknown> : {};
     const delay = raw.realtimeDelayMs;
@@ -56,12 +62,17 @@ export function resolveOc2Options(options: unknown) {
         realtimeDelayMs: typeof delay === "number" && Number.isSafeInteger(delay) && delay >= 0 && delay <= 2_147_483_647
             ? delay : undefined,
     };
+    const reserved = new Set((version && Object.hasOwn(hostKeybinds, version) ? hostKeybinds[version] : [])?.map(normalizeKeybind));
     for (const key of hotkeyFields) {
         const value = raw[key];
         if (typeof value !== "string") continue;
         const binding = value.trim().toLowerCase();
         if (/^(?:shift\+)*(?:ctrl|alt|meta|super)\+(?:(?:ctrl|alt|shift|meta|super)\+)*[^\p{Cc}\s+,]+$/u.test(binding)) {
-            valid[key] = binding;
+            if (reserved.has(normalizeKeybind(binding))) {
+                console.warn(`GrammarForge: ${key} conflicts with an OpenCode ${version} key. Using the default.`);
+            } else {
+                valid[key] = binding;
+            }
         }
     }
     return { ...resolveSettings(valid), allowUntestedHostVersion: raw.allowUntestedHostVersion === true };
@@ -85,7 +96,7 @@ export function setupOc2(context: Oc2Context): (() => void) | undefined {
         catch { logDebug("OC2 warning toast failed"); }
     };
     try {
-        const settings = resolveOc2Options(context.options);
+        const settings = resolveOc2Options(context.options, context.app.version);
         if (!supportedVersions.has(context.app.version) && !settings.allowUntestedHostVersion) {
             stopWithToast(`untested OpenCode version ${context.app.version}`);
             return;
@@ -126,6 +137,7 @@ export function setupOc2(context: Oc2Context): (() => void) | undefined {
                         run(): void | false {
                             try {
                                 if (!enabled()) return false;
+                                logDebug("OC2 hotkey", { command: name, binding: bind });
                                 run();
                             } catch {
                                 stopWithToast("a key handler failed");

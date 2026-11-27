@@ -69,22 +69,22 @@ describe("buildDetailsViewModel — bordered card shape", () => {
     });
     test("hints line lists all four bindings with ⏎ glyph (explicit keys)", () => {
         const vm = buildDetailsViewModel(item(), 0, 1, "/", ".");
-        expect(vm.hints).toBe("alt+return apply · alt+x ignore · / . cycle");
+        expect(vm.hints).toBe("alt+. apply · alt+x ignore · / . cycle");
     });
     test("hints line defaults to '/ . cycle' when no keys are passed", () => {
         const vm = buildDetailsViewModel(item(), 0, 1);
-        expect(vm.hints).toBe("alt+return apply · alt+x ignore · / . cycle");
+        expect(vm.hints).toBe("alt+. apply · alt+x ignore · alt+n alt+p cycle");
     });
     test("hints line derives from the actual bound cycle keys (no n/p drift)", () => {
         // Pass a custom set of cycle keys and confirm the hint matches.
         const vm = buildDetailsViewModel(item(), 0, 1, "]", "[");
-        expect(vm.hints).toBe("alt+return apply · alt+x ignore · ] [ cycle");
+        expect(vm.hints).toBe("alt+. apply · alt+x ignore · ] [ cycle");
         // Must never contain the stale n/p shorthand.
         expect(vm.hints).not.toMatch(/n\/p/);
     });
     test("hints line never contains the legacy n/p cycle text", () => {
         const vmDefault = buildDetailsViewModel(item(), 0, 1);
-        const vmExplicit = buildDetailsViewModel(item(), 0, 1, "/", ".");
+        const vmExplicit = buildDetailsViewModel(item(), 0, 1, "alt+n", "alt+p");
         expect(vmDefault.hints).not.toMatch(/n\/p/);
         expect(vmExplicit.hints).not.toMatch(/n\/p/);
     });
@@ -93,8 +93,8 @@ describe("buildDetailsViewModel — bordered card shape", () => {
         expect(vm.cycleNextKey).toBe("ctrl+n");
         expect(vm.cyclePrevKey).toBe("ctrl+p");
         const vmDefault = buildDetailsViewModel(item(), 0, 1);
-        expect(vmDefault.cycleNextKey).toBe("/");
-        expect(vmDefault.cyclePrevKey).toBe(".");
+        expect(vmDefault.cycleNextKey).toBe("alt+n");
+        expect(vmDefault.cyclePrevKey).toBe("alt+p");
     });
 
     test("category label uses the override category", () => {
@@ -109,7 +109,7 @@ describe("buildDetailsViewModel — bordered card shape", () => {
     test("fullText joins title + diff + hints with newlines", () => {
         const vm = buildDetailsViewModel(item(), 0, 1);
         expect(vm.fullText).toBe(
-            "✎ Spelling 1/1\nteh → the\nalt+return apply · alt+x ignore · / . cycle",
+            "✎ Spelling 1/1\nteh → the\nalt+. apply · alt+x ignore · alt+n alt+p cycle",
         );
     });
 

@@ -1,3 +1,5 @@
+import { composerHotkeyDefaults } from "./hotkey-defaults";
+
 export interface StatusLineInput {
     state:
         | "flagged"
@@ -50,16 +52,16 @@ export function buildStatusLine(input: StatusLineInput): string {
                 .join("");
             const n = input.issueCount ?? 0;
             const noun = n === 1 ? "issue" : "issues";
-            return `▍ ${n} ${noun} · ${input.applyAllKey ?? "ctrl+."} fix all  ${ticks}`;
+            return `▍ ${n} ${noun} · ${input.applyAllKey ?? composerHotkeyDefaults.applyAllHotkey} fix all  ${ticks}`;
         }
         case "pinned": {
             // Terse for the same reason — the pinned card directly above shows
-            // the full "return apply · x ignore · esc close" hints, so the status
+            // the apply and ignore hints, so the status
             // only needs the position + cycle keys.
             const idx = input.pinnedIndex ?? 0;
             const total = input.issueCount ?? 0;
-            const cn = input.cycleNextKey ?? "ctrl+n";
-            const cp = input.cyclePrevKey ?? "ctrl+p";
+            const cn = input.cycleNextKey ?? composerHotkeyDefaults.cycleNextHotkey;
+            const cp = input.cyclePrevKey ?? composerHotkeyDefaults.cyclePrevHotkey;
             return `‹ ${idx}/${total} › · ${cn} ${cp} cycle`;
         }
         case "rephrase-loading": {
@@ -75,7 +77,7 @@ export function buildStatusLine(input: StatusLineInput): string {
             return "✓ no issues";
         }
         case "checking": {
-            // P2-11: ctrl+g/ctrl+shift+g (reviewNext/reviewPrev) no-op when the
+            // Issue navigation does not move the cursor when the
             // text has drifted since the last check — a re-check is scheduled,
             // but silently doing nothing reads as an unresponsive keypress.
             // This transient line covers the gap until the debounced check

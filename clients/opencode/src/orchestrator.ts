@@ -43,6 +43,7 @@ import { createDetailsState, type DetailsState } from "./details-state";
 import { detectPromptPinSupport } from "./feature-detect";
 import { logDebug } from "./debug";
 import { buildStatusLine } from "./status-line";
+import { composerHotkeyDefaults } from "./hotkey-defaults";
 import { joinContinuation, lineLooksUnfinished, type GhostRenderer } from "./ghost-overlay";
 import { CATEGORY_FG } from "./category-palette";
 import { rephraseContentRowCount, MAX_CONTENT_ROWS } from "./card-spec";
@@ -51,16 +52,18 @@ import type { PanelController, PanelView } from "./details-panel-view";
 
 const SIGNAL_SOURCE = "opencode";
 
-const DEFAULT_APPLY_ALL_HOTKEY = "ctrl+.";
-const DEFAULT_APPLY_PINNED_HOTKEY = "alt+return";
-const DEFAULT_IGNORE_PINNED_HOTKEY = "alt+x";
-const DEFAULT_CYCLE_NEXT_HOTKEY = "ctrl+n";
-const DEFAULT_CYCLE_PREV_HOTKEY = "ctrl+p";
+const {
+    applyAllHotkey: DEFAULT_APPLY_ALL_HOTKEY,
+    applyPinnedHotkey: DEFAULT_APPLY_PINNED_HOTKEY,
+    ignorePinnedHotkey: DEFAULT_IGNORE_PINNED_HOTKEY,
+    cycleNextHotkey: DEFAULT_CYCLE_NEXT_HOTKEY,
+    cyclePrevHotkey: DEFAULT_CYCLE_PREV_HOTKEY,
+    nextIssueHotkey: DEFAULT_NEXT_ISSUE_HOTKEY,
+    prevIssueHotkey: DEFAULT_PREV_ISSUE_HOTKEY,
+} = composerHotkeyDefaults;
 const DEFAULT_REPHRASE_HOTKEY = "ctrl+/";
 const DEFAULT_COMPLETION_ENABLED = false;
 const DEFAULT_COMPLETION_DEBOUNCE_MS = 600;
-const DEFAULT_NEXT_ISSUE_HOTKEY = "ctrl+g";
-const DEFAULT_PREV_ISSUE_HOTKEY = "ctrl+shift+g";
 
 export interface GrammarForgeSettings {
     bridgeUrl: string;

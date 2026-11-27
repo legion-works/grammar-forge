@@ -25,6 +25,7 @@
 
 import type { Category } from "@/api/types";
 import { categoryColor } from "./category-palette";
+import { composerHotkeyDefaults } from "./hotkey-defaults";
 
 export const CATEGORY_LABEL: Record<Category, string> = {
     spelling: "Spelling",
@@ -82,10 +83,10 @@ export function buildDetailsViewModel(
     item: DetailsItemInput,
     index: number,
     total: number,
-    cycleNextKey: string = "/",
-    cyclePrevKey: string = ".",
-    applyKey: string = "alt+return",
-    ignoreKey: string = "alt+x",
+    cycleNextKey: string = composerHotkeyDefaults.cycleNextHotkey,
+    cyclePrevKey: string = composerHotkeyDefaults.cyclePrevHotkey,
+    applyKey: string = composerHotkeyDefaults.applyPinnedHotkey,
+    ignoreKey: string = composerHotkeyDefaults.ignorePinnedHotkey,
 ): DetailsViewModel {
     const categoryLabel =
         CATEGORY_LABEL[(item.category as Category) ?? "unknown"] ?? CATEGORY_LABEL.unknown;

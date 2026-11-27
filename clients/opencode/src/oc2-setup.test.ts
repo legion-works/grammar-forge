@@ -77,7 +77,7 @@ describe("OpenCode 2 setup", () => {
         const layers = context.keymap.layer.mock.calls.map(([read]) => read());
         const commands = layers.flatMap(({ commands }) => commands);
         expect(commands.map(({ bind }) => bind).sort()).toEqual([
-            "alt+return", "alt+x", "ctrl+.", "ctrl+g", "ctrl+n", "ctrl+p", "ctrl+shift+g",
+            "alt+.", "alt+;", "alt+j", "alt+k", "alt+n", "alt+p", "alt+x",
         ]);
         expect(commands.every((command) => !("id" in command))).toBe(true);
         expect(renderer.listenerCount("focused_editor")).toBe(1);
@@ -95,8 +95,8 @@ describe("OpenCode 2 setup", () => {
             completionEnabled: true,
         })).toMatchObject({
             bridgeUrl: "http://127.0.0.1:8000", realtimeDelayMs: 500, allowRemoteBridge: false,
-            applyAllHotkey: "ctrl+.", cycleNextHotkey: "alt+n", cyclePrevHotkey: "ctrl+p",
-            nextIssueHotkey: "ctrl+g", prevIssueHotkey: "alt+p", completionEnabled: false,
+            applyAllHotkey: "alt+;", cycleNextHotkey: "alt+n", cyclePrevHotkey: "alt+p",
+            nextIssueHotkey: "alt+j", prevIssueHotkey: "alt+p", completionEnabled: false,
         });
         const refused = host("2.3.2", { bridgeUrl: "http://192.168.1.5:8000" });
         expect(setupModule.setupOc2(refused)).toBeUndefined();
@@ -148,8 +148,8 @@ describe("OpenCode 2 setup", () => {
             applyPinnedHotkey: "return", ignorePinnedHotkey: "x", applyAllHotkey: "escape",
             cycleNextHotkey: "n", cyclePrevHotkey: "alt+p, x", nextIssueHotkey: "x", prevIssueHotkey: "shift+x",
         })).toMatchObject({
-            applyPinnedHotkey: "alt+return", ignorePinnedHotkey: "alt+x", applyAllHotkey: "ctrl+.",
-            cycleNextHotkey: "ctrl+n", cyclePrevHotkey: "ctrl+p", nextIssueHotkey: "ctrl+g", prevIssueHotkey: "ctrl+shift+g",
+            applyPinnedHotkey: "alt+.", ignorePinnedHotkey: "alt+x", applyAllHotkey: "alt+;",
+            cycleNextHotkey: "alt+n", cyclePrevHotkey: "alt+p", nextIssueHotkey: "alt+j", prevIssueHotkey: "alt+k",
         });
         expect(setupModule.resolveOc2Options({ applyPinnedHotkey: " Ctrl+K ", ignorePinnedHotkey: "alt+i" }))
             .toMatchObject({ applyPinnedHotkey: "ctrl+k", ignorePinnedHotkey: "alt+i" });

@@ -152,10 +152,10 @@ describe("buildCardSpec", () => {
             expect(seg.colorKey).toBe("dim");
         }
         const joined = hintsRow.segments.map((s) => s.text).join("");
-        expect(joined).toBe("alt+return apply · alt+x ignore · / . cycle");
+        expect(joined).toBe("alt+. apply · alt+x ignore · alt+n alt+p cycle");
         const applySeg = hintsRow.segments.find((s) => s.action === "apply");
         const ignoreSeg = hintsRow.segments.find((s) => s.action === "ignore");
-        expect(applySeg?.text).toBe("alt+return apply");
+        expect(applySeg?.text).toBe("alt+. apply");
         expect(ignoreSeg?.text).toBe("alt+x ignore");
         // Everything else carries no action — a click there falls through
         // to the card's default (apply the pinned suggestion).
@@ -169,7 +169,7 @@ describe("buildCardSpec", () => {
         const spec = buildCardSpec(v);
         const hintsRow = spec.rows[2]!;
         const joined = hintsRow.segments.map((s) => s.text).join("");
-        expect(joined).toBe("alt+return apply · alt+x ignore · ctrl+n ctrl+p cycle");
+        expect(joined).toBe("alt+. apply · alt+x ignore · ctrl+n ctrl+p cycle");
     });
 
     test("category color resolves correctly for every known category", () => {
