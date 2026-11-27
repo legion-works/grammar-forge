@@ -17,6 +17,7 @@
 // src/debug.ts) for live-smoke instrumentation.
 
 import { BridgeClient, type SignalEvent } from "@/api/client";
+import { verifyByteSpan } from "@/api/offset";
 import { buildRenderableItems, isSpanStillValid, type RenderableItem } from "@/lib/pipeline";
 import { createSignalQueue } from "@/signal/queue";
 import { resolveCommonSettings } from "@/storage/settings-core";
@@ -36,6 +37,7 @@ import {
 } from "./display-width";
 import { collectPartRanges, overlapsAnyRange, type DisplaySpan } from "./part-filter";
 import { maskPastePlaceholders } from "./paste-mask";
+import { maskSecretShapes } from "./secret-mask";
 import { hitTestEndInclusive } from "./hit-test";
 import { createDetailsState, type DetailsState } from "./details-state";
 import { detectPromptPinSupport } from "./feature-detect";
@@ -490,8 +492,8 @@ export function startOrchestrator(
         // is sent to the bridge; everything else (stale guard, buildRenderableItems,
         // display spans, decorations) uses the original `text`.
         const parts = ref.current?.parts ?? [];
-        const bridgeText = maskPastePlaceholders(text, parts);
-        if (bridgeText.length !== text.length) {
+        const pasteMaskedText = maskPastePlaceholders(text, parts);
+        if (pasteMaskedText.length !== text.length) {
             // Invariant: maskPastePlaceholders must return equal-length output.
             // This branch should never be reached; it is a defensive assertion.
             // P0-2 FIX: FAIL CLOSED. Sending `text` (the original, UNMASKED
@@ -501,17 +503,18 @@ export function startOrchestrator(
             // next edit re-triggers scheduleCheck and gets a fresh attempt.
             logDebug("paste mask length mismatch (bug — skipping bridge call, fail-closed)", {
                 origLen: text.length,
-                maskedLen: bridgeText.length,
+                maskedLen: pasteMaskedText.length,
             });
             return;
         }
-        if (bridgeText !== text) {
+        if (pasteMaskedText !== text) {
             logDebug("paste mask applied", {
                 maskedRanges: parts.filter((p) => p.type === "text" && p.source?.text?.value)
                     .length,
                 origLen: text.length,
             });
         }
+        const { text: bridgeText, ranges: secretRanges } = maskSecretShapes(pasteMaskedText);
         const seq = ++state.checkSeq;
         try {
             const res = await correctFn({
@@ -537,7 +540,20 @@ export function startOrchestrator(
                 logDebug("check dropped (text drifted)", {});
                 return;
             }
-            const builtItems = buildRenderableItems(text, res).items;
+            const suggestions = secretRanges.length > 0 && Array.isArray(res.suggestions)
+                ? res.suggestions.flatMap((suggestion) => {
+                    const span = verifyByteSpan(bridgeText, suggestion.span);
+                    if (!span || overlapsAnyRange(span, secretRanges)) return [];
+                    if (span.start === span.end && secretRanges.some(({ start, end }) => start <= span.start && span.start < end)) {
+                        return [];
+                    }
+                    // Spaces can change UTF-8 byte offsets but not code-unit offsets.
+                    const start = Buffer.byteLength(text.slice(0, span.start));
+                    const end = start + Buffer.byteLength(text.slice(span.start, span.end));
+                    return [{ ...suggestion, span: { start, end } }];
+                })
+                : res.suggestions;
+            const builtItems = buildRenderableItems(text, suggestions === res.suggestions ? res : { ...res, suggestions }).items;
             state.items = builtItems;
             state.checkedText = text;
             // Compute display spans ONCE here — O(text + items·log text) — so
@@ -806,6 +822,10 @@ export function startOrchestrator(
             api.ui.toast({ message: "Nothing to rephrase", variant: "info" });
             return;
         }
+        if (maskSecretShapes(text).ranges.length > 0) {
+            api.ui.toast({ message: "Rephrase skipped: the text contains a secret-shaped value.", variant: "info" });
+            return;
+        }
         logDebug("rephrase start", { textLen: text.length });
         // Clear any suggestion pin so the suggestion card doesn't fight the rephrase card.
         detailsState.unpin();
@@ -960,6 +980,10 @@ export function startOrchestrator(
         atOffset: number,
     ): Promise<void> => {
         if (!settings.completionEnabled) return;
+        if (maskSecretShapes(text).ranges.length > 0) {
+            logDebug("completion skipped (secret-shaped value)", {});
+            return;
+        }
         const seq = ++completionSeq;
         // Cache hit: identical text already completed — render from cache with
         // no API call. Re-apply the live suppression guards (a pin/rephrase may

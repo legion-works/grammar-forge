@@ -1483,6 +1483,137 @@ describe("startOrchestrator", () => {
         stop();
     });
 
+    test("runCheck sends masked secrets and drops overlapping suggestions at bridge byte offsets", async () => {
+        const before = "😀 漢字 password" + "=";
+        const secret = "秘密🔒";
+        const after = " We has an issue";
+        const text = before + secret + after;
+        const masked = before + " ".repeat(secret.length) + after;
+        const secretByteStart = Buffer.byteLength(before);
+        const keptByteStart = Buffer.byteLength(masked.slice(0, masked.indexOf("has")));
+        const correct = vi.fn<NonNullable<OrchestratorDeps["correct"]>>(async (req) => ({
+            original: req.text,
+            score: 90,
+            suggestions: [
+                { span: { start: secretByteStart - 1, end: secretByteStart + 1 }, replacement: "", model: "harper" },
+                { span: { start: secretByteStart + 2, end: secretByteStart + 2 }, replacement: "x", model: "harper" },
+                { span: { start: keptByteStart, end: keptByteStart + 3 }, replacement: "have", model: "harper" },
+            ],
+        }));
+        const replaceRange = vi.fn();
+        const ref = {
+            text,
+            current: { input: text, parts: [] },
+            cursorOffset: 0,
+            extmarks: {
+                registerType: () => 1,
+                create: () => 1,
+                getAllForTypeId: () => [],
+                delete: () => true,
+            },
+            getTextRange: (start: number, end: number) => text.slice(start, end),
+            replaceRange,
+            focus: () => undefined,
+        };
+        const commandHandlers = new Map<string, () => unknown>();
+        const api = {
+            prompt: { ref: () => ref, onChange: () => () => undefined },
+            keymap: {
+                registerLayer: (layer: { commands?: Array<{ name: string; run: () => unknown }> }) => {
+                    for (const command of layer.commands ?? []) commandHandlers.set(command.name, command.run);
+                    return () => undefined;
+                },
+            },
+            ui: { toast: () => undefined },
+            theme: { syntax: () => ({ registerStyle: () => 1, getStyleId: () => 1 }) },
+            lifecycle: { onDispose: () => () => undefined },
+        } as unknown as Parameters<typeof startOrchestrator>[0];
+
+        vi.useFakeTimers();
+        const stop = startOrchestrator(api, { realtimeDelayMs: 5 }, { correct });
+        try {
+            await vi.advanceTimersByTimeAsync(5);
+            expect(correct).toHaveBeenCalledExactlyOnceWith({ text: masked, source: "opencode" });
+            const applyAll = commandHandlers.get("grammarforge.applyAll");
+            expect(applyAll).toBeDefined();
+            applyAll?.();
+            expect(replaceRange).toHaveBeenCalledTimes(1);
+            expect(replaceRange.mock.calls[0]?.[2]).toBe("have");
+        } finally {
+            stop();
+            vi.useRealTimers();
+        }
+    });
+
+    test.each(["rephrase", "complete"] as const)("%s skips secret-shaped input but sends ordinary text", async (endpoint) => {
+        const plain = "We can do this";
+        const withSecret = plain + " password" + "=" + "synthetic";
+        const ref = {
+            text: withSecret,
+            current: { input: withSecret, parts: [] },
+            extmarks: {
+                registerType: () => 1,
+                create: () => 1,
+                getAllForTypeId: () => [],
+                delete: () => true,
+            },
+        };
+        let onChange = () => {};
+        const commands = new Map<string, () => unknown>();
+        const toast = vi.fn();
+        const rephrase = vi.fn<NonNullable<OrchestratorDeps["rephrase"]>>(async ({ text }) => ({
+            original: text, rephrased: text, alternatives: [],
+        }));
+        const complete = vi.fn<NonNullable<OrchestratorDeps["complete"]>>(async () => ({ continuation: "" }));
+        const api = {
+            prompt: { ref: () => ref, onChange: (callback: () => void) => {
+                onChange = callback;
+                return () => undefined;
+            } },
+            keymap: {
+                registerLayer: (layer: { commands?: Array<{ name: string; run: () => unknown }> }) => {
+                    for (const command of layer.commands ?? []) commands.set(command.name, command.run);
+                    return () => undefined;
+                },
+            },
+            ui: { toast },
+            theme: { syntax: () => ({ registerStyle: () => 1, getStyleId: () => 1 }) },
+            lifecycle: { onDispose: () => () => undefined },
+        } as unknown as Parameters<typeof startOrchestrator>[0];
+
+        vi.useFakeTimers();
+        const stop = startOrchestrator(api, { completionEnabled: endpoint === "complete", completionDebounceMs: 100 }, {
+            correct: async ({ text }) => ({ original: text, score: 100, suggestions: [] }),
+            rephrase,
+            complete,
+        });
+        const request = endpoint === "rephrase" ? rephrase : complete;
+        const trigger = async () => {
+            if (endpoint === "rephrase") commands.get("grammarforge.rephrase")?.();
+            else onChange();
+            await vi.advanceTimersByTimeAsync(100);
+        };
+        try {
+            await trigger();
+            expect(request).not.toHaveBeenCalled();
+            if (endpoint === "rephrase") {
+                expect(toast).toHaveBeenCalledWith({
+                    message: "Rephrase skipped: the text contains a secret-shaped value.", variant: "info",
+                });
+            } else {
+                expect(toast).not.toHaveBeenCalled();
+            }
+
+            ref.text = plain;
+            ref.current.input = plain;
+            await trigger();
+            expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: plain, source: "opencode" }));
+        } finally {
+            stop();
+            vi.useRealTimers();
+        }
+    });
+
     test("cycleNext: advances pinnedIndex AND calls setCursorOffset with the new span's start", async () => {
         // Two suggestions: "has" at display [2,5) and "apple" at display [8,13).
         // Start pinned at index 0 (cursor on "has"). cycleNext → index 1 → cursor
