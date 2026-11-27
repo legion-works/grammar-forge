@@ -52,6 +52,8 @@ import type { PanelController, PanelView } from "./details-panel-view";
 const SIGNAL_SOURCE = "opencode";
 
 const DEFAULT_APPLY_ALL_HOTKEY = "ctrl+.";
+const DEFAULT_APPLY_PINNED_HOTKEY = "alt+return";
+const DEFAULT_IGNORE_PINNED_HOTKEY = "alt+x";
 const DEFAULT_CYCLE_NEXT_HOTKEY = "ctrl+n";
 const DEFAULT_CYCLE_PREV_HOTKEY = "ctrl+p";
 const DEFAULT_REPHRASE_HOTKEY = "ctrl+/";
@@ -64,6 +66,8 @@ export interface GrammarForgeSettings {
     bridgeUrl: string;
     realtimeDelayMs: number;
     applyAllHotkey: string;
+    applyPinnedHotkey: string;
+    ignorePinnedHotkey: string;
     cycleNextHotkey: string;
     cyclePrevHotkey: string;
     rephraseHotkey: string;
@@ -86,6 +90,8 @@ export function resolveSettings(
     const applyAllHotkeyRaw =
         typeof raw.applyAllHotkey === "string" ? raw.applyAllHotkey.trim().toLowerCase() : "";
     const applyAllHotkey = applyAllHotkeyRaw === "" ? DEFAULT_APPLY_ALL_HOTKEY : applyAllHotkeyRaw;
+    const applyPinnedHotkey = (typeof raw.applyPinnedHotkey === "string" && raw.applyPinnedHotkey.trim().toLowerCase()) || DEFAULT_APPLY_PINNED_HOTKEY;
+    const ignorePinnedHotkey = (typeof raw.ignorePinnedHotkey === "string" && raw.ignorePinnedHotkey.trim().toLowerCase()) || DEFAULT_IGNORE_PINNED_HOTKEY;
     const cycleNextHotkeyRaw =
         typeof raw.cycleNextHotkey === "string" ? raw.cycleNextHotkey.trim().toLowerCase() : "";
     const cycleNextHotkey =
@@ -117,6 +123,8 @@ export function resolveSettings(
         bridgeUrl: common.bridgeUrl,
         realtimeDelayMs: common.realtimeDelayMs,
         applyAllHotkey,
+        applyPinnedHotkey,
+        ignorePinnedHotkey,
         cycleNextHotkey,
         cyclePrevHotkey,
         rephraseHotkey,
@@ -498,7 +506,7 @@ export function startOrchestrator(
         if (pasteMaskedText.length !== text.length) {
             // Invariant: maskPasteRanges must return equal-length output.
             // This branch should never be reached; it is a defensive assertion.
-            // P0-2 FIX: FAIL CLOSED. Sending `text` (the original, UNMASKED
+            // Fail closed. Sending `text` (the original, UNMASKED
             // buffer) here would defeat the entire point of masking — a paste
             // placeholder's real content living in `part.source.text.value`
             // could leak to the bridge. Skip this check cycle instead; the
@@ -620,7 +628,7 @@ export function startOrchestrator(
             itemCount: state.items.length,
         });
 
-        // ── A8: Eager dismiss on edit ──────────────────────────────────
+        // Dismiss the pinned suggestion on edit.
         // Clear the active suggestion surfaces IMMEDIATELY — before the
         // debounced re-check resolves. Never show a stale suggestion
         // while the user is actively editing.
@@ -638,7 +646,7 @@ export function startOrchestrator(
             }
             // NOTE: Underlines are NOT cleared here — they reconcile on
             // the debounced re-check (avoids flicker).
-            // ── WS-C: Eagerly clear completion ghost on edit ──────
+            // Clear ghost text as soon as the composer text changes.
             if (state.completion !== null) {
                 completionSeq++; // invalidate in-flight
                 if (state.completionTimer !== null) {
@@ -812,7 +820,7 @@ export function startOrchestrator(
     // Helper: get the panel controller if available (injected via panelRenderer).
     // We need it for rephrase setView calls outside the detailsState subscription.
     let rephraseController: PanelController | null = null;
-    // A6: pushStatusLine is defined inside the controller block; holder ref
+    // pushStatusLine is defined inside the controller block; holder ref
     // so runCheck + rephrase callbacks can call it.
     let pushStatusLine: () => void = () => undefined;
 
@@ -1156,7 +1164,7 @@ export function startOrchestrator(
         if (state.items.length === 0) return;
         if (ref.text !== state.checkedText) {
             // Text drifted — no safe hit-test; schedule a check and retry.
-            // P2-11: silently doing nothing here reads as an unresponsive
+            // Doing nothing here reads as an unresponsive
             // ctrl+g — push a transient "checking…" status so the keypress
             // feels acknowledged. pushStatusLine() (called from runCheck once
             // the debounced re-check resolves) overwrites this with the real
@@ -1238,7 +1246,7 @@ export function startOrchestrator(
             state.rephrase.altIndex === 0
                 ? state.rephrase.rephrased!
                 : state.rephrase.alternatives[state.rephrase.altIndex - 1]!;
-        // P2-8: clamp scrollOffset to [0, maxScroll] HERE, in state — not just
+        // Clamp scrollOffset to [0, maxScroll] in state, not just
         // at render time (buildRephraseResultCardSpec's own clamp). Without
         // this, scrollOffset could grow past the true max (e.g. holding
         // scroll-down after reaching the bottom), and the render-side clamp
@@ -1246,7 +1254,7 @@ export function startOrchestrator(
         // scrolling back up needed that many no-op decrements before the
         // display visibly moved. maxScroll uses DEFAULT_INNER_WIDTH as the
         // wrap-width proxy (the orchestrator has no live terminal-width
-        // signal — that's tui-entry.tsx's concern per P1-5); this is a
+        // signal — that is managed by tui-entry.tsx); this is a
         // best-effort bound, not the render's source of truth.
         const totalContent = rephraseContentRowCount(
             state.rephrase.original,
@@ -1333,7 +1341,7 @@ export function startOrchestrator(
     let disposeDetailsLayer: (() => void) | null = null;
     // Holder references for the detail handler functions — defined inside
     // the cursorPinSupported gate below, wired into the panel controller
-    // later for A7 mouse support.
+    // later for mouse support.
     let applyPinned: () => void = () => undefined;
     let ignorePinned: () => void = () => undefined;
     let cycleNext: () => void = () => undefined;
@@ -1346,9 +1354,8 @@ export function startOrchestrator(
                 "grammarforge.details.ignore",
                 "grammarforge.details.cycleNext",
                 "grammarforge.details.cyclePrev",
-                "grammarforge.details.unpin",
             ],
-            bindings: ["return", "x", settings.cycleNextHotkey, settings.cyclePrevHotkey, "escape"],
+            bindings: [settings.applyPinnedHotkey, settings.ignorePinnedHotkey, settings.cycleNextHotkey, settings.cyclePrevHotkey],
             enabled: () => detailsState.pinnedIndex() !== null,
         });
         applyPinned = (): void => {
@@ -1412,7 +1419,7 @@ export function startOrchestrator(
                 };
                 signalQueue.enqueue(ev);
             }
-            // BLOCKER 3 FIX: drop the item AND re-render decorations. The
+            // Drop the item and re-render decorations. The
             // previous version left a stale underline because it only
             // mutated state.items. Now we clear the active extmarks
             // and re-render against the reduced item set. If the live
@@ -1460,7 +1467,6 @@ export function startOrchestrator(
             }
         };
         unpin = (): void => {
-            logDebug("keymap: unpin invoked", { pinnedIndex: detailsState.pinnedIndex() });
             detailsState.unpin();
         };
         disposeDetailsLayer = api.keymap.registerLayer({
@@ -1487,26 +1493,19 @@ export function startOrchestrator(
                     title: "GrammarForge: previous suggestion",
                     run: cyclePrev,
                 },
-                {
-                    name: "grammarforge.details.unpin",
-                    title: "GrammarForge: close details panel",
-                    run: unpin,
-                },
             ],
             bindings: [
-                { key: "return", cmd: "grammarforge.details.apply" },
-                { key: "x", cmd: "grammarforge.details.ignore" },
+                { key: settings.applyPinnedHotkey, cmd: "grammarforge.details.apply" },
+                { key: settings.ignorePinnedHotkey, cmd: "grammarforge.details.ignore" },
                 { key: settings.cycleNextHotkey, cmd: "grammarforge.details.cycleNext" },
                 { key: settings.cyclePrevHotkey, cmd: "grammarforge.details.cyclePrev" },
-                { key: "escape", cmd: "grammarforge.details.unpin" },
             ],
         });
     }
 
     // Cursor-pin wiring: subscribe to onCursorChange, hit-test the
     // cursor against the current items' display spans, and pin the
-    // matching item. Cursor-OUTSIDE any span is an explicit no-op
-    // (only esc/stale/apply/ignore/cycle clear — explicit design).
+    // matching item. Moving off all spans unpins the suggestion.
     let unsubscribeCursorChange: (() => void) | null = null;
     if (cursorPinSupported) {
         const onCursorMove = (): void => {
@@ -1611,7 +1610,7 @@ export function startOrchestrator(
         // Wire the rephrase controller reference so the rephrase state machine
         // can call controller.setView() for loading/result cards.
         rephraseController = controller;
-        // ── A7: Wire mouse callbacks on the panel controller ──────────
+        // Wire mouse callbacks on the panel controller.
         // The handler functions (applyPinned, ignorePinned, etc.) are defined
         // inside the cursorPinSupported gate above. Wire them only when
         // cursorPinSupported is true (they're already guarded internally).
@@ -1633,7 +1632,6 @@ export function startOrchestrator(
         controller.onRephraseScrollUp = rephraseScrollUp;
         controller.onRephraseScrollDown = rephraseScrollDown;
 
-        // ── A6: Status-line push helper ──────────────────────────────
         pushStatusLine = (): void => {
             const itemCount = state.items.length;
             const categories = [...new Set(state.items.map((it) => it.category))];
@@ -1729,6 +1727,8 @@ export function startOrchestrator(
                 displayStart: displaySpan.start,
                 cycleNextKey: settings.cycleNextHotkey,
                 cyclePrevKey: settings.cyclePrevHotkey,
+                applyKey: settings.applyPinnedHotkey,
+                ignoreKey: settings.ignorePinnedHotkey,
             });
             pushStatusLine();
         };

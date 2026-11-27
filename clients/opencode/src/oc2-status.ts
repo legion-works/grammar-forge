@@ -8,7 +8,7 @@ export function renderStatusSlot(
     controller: PanelController,
     bridge: () => BridgeState,
     foreground: () => unknown,
-    applyKey: () => string = () => "return",
+    applyKey: string,
 ) {
     const [status, setStatus] = createSignal(controller.currentStatus());
     const [view, setView] = createSignal(controller.currentView());
@@ -29,7 +29,7 @@ export function renderStatusSlot(
         const pinned = view();
         const suggestion = pinned?.kind === "suggestion" ? pinned : undefined;
         const hint = suggestion
-            ? `${suggestion.item.isDeletion ? `delete ${suggestion.item.original}` : suggestion.item.replacement} · ${applyKey()} apply`
+            ? `${suggestion.item.isDeletion ? `delete ${suggestion.item.original}` : suggestion.item.replacement} · ${applyKey} apply`
             : "";
         if (!text && !hint) {
             if (state === "checking") return "GrammarForge: checking…";

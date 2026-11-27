@@ -2,13 +2,29 @@ import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import {
     resolveSettings,
     suggestionsToDecorations,
-    startOrchestrator,
+    startOrchestrator as startOrchestratorWithBridge,
     jumpNext,
     jumpPrev,
     type Decoration,
     type OrchestratorDeps,
     type PanelController,
 } from "./orchestrator";
+import type { TuiApi } from "./opencode-types";
+
+const bridgeFixture: NonNullable<OrchestratorDeps["fetch"]> = async (input) => {
+    const path = new URL(input.toString()).pathname;
+    if (path === "/signal") return new Response(null, { status: 204 });
+    if (path === "/correct") return Response.json({ score: 100, suggestions: [] });
+    throw new Error(`Missing bridge fixture for ${path}`);
+};
+
+function startOrchestrator(
+    api: TuiApi,
+    options: Parameters<typeof startOrchestratorWithBridge>[1],
+    deps?: OrchestratorDeps,
+) {
+    return startOrchestratorWithBridge(api, options, { fetch: bridgeFixture, ...deps });
+}
 
 describe("resolveSettings", () => {
     test("defaults when no options", () => {
@@ -436,7 +452,6 @@ describe("startOrchestrator", () => {
             "grammarforge.details.ignore",
             "grammarforge.details.cycleNext",
             "grammarforge.details.cyclePrev",
-            "grammarforge.details.unpin",
         ]) {
             expect(commandHandlers.has(cmd)).toBe(false);
         }
@@ -510,7 +525,7 @@ describe("startOrchestrator", () => {
         // Keymap details commands registered (those stay here).
         expect(commandHandlers.has("grammarforge.details.cycleNext")).toBe(true);
         expect(commandHandlers.has("grammarforge.details.apply")).toBe(true);
-        expect(commandHandlers.has("grammarforge.details.unpin")).toBe(true);
+        expect(commandHandlers.has("grammarforge.details.unpin")).toBe(false);
         stop();
     });
 
@@ -691,8 +706,7 @@ describe("startOrchestrator", () => {
     });
 
     test("keymap details layer is gated by enabled()=pinnedIndex!==null", () => {
-        // BLOCKER 2 regression: the details layer must NOT swallow
-        // return/x/n/p/escape globally. The host keymap supports
+        // The details layer must not swallow typing or submit keys. The host supports
         // `enabled` on a layer (Keymap shape in
         // packages/plugin/src/tui.ts:79 — the host's Keymap type
         // accepts layers with optional `enabled` getter).
@@ -745,14 +759,14 @@ describe("startOrchestrator", () => {
         // No pin → enabled() reports false (bindings don't fire).
         expect(detailsLayer!.enabled!()).toBe(false);
         const detailsKeys = (detailsLayer?.bindings ?? []).map((b) => b.key);
-        expect(detailsKeys).toContain("return");
-        expect(detailsKeys).toContain("x");
+        expect(detailsKeys).toContain("alt+return");
+        expect(detailsKeys).toContain("alt+x");
         // Cycle keys are now ctrl+n/ctrl+p (not "/"/".").
         expect(detailsKeys).toContain("ctrl+n");
         expect(detailsKeys).toContain("ctrl+p");
         expect(detailsKeys).not.toContain("/");
         expect(detailsKeys).not.toContain(".");
-        expect(detailsKeys).toContain("escape");
+        expect(detailsKeys.filter((key) => ["return", "escape", "x"].includes(key))).toEqual([]);
         const applyAllLayer = layers.find((l) =>
             (l.commands ?? []).some((c) => c.name === "grammarforge.applyAll"),
         );
@@ -762,7 +776,7 @@ describe("startOrchestrator", () => {
     });
 
     test("renderDecorations: extmarks.create is called with virtual:false (non-atomic underline)", async () => {
-        // BUG 2 regression guard: underline extmarks must NOT be virtual:true.
+        // Underline extmarks must not be virtual.
         // virtual:true makes @opentui/core treat the extmark as an atomic chip
         // (findVirtualExtmarkContaining matches on virtual:true), causing backspace
         // at the edge of an underlined word to delete the whole word.
@@ -837,8 +851,8 @@ describe("startOrchestrator", () => {
         stop();
     });
 
-    test("applyPinned: dismisses details card and resets state so re-check rebuilds on edited text", async () => {
-        // BUG 1 regression guard: after applying a pinned suggestion,
+    test("alt+return: applies, dismisses the details card, and schedules a new check", async () => {
+        // After applying a pinned suggestion,
         // the details card must dismiss (pinnedIndex → null), stale
         // underlines must be cleared (activeExtmarkIds empty), and
         // state.items/displaySpans/checkedText must be reset so the
@@ -873,7 +887,7 @@ describe("startOrchestrator", () => {
             focus: () => undefined,
         };
 
-        const commandHandlers = new Map<string, () => unknown>();
+        const bindings = new Map<string, () => unknown>();
         let onCursorChangeCb = (): void => undefined;
 
         const api = {
@@ -889,10 +903,12 @@ describe("startOrchestrator", () => {
                 },
             },
             keymap: {
-                registerLayer: (layer: {
-                    commands?: Array<{ name: string; run: () => unknown }>;
-                }) => {
-                    for (const c of layer.commands ?? []) commandHandlers.set(c.name, c.run);
+                registerLayer: (layer: Parameters<TuiApi["keymap"]["registerLayer"]>[0]) => {
+                    for (const { key, cmd } of layer.bindings ?? []) {
+                        bindings.set(key, () => {
+                            if (layer.enabled?.() !== false) layer.commands?.find(({ name }) => name === cmd)?.run();
+                        });
+                    }
                     return () => undefined;
                 },
             },
@@ -930,8 +946,8 @@ describe("startOrchestrator", () => {
         // Simulate cursor move to pin item 0.
         onCursorChangeCb();
 
-        // Now invoke applyPinned (the "return" key handler).
-        const applyFn = commandHandlers.get("grammarforge.details.apply");
+        // Invoke the command associated with the default modified apply binding.
+        const applyFn = bindings.get("alt+return");
         expect(applyFn).toBeDefined();
         applyFn!();
 
@@ -949,7 +965,7 @@ describe("startOrchestrator", () => {
     });
 
     test("onCursorMove: cursor off all suggestions unpins the card", async () => {
-        // BUG 3 regression guard: when the cursor moves off a suggestion
+        // When the cursor moves off a suggestion
         // (e.g. pressing up/arrow or clicking empty space), the details
         // card must dismiss. The else branch in onCursorMove calls
         // detailsState.unpin() when matchIndex === null.
@@ -2524,7 +2540,7 @@ describe("startOrchestrator", () => {
         stop();
     });
 
-    // ─── P2-8: scrollOffset must be clamped in STATE, not just at render ──
+    // Clamp the scroll offset before rendering.
 
     test("P2-8: scrollOffset is clamped to maxScroll in STATE — excess scroll-down doesn't require equal scroll-ups to undo", async () => {
         const { ref, commandHandlers, pendingRephrase, setViewCalls, stop } = makeRephraseEnv();
@@ -2571,7 +2587,7 @@ describe("startOrchestrator", () => {
         stop();
     });
 
-    // ─── A8: Eager dismiss on edit ─────────────────────────────────────
+    // Dismiss the pinned suggestion on edit.
 
     test("A8 eager-dismiss: onChange textChanged clears pinned card immediately", async () => {
         const text = "I has a apple";
@@ -2741,9 +2757,7 @@ describe("startOrchestrator", () => {
         stop();
     });
 
-    // ─── BLOCKER 2: ignorePinned keeps displaySpans aligned with items ─────────
-
-    test("ignorePinned: ignoring middle item keeps displaySpans aligned with surviving items", async () => {
+    test("alt+x: ignoring the middle item keeps display spans aligned with surviving items", async () => {
         // Three items at distinct offsets. Ignore the MIDDLE one (index 1).
         // After ignore: two survivors at indices 0 and 2 (now 0 and 1).
         // Their displaySpans must map to THEIR OWN original spans, not the
@@ -2751,7 +2765,7 @@ describe("startOrchestrator", () => {
         const text = "I has a apple and teh cat";
         // "has"=[2,5), "apple"=[8,13), "teh"=[18,21)
         let resolveCorrect!: (res: unknown) => void;
-        const commandHandlers = new Map<string, () => unknown>();
+        const bindings = new Map<string, () => unknown>();
         let onCursorChangeCb = (): void => undefined;
         const setViewCalls: Array<import("./details-panel-view").PanelView | null> = [];
 
@@ -2783,10 +2797,12 @@ describe("startOrchestrator", () => {
                 },
             },
             keymap: {
-                registerLayer: (layer: {
-                    commands?: Array<{ name: string; run: () => unknown }>;
-                }) => {
-                    for (const c of layer.commands ?? []) commandHandlers.set(c.name, c.run);
+                registerLayer: (layer: Parameters<TuiApi["keymap"]["registerLayer"]>[0]) => {
+                    for (const { key, cmd } of layer.bindings ?? []) {
+                        bindings.set(key, () => {
+                            if (layer.enabled?.() !== false) layer.commands?.find(({ name }) => name === cmd)?.run();
+                        });
+                    }
                     return () => undefined;
                 },
             },
@@ -2831,9 +2847,9 @@ describe("startOrchestrator", () => {
         onCursorChangeCb();
 
         // Ignore the pinned middle item.
-        const ignoreFn = commandHandlers.get("grammarforge.details.ignore") as () => void;
+        const ignoreFn = bindings.get("alt+x");
         expect(ignoreFn).toBeDefined();
-        ignoreFn();
+        ignoreFn!();
 
         // After ignoring "apple" (index 1), the survivors are:
         //   index 0: "has"  at span [2,5)
@@ -2868,7 +2884,7 @@ describe("startOrchestrator", () => {
         stop();
     });
 
-    // ─── P1-7: suggestion-card controller wiring (mouse mirrors of the
+    // Suggestion-card controller wiring (mouse mirrors of the
     // keymap layer's return/x/ctrl+n/ctrl+p/esc) — controller.onApply /
     // onIgnore / onUnpin / onCycleNext / onCyclePrev, gated the same way the
     // keymap layer is (cursorPinSupported). ──────────────────────────────
@@ -3038,7 +3054,7 @@ describe("startOrchestrator", () => {
             env.stop();
         });
 
-        test("controller.onUnpin closes the card without editing or cycling — same effect as esc", async () => {
+        test("controller.onUnpin closes the card without editing or cycling", async () => {
             const env = makeEnv();
             await new Promise((r) => setTimeout(r, 30));
             env.resolveCorrect(threeItemSuggestions(env.ref.text));
@@ -3058,7 +3074,7 @@ describe("startOrchestrator", () => {
         test("cursorPinSupported gate: onApply/onIgnore/onUnpin/onCycleNext/onCyclePrev stay undefined when api.prompt.onCursorChange is absent", () => {
             // Mirrors the keymap-layer gate test ("feature-detect: when
             // api.prompt.onCursorChange is absent, no slot wiring fires") but
-            // for the A7 mouse-mirror wiring: without the cursor facade there
+            // for the mouse callbacks: without the cursor facade there
             // is nothing to pin, so the controller must never receive these
             // callbacks (clicking a card that can never appear would be dead
             // code, and a stray reference could NPE against absent state).
@@ -3119,7 +3135,7 @@ describe("startOrchestrator", () => {
         });
     });
 
-    // ─── BLOCKER 1: in-flight rephrase cancelled on prompt ref swap ────────────
+    // A prompt ref swap cancels the rephrase request.
 
     test("rephrase: ref swap during loading cancels rephrase — result not rendered", async () => {
         // Start rephrase on refA. Simulate onChange with refB (different ref object).
@@ -3390,7 +3406,7 @@ describe("startOrchestrator", () => {
         });
     });
 
-    // ─── P2-11: reviewNext/reviewPrev push a transient "checking…" status
+    // reviewNext/reviewPrev push a transient "checking…" status
     // when text drifted since the last check, instead of silently no-op'ing
     // (ctrl+g felt unresponsive). ─────────────────────────────────────────
 
@@ -4152,7 +4168,7 @@ describe("startOrchestrator", () => {
             // Now items are populated.
 
             // Fire onChange again to start completion debounce.
-            // (text is same, so no A8 eager dismiss — just the timer restart)
+            // The text is the same, so this only restarts the timer.
             onChangeCb();
             await vi.advanceTimersByTimeAsync(110); // past completionDebounceMs=100
             // Completion is now in-flight (awaiting completeFn).
@@ -4259,7 +4275,7 @@ describe("startOrchestrator", () => {
             expect(rephraseCmd).toBeDefined();
             rephraseCmd!();
 
-            // The ghost must be cleared as part of rephrase() starting (the P0-1 fix) —
+            // Starting rephrase must clear the ghost text.
             // otherwise both priority-500 gated layers (completion's esc-dismiss and
             // rephrase's esc-reject) would be enabled simultaneously with conflicting
             // escape bindings.
@@ -4536,7 +4552,7 @@ describe("startOrchestrator", () => {
             onChangeCb();
             await vi.advanceTimersByTimeAsync(0);
 
-            // Ghost should be cleared via the A8 eager-dismiss block.
+            // The edit must clear ghost text immediately.
             expect(clearCalls).toHaveLength(1);
             vi.useRealTimers();
         });

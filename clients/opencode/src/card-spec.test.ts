@@ -152,11 +152,11 @@ describe("buildCardSpec", () => {
             expect(seg.colorKey).toBe("dim");
         }
         const joined = hintsRow.segments.map((s) => s.text).join("");
-        expect(joined).toBe("⏎ apply · x ignore · / . cycle · esc close");
+        expect(joined).toBe("alt+return apply · alt+x ignore · / . cycle");
         const applySeg = hintsRow.segments.find((s) => s.action === "apply");
         const ignoreSeg = hintsRow.segments.find((s) => s.action === "ignore");
-        expect(applySeg?.text).toBe("⏎ apply");
-        expect(ignoreSeg?.text).toBe("x ignore");
+        expect(applySeg?.text).toBe("alt+return apply");
+        expect(ignoreSeg?.text).toBe("alt+x ignore");
         // Everything else carries no action — a click there falls through
         // to the card's default (apply the pinned suggestion).
         const unactioned = hintsRow.segments.filter((s) => s.action === undefined);
@@ -169,7 +169,7 @@ describe("buildCardSpec", () => {
         const spec = buildCardSpec(v);
         const hintsRow = spec.rows[2]!;
         const joined = hintsRow.segments.map((s) => s.text).join("");
-        expect(joined).toBe("⏎ apply · x ignore · ctrl+n ctrl+p cycle · esc close");
+        expect(joined).toBe("alt+return apply · alt+x ignore · ctrl+n ctrl+p cycle");
     });
 
     test("category color resolves correctly for every known category", () => {
@@ -190,7 +190,7 @@ describe("buildCardSpec", () => {
         // Legion tokens (handoff/scss/_tokens.scss, dark/Tokyo Night):
         // --danger #ff757f, --success #c3e88d (Tokyo green), --text-muted #828bb8.
         // Guards against silently reverting to the pre-redesign ad-hoc reds/greens.
-        // Bare re-exports default to DARK (unchanged pre-P1-4 behavior).
+        // Bare re-exports default to the dark palette.
         expect(DELETE_HEX).toBe("#ff757f");
         expect(INSERT_HEX).toBe("#c3e88d");
         expect(DIM_HEX).toBe("#828bb8");
@@ -202,7 +202,7 @@ describe("buildCardSpec", () => {
     });
 
     test("P1-4 REGRESSION GUARD: paletteFor resolves BOTH the dark and light Legion token sets", () => {
-        // Dark (Tokyo Night, default — unchanged values from before P1-4).
+        // Tokyo Night is the default palette.
         const dark = paletteFor("dark");
         expect(dark).toEqual({ delete: "#ff757f", insert: "#c3e88d", dim: "#828bb8" });
         expect(paletteFor()).toEqual(dark); // omitted theme defaults to dark

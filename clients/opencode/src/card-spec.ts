@@ -67,7 +67,7 @@ export interface CardSpec {
 // everywhere in this plugin (single source of truth — see the re-exports
 // below, consumed by tui-entry.tsx for the status line + ghost overlay).
 //
-// P1-4: these are the DARK-theme values. INSTRUCTIONS.md §E: OpenCode
+// These are the dark-theme values. OpenCode
 // "inherits the user's terminal theme" — a hardcoded dark palette is wrong
 // on a light terminal (DIM_HEX in particular is used bare on the terminal
 // background by the status line + ghost text, not just inside a card).
@@ -100,8 +100,7 @@ export function paletteFor(theme: TerminalTheme = "dark"): {
         : { delete: DELETE_HEX_DARK, insert: INSERT_HEX_DARK, dim: DIM_HEX_DARK };
 }
 
-// Backward-compatible re-exports — default to the DARK values (unchanged
-// from before P1-4) for any caller that imports the bare constant instead of
+// Re-exports default to the dark values for callers that import the bare constant instead of
 // going through `paletteFor`.
 export const DELETE_HEX = DELETE_HEX_DARK;
 export const INSERT_HEX = INSERT_HEX_DARK;
@@ -121,11 +120,11 @@ export const DIM_HEX = DIM_HEX_DARK;
  *  long"). `contentRows` reports how many diff rows were produced so the
  *  caller can grow the card height (mirrors buildRephraseResultCardSpec).
  *
- *  `theme` (P1-4) selects the dark/light dim+diff palette (see
+ *  `theme` selects the dark/light dim+diff palette (see
  *  terminal-theme.ts); defaults to "dark" — the only palette this card
  *  supported before the fix — so every existing call site is unaffected.
  *
- *  `innerWidth` (P1-5) is the wrap width in display columns; defaults to
+ *  `innerWidth` is the wrap width in display columns; defaults to
  *  DEFAULT_INNER_WIDTH (40, the fixed CARD_W=44 card's inner width) so every
  *  existing call site keeps its original wrap points. tui-entry.tsx passes a
  *  narrower value on small terminals (see computeCardWidth in
@@ -165,11 +164,11 @@ export function buildCardSpec(
     // on screen, only which cells carry their own onMouseDown.
     const hintsRow: CardRow = {
         segments: [
-            { text: "⏎ apply", colorKey: "dim", fg: palette.dim, action: "apply" },
+            { text: `${vm.applyKey} apply`, colorKey: "dim", fg: palette.dim, action: "apply" },
             { text: " · ", colorKey: "dim", fg: palette.dim },
-            { text: "x ignore", colorKey: "dim", fg: palette.dim, action: "ignore" },
+            { text: `${vm.ignoreKey} ignore`, colorKey: "dim", fg: palette.dim, action: "ignore" },
             {
-                text: ` · ${vm.cycleNextKey} ${vm.cyclePrevKey} cycle · esc close`,
+                text: ` · ${vm.cycleNextKey} ${vm.cyclePrevKey} cycle`,
                 colorKey: "dim",
                 fg: palette.dim,
             },
@@ -196,18 +195,9 @@ export function buildCardSpec(
         // arrow prefixed to the first replacement line, then any
         // continuation replacement lines.
         //
-        // BUGFIX (regression — the arrow eating the replacement word's
-        // first space, e.g. " →the extraordinarily…" instead of
-        // " → the extraordinarily…", reported as the pinned word visually
-        // "vanishing"/mangling): `rightLines[0]` shares its row with
-        // `vm.diffArrow`, but was wrapped against the FULL `innerWidth`
-        // with no allowance for the arrow's own width — so the arrow +
-        // first line together could exceed the row's real available width,
-        // and the renderer's flex layout would shrink+internally-rewrap
-        // the two segments into each other. Reserve the arrow's width for
-        // every rightLines line (not just the first) so continuation lines
-        // stay consistently narrower rather than the first line alone
-        // silently overflowing.
+        // The arrow and the first line of replacement text share one row.
+        // Reserve the arrow's width so the renderer keeps the space after it.
+        // Use the same width for each line of replacement text.
         const arrowWidth = displayWidthOf(vm.diffArrow);
         const rightInnerWidth = Math.max(1, innerWidth - arrowWidth);
         const leftLines = wrapLines(vm.diffLeft, innerWidth, displayWidthOf);
@@ -259,7 +249,7 @@ export const REPHRASE_ACCENT_HEX = "#c099ff"; // --purple-400 (dark)
  *  reserved out of `innerWidth`) can never drift out of lockstep. */
 const REPHRASE_ARROW = " → ";
 
-/** P1-5: default inner width (CARD_W=44 − 2 border − 2 pad). Callers on a
+/** Default inner width (CARD_W=44 − 2 border − 2 pad). Callers on a
  *  narrow terminal pass a smaller `innerWidth` (tui-entry.tsx derives it from
  *  `computeCardWidth(screenW)` — see overlay-anchor.ts) so the card never
  *  overflows. Defaults to 40 so every existing call site (and every test that
@@ -270,7 +260,7 @@ export const DEFAULT_INNER_WIDTH = 40;
  *  original+arrow+rephrased lines only. Excludes the title row AND the
  *  hints row.
  *
- *  P2-9 (KNOWN, DELIBERATE spec divergence): opencode-interaction.md §5 says
+ *  The `opencode-interaction.md` spec counts the hints in the budget. Section 5 says
  *  "grow the card height... up to a max of 8 content rows total (original +
  *  rephrased + hints)" — i.e. spec-wording counts the hints row inside the
  *  8-row budget. This implementation instead gives the body a full 8 rows
@@ -287,7 +277,7 @@ export const MAX_CONTENT_ROWS = 8;
 
 /** Build a CardSpec for the rephrase-loading state.
  *  PURE — no I/O. The spinner glyph cycles by frame index.
- *  `theme` (P1-4) selects the dim palette; defaults to "dark". */
+ *  `theme` selects the dim palette; defaults to "dark". */
 export function buildRephraseLoadingCardSpec(frame: number, theme: TerminalTheme = "dark"): CardSpec {
     const glyph = SPINNER_FRAMES[frame % SPINNER_FRAMES.length] ?? "⠋";
     const palette = paletteFor(theme);
@@ -313,7 +303,7 @@ export function buildRephraseLoadingCardSpec(frame: number, theme: TerminalTheme
     };
 }
 
-/** P2-8: compute the TOTAL (unwindowed) content-row count for a
+/** Compute the total content-row count for a
  *  rephrase-result view — i.e. how many wrapped rows the original + arrow +
  *  rephrased text would occupy before MAX_CONTENT_ROWS windowing. Mirrors
  *  buildRephraseResultCardSpec's row-building exactly (same two wrapLines
@@ -333,7 +323,7 @@ export function rephraseContentRowCount(
     innerWidth: number = DEFAULT_INNER_WIDTH,
 ): number {
     const origLines = wrapLines(original, innerWidth, displayWidthOf);
-    // BUGFIX: reserve the arrow's width — see buildRephraseResultCardSpec's
+    // Reserve the arrow's width — see buildRephraseResultCardSpec's
     // matching comment. Must stay in lockstep with that function (this one
     // exists ONLY to mirror its row count for scrollOffset clamping).
     const replInnerWidth = Math.max(1, innerWidth - displayWidthOf(REPHRASE_ARROW));
@@ -348,8 +338,8 @@ export function rephraseContentRowCount(
  *  When content exceeds MAX_CONTENT_ROWS, rows are windowed by scrollOffset;
  *  PgUp/PgDn hint is shown; a "↓ more" affordance appears on the last visible
  *  content row when more rows remain below.
- *  `theme` (P1-4) selects the dim/insert palette; defaults to "dark".
- *  `innerWidth` (P1-5) is the wrap width in display columns; defaults to
+ *  `theme` selects the dim/insert palette; defaults to "dark".
+ *  `innerWidth` is the wrap width in display columns; defaults to
  *  DEFAULT_INNER_WIDTH (40) — see buildCardSpec's docstring for the
  *  narrow-terminal rationale. */
 export function buildRephraseResultCardSpec(
@@ -360,7 +350,7 @@ export function buildRephraseResultCardSpec(
 ): CardSpec & { contentRows: number } {
     const palette = paletteFor(theme);
     const origLines = wrapLines(view.original, innerWidth, displayWidthOf);
-    // BUGFIX: `replLines[0]` shares its row with the arrow (below) — wrap it
+    // `replLines[0]` shares its row with the arrow (below) — wrap it
     // against `innerWidth - arrowWidth`, not the full `innerWidth`, or the
     // arrow + first line together can exceed the row's real available
     // width (same class of bug fixed in buildCardSpec's diff-row wrapping:

@@ -85,7 +85,7 @@ const CARD_BG = RGBA.fromInts(0x22, 0x24, 0x36, 255);
 
 const tui: TuiPlugin = async (api: TuiApi, options) => {
     logDebug("tui() entered", { id: ID, hasOptions: options !== undefined });
-    // P1-4: best-effort dark/light detection (COLORFGBG + any theme hint the
+    // Best-effort dark/light detection (COLORFGBG + any theme hint the
     // host's api.theme facade exposes — see terminal-theme.ts). Computed ONCE
     // at plugin start: the terminal's light/dark-ness doesn't change mid-session,
     // and re-detecting per render would be wasted work.
@@ -188,10 +188,10 @@ function PanelComponent(props: { controller: PanelController; api: TuiApi; theme
                 the component is never mounted (gotcha 3). */}
             <box width={0} height={0} />
             {/* Status-line (A6) — always-on dim row under the prompt.
-                Legion --text-muted, theme-selected (P1-4: dark/light via
+                Legion --text-muted, theme-selected (dark/light via
                 paletteFor) — same dim tone card-spec.ts uses for hints, so
                 the status line never drifts from the card's own dim tone. */}
-            {/* BUGFIX: `<Show>` with no `fallback` renders an empty text-node
+            {/* `<Show>` with no `fallback` renders an empty text-node
                 placeholder for its false branch. Under the installed
                 @opentui/solid reconciler that placeholder throws ("Orphan
                 text error: … must have a <text> as a parent") unless its
@@ -234,11 +234,11 @@ function PanelComponent(props: { controller: PanelController; api: TuiApi; theme
                     c.zIndex = 4000;
                 }}
             >
-                {/* BUGFIX: see the statusText <Show>'s comment above — same
+                {/* See the statusText <Show>'s comment above — same
                     orphan-text-node crash on the false branch, same fix. */}
                 <Show when={localView()} keyed fallback={<box width={0} height={0} />}>
                     {(current) => {
-                        // P1-5: derive the card's actual width from the terminal's
+                        // Derive the card's actual width from the terminal's
                         // current width instead of always using the fixed 44-col
                         // default — clampAnchor only clamps the LEFT position, it
                         // never shrinks the card, so a narrower terminal used to
@@ -251,7 +251,7 @@ function PanelComponent(props: { controller: PanelController; api: TuiApi; theme
                         const innerWidth = Math.max(6, cardWidth - 4); // − 2 border − 2 pad
 
                         // Build the card spec by discriminating on kind.
-                        // Theme (P1-4) and innerWidth (P1-5) thread into every
+                        // Theme and innerWidth thread into every
                         // builder so the card's colors match the detected terminal
                         // background and its wrap width fits the actual terminal.
                         let spec;
@@ -272,6 +272,8 @@ function PanelComponent(props: { controller: PanelController; api: TuiApi; theme
                                 current.total,
                                 current.cycleNextKey,
                                 current.cyclePrevKey,
+                                current.applyKey,
+                                current.ignoreKey,
                             );
                             spec = buildCardSpec(
                                 vm,
@@ -340,12 +342,12 @@ function PanelComponent(props: { controller: PanelController; api: TuiApi; theme
                                 paddingBottom={0}
                                 flexDirection="column"
                                 onMouseDown={() => {
-                                    // A7 / §4: click the card body → apply the pinned
+                                    // Click the card body to apply the pinned
                                     // suggestion, or accept the rephrase. Discrete
                                     // apply/ignore hint spans (below) stopPropagation
                                     // so they don't ALSO fire this default.
                                     // Degrades gracefully when terminal doesn't report mouse.
-                                    // P1-6: the actual (kind → action) decision lives in
+                                    // The actual (kind → action) decision lives in
                                     // mouse-dispatch.ts (pure, unit-tested) — this handler
                                     // is just the caller.
                                     runDispatchedAction(dispatchCardClick(current.kind), props.controller);
@@ -366,10 +368,7 @@ function PanelComponent(props: { controller: PanelController; api: TuiApi; theme
                                 {spec.rows.map((row, rowIndex) => (
                                     <box
                                         flexDirection="row"
-                                        // BUGFIX (hints row visually colliding / diff-row
-                                        // wrap corrupting the replacement word — user
-                                        // reports "hints overlapping" + "pinned word
-                                        // vanishes"): a row with MULTIPLE <text> children
+                                        // A row with multiple <text> children
                                         // (card-spec.ts's discrete apply/ignore/cycle hint
                                         // segments; the diff row's wrapped arrow+text pair)
                                         // overflows this box's width whenever the segments'
@@ -379,10 +378,8 @@ function PanelComponent(props: { controller: PanelController; api: TuiApi; theme
                                         // child individually and lets it internally
                                         // re-wrap — different children wrap at different
                                         // points and their second lines land on the SAME
-                                        // row, jamming into each other (e.g. "x ignore"
-                                        // colliding into "esc close" as "ignoreesc", or the
-                                        // arrow gluing onto the replacement word with its
-                                        // separating space eaten). `overflow="hidden"`
+                                        // row. This can join hints or remove the space
+                                        // between the arrow and replacement. `overflow="hidden"`
                                         // clips any excess at the card's edge instead —
                                         // the same clean truncation the single-segment
                                         // hints line had before these segments were split
@@ -494,7 +491,7 @@ function GhostComponent(props: { api: TuiApi; theme: TerminalTheme }) {
     // re-executes when the signal changes. Same pattern as PanelComponent's
     // <Show when={localView()} keyed> at L170.
     return (
-        // BUGFIX: see PanelComponent's statusText <Show> comment — no
+        // See PanelComponent's statusText <Show> comment — no
         // `fallback` means the false branch (ghost === null, the common
         // case) throws an orphan-text-node error under the installed
         // @opentui/solid reconciler when this Show sits directly under a
@@ -547,7 +544,7 @@ function GhostComponent(props: { api: TuiApi; theme: TerminalTheme }) {
                             width={ghostW}
                             height={1}
                         >
-                            {/* Legion --text-muted, theme-selected (P1-4) — same
+                            {/* Legion --text-muted, theme-selected — same
                                 dim tone as the status line + card hints. */}
                             <text fg={dimHex}>{current.text}</text>
                         </box>

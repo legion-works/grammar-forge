@@ -35,15 +35,20 @@ Set these fields in `options`:
 | `allowRemoteBridge` | `false` | Set to `true` to use a URL that is not loopback. |
 | `realtimeDelayMs` | `500` | Sets the interval after a text change, in milliseconds. |
 | `applyAllHotkey` | `ctrl+.` | Applies all current suggestions. |
+| `applyPinnedHotkey` | `alt+return` | Applies the suggestion at the cursor. |
+| `ignorePinnedHotkey` | `alt+x` | Ignores the suggestion at the cursor. |
 | `nextIssueHotkey` | `ctrl+g` | Moves the cursor to the next issue. |
 | `prevIssueHotkey` | `ctrl+shift+g` | Moves the cursor to the previous issue. |
 | `cycleNextHotkey` | `ctrl+n` | Selects the next issue when the cursor has a suggestion. |
 | `cyclePrevHotkey` | `ctrl+p` | Selects the previous issue when the cursor has a suggestion. |
 | `allowUntestedHostVersion` | `false` | Set to `true` to use a different OpenCode version. The plugin continues to check the composer API. |
 
+Each hotkey must include `Ctrl`, `Alt`, `Meta`, or `Super`.
+
 ## Use
 
-- Move the cursor to an underline to see its suggestion in the footer. Use `Return` to apply it.
+- Move the cursor to an underline to see its suggestion in the footer. Use `Alt+Return` to apply it or `Alt+X` to ignore it.
+- Move the cursor away from the suggestion to close the hint. `Return`, `Escape`, and `x` keep their OpenCode functions.
 - The footer shows the issue count and bridge state. If the bridge is unavailable, type again to retry.
 - The plugin masks the text of each compact paste mark and text that agrees with a known secret pattern. The bridge gets the masked text. OpenCode uses plain text for a small paste. The plugin can check that text.
 - Rephrase, ghost text, and mouse shortcuts are not available.

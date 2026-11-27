@@ -5,5 +5,5 @@ export default defineConfig({
     resolve: {
         alias: { "@": resolve(import.meta.dirname, "../browser/src") },
     },
-    test: { environment: "node" },
+    test: { environment: "node", setupFiles: ["./vitest.setup.ts"] },
 });

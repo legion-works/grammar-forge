@@ -18,8 +18,8 @@ vi.mock("solid-js", () => import("solid-js/dist/solid.js"));
 function host(version = "2.3.2", options: unknown = {}, renderer: object = Object.assign(new EventEmitter(), { currentFocusedEditor: null })) {
     const show = vi.fn();
     const removeSlot = vi.fn();
-    const slot = vi.fn(() => removeSlot);
-    const layer = vi.fn<(create: () => { enabled?: boolean | (() => boolean); commands?: readonly { id?: string }[] }) => void>();
+    const slot = vi.fn<(claim: Parameters<setupModule.Oc2Context["ui"]["slot"]>[0]) => () => void>(() => removeSlot);
+    const layer = vi.fn<setupModule.Oc2Context["keymap"]["layer"]>();
     return { app: { version }, options, renderer, ui: { toast: { show }, slot }, keymap: { layer } };
 }
 
@@ -75,10 +75,11 @@ describe("OpenCode 2 setup", () => {
         const context = host("2.3.2", { rephraseHotkey: "ctrl+r", completionEnabled: true }, renderer);
         const cleanup = setupModule.setupOc2(context);
         const layers = context.keymap.layer.mock.calls.map(([read]) => read());
-        expect(layers.flatMap((layer) => layer.commands?.map(({ id }) => id))).toEqual(expect.arrayContaining([
-            "grammarforge.applyAll", "grammarforge.review.next", "grammarforge.review.prev", "grammarforge.details.apply",
-        ]));
-        expect(layers.flatMap((layer) => layer.commands?.map(({ id }) => id)).join()).not.toMatch(/rephrase|completion/);
+        const commands = layers.flatMap(({ commands }) => commands);
+        expect(commands.map(({ bind }) => bind).sort()).toEqual([
+            "alt+return", "alt+x", "ctrl+.", "ctrl+g", "ctrl+n", "ctrl+p", "ctrl+shift+g",
+        ]);
+        expect(commands.every((command) => !("id" in command))).toBe(true);
         expect(renderer.listenerCount("focused_editor")).toBe(1);
         cleanup?.();
         cleanup?.();
@@ -113,7 +114,7 @@ describe("OpenCode 2 setup", () => {
         const controller = createDetailsPanelController();
         const { node, setBridge, dispose } = createRoot((dispose) => {
             const [bridge, setBridge] = createSignal<"checking" | "ready">("checking");
-            const node = statusModule.renderStatusSlot(controller, bridge, () => undefined) as unknown as { text: string };
+            const node = statusModule.renderStatusSlot(controller, bridge, () => undefined, "ctrl+k") as unknown as { text: string };
             return { node, setBridge, dispose };
         });
         try {
@@ -125,7 +126,54 @@ describe("OpenCode 2 setup", () => {
                 kind: "suggestion", item: { category: "grammar", original: "go", replacement: "goes" },
                 index: 0, total: 1, displayStart: 3, cycleNextKey: "ctrl+n", cyclePrevKey: "ctrl+p",
             });
-            expect(node.text).toContain("goes · return apply");
+            expect(node.text).toContain("goes · ctrl+k apply");
+        } finally {
+            dispose();
+        }
+    });
+
+    it("isolates a slot render error and disables GrammarForge once", async () => {
+        const context = host();
+        setupModule.setupOc2(context);
+        vi.spyOn(statusModule, "renderStatusSlot").mockImplementation(() => { throw new Error("render"); });
+        const claim = context.ui.slot.mock.calls[0]![0];
+        expect(claim.render({ mode: "normal" })).toBeNull();
+        await Promise.resolve();
+        expect(context.ui.toast.show).toHaveBeenCalledTimes(1);
+        expect(context.ui.slot.mock.results[0]?.value).toHaveBeenCalledTimes(1);
+    });
+
+    it("rejects unmodified options and accepts modified pinned keys", () => {
+        expect(setupModule.resolveOc2Options({
+            applyPinnedHotkey: "return", ignorePinnedHotkey: "x", applyAllHotkey: "escape",
+            cycleNextHotkey: "n", cyclePrevHotkey: "alt+p, x", nextIssueHotkey: "x", prevIssueHotkey: "shift+x",
+        })).toMatchObject({
+            applyPinnedHotkey: "alt+return", ignorePinnedHotkey: "alt+x", applyAllHotkey: "ctrl+.",
+            cycleNextHotkey: "ctrl+n", cyclePrevHotkey: "ctrl+p", nextIssueHotkey: "ctrl+g", prevIssueHotkey: "ctrl+shift+g",
+        });
+        expect(setupModule.resolveOc2Options({ applyPinnedHotkey: " Ctrl+K ", ignorePinnedHotkey: "alt+i" }))
+            .toMatchObject({ applyPinnedHotkey: "ctrl+k", ignorePinnedHotkey: "alt+i" });
+    });
+
+    it("isolates errors from a status effect after the slot mounts", async () => {
+        const { createRoot, createSignal } = await import("solid-js");
+        const [changed, setChanged] = createSignal(false);
+        const context = Object.assign(host(), { theme: { text: {
+            get muted(): string {
+                if (changed()) throw new Error("theme read");
+                return "white";
+            },
+        } } });
+        setupModule.setupOc2(context);
+        const claim = context.ui.slot.mock.calls[0]![0];
+        const dispose = createRoot((dispose) => {
+            expect(claim.render({ mode: "normal" })).not.toBeNull();
+            return dispose;
+        });
+        try {
+            expect(() => setChanged(true)).not.toThrow();
+            await Promise.resolve();
+            expect(context.ui.toast.show).toHaveBeenCalledTimes(1);
         } finally {
             dispose();
         }

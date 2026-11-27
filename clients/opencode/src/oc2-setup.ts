@@ -1,4 +1,5 @@
-import { createSignal } from "solid-js";
+import { catchError, createSignal } from "solid-js";
+import { isLocalBridgeUrl } from "@/api/url";
 import { createComposerAdapter } from "./composer-adapter";
 import { logDebug } from "./debug";
 import { createDetailsPanelController } from "./details-panel-view";
@@ -10,7 +11,7 @@ type ToastVariant = "info" | "success" | "warning" | "error";
 type HostLayer = {
     priority?: number;
     enabled?: () => boolean;
-    commands: Array<{ id: string; title?: string; bind: string | false; run: () => void | false }>;
+    commands: Array<{ title?: string; bind: string; run: () => void | false }>;
 };
 
 export interface Oc2Context {
@@ -18,7 +19,7 @@ export interface Oc2Context {
     options: unknown;
     renderer: unknown;
     theme?: { text: { muted: unknown } };
-    keymap: { layer(factory: () => HostLayer): void; shortcuts?(id: string): readonly string[] };
+    keymap: { layer(factory: () => HostLayer): void };
     ui: {
         toast: { show(options: { message: string; variant: ToastVariant }): void };
         slot(claim: { append: "prompt.footer.status"; render(input: { mode: "normal" | "shell" }): unknown }): () => void;
@@ -29,6 +30,7 @@ const supportedVersions = new Set(["2.3.2", "2.4.2"]);
 const defaultBridge = "http://127.0.0.1:8000";
 const hotkeyFields = [
     "applyAllHotkey", "cycleNextHotkey", "cyclePrevHotkey", "nextIssueHotkey", "prevIssueHotkey",
+    "applyPinnedHotkey", "ignorePinnedHotkey",
 ] as const;
 
 function bridgeUrl(value: unknown): string {
@@ -44,11 +46,6 @@ function bridgeUrl(value: unknown): string {
     return defaultBridge;
 }
 
-function loopback(value: string): boolean {
-    const host = new URL(value).hostname;
-    return host === "localhost" || host === "[::1]" || host.startsWith("127.") && /^127(?:\.\d+){3}$/.test(host);
-}
-
 export function resolveOc2Options(options: unknown) {
     const raw = options && typeof options === "object" && !Array.isArray(options)
         ? options as Record<string, unknown> : {};
@@ -61,7 +58,11 @@ export function resolveOc2Options(options: unknown) {
     };
     for (const key of hotkeyFields) {
         const value = raw[key];
-        if (typeof value === "string" && !/\p{Cc}/u.test(value)) valid[key] = value;
+        if (typeof value !== "string") continue;
+        const binding = value.trim().toLowerCase();
+        if (/^(?:shift\+)*(?:ctrl|alt|meta|super)\+(?:(?:ctrl|alt|shift|meta|super)\+)*[^\p{Cc}\s+,]+$/u.test(binding)) {
+            valid[key] = binding;
+        }
     }
     return { ...resolveSettings(valid), allowUntestedHostVersion: raw.allowUntestedHostVersion === true };
 }
@@ -89,7 +90,7 @@ export function setupOc2(context: Oc2Context): (() => void) | undefined {
             stopWithToast(`untested OpenCode version ${context.app.version}`);
             return;
         }
-        if (!settings.allowRemoteBridge && !loopback(settings.bridgeUrl)) {
+        if (!settings.allowRemoteBridge && !isLocalBridgeUrl(settings.bridgeUrl, "loopback")) {
             stopWithToast("the bridge URL must be loopback unless allowRemoteBridge is true");
             return;
         }
@@ -117,8 +118,11 @@ export function setupOc2(context: Oc2Context): (() => void) | undefined {
                 const enabled = () => !stopped && active && Boolean(adapter.prompt.ref()) && (layer.enabled?.() ?? true);
                 const commands = (layer.commands ?? []).flatMap(({ name, title, run }) => {
                     if (name.startsWith("grammarforge.rephrase") || name.startsWith("grammarforge.completion")) return [];
+                    const bind = layer.bindings?.find(({ cmd }) => cmd === name)?.key;
+                    if (!bind) return [];
                     return [{
-                        id: name, title, bind: layer.bindings?.find(({ cmd }) => cmd === name)?.key ?? false as const,
+                        // Named commands can use host overrides that capture typing keys.
+                        title, bind,
                         run(): void | false {
                             try {
                                 if (!enabled()) return false;
@@ -143,12 +147,15 @@ export function setupOc2(context: Oc2Context): (() => void) | undefined {
             // A loopback endpoint must not redirect a prompt to a different host.
             fetch: (url, init) => fetch(url, { ...init, redirect: "error" }),
         }));
+        const onStatusError = () => queueMicrotask(() => stopWithToast("the status slot failed"));
         disposers.add(context.ui.slot({
             append: "prompt.footer.status",
-            render: ({ mode }) => mode === "normal" ? renderStatusSlot(
-                controller, bridge, () => context.theme?.text.muted,
-                () => context.keymap.shortcuts?.("grammarforge.details.apply")[0] ?? "return",
-            ) : null,
+            render: ({ mode }) => {
+                if (stopped || mode !== "normal") return null;
+                return catchError(() => renderStatusSlot(
+                    controller, bridge, () => context.theme?.text.muted, settings.applyPinnedHotkey,
+                ), onStatusError) ?? null;
+            },
         }));
         logDebug("OC2 plugin ready", { version: context.app.version });
         return cleanup;

@@ -14,7 +14,7 @@
 //             The diff ships as THREE pre-rendered strings (left,
 //             arrow, right) so the bun-only renderer can color
 //             left=red, arrow=dim, right=green without re-parsing.
-//   hints  : "⏎ apply · x ignore · {cycleNextKey} {cyclePrevKey} cycle · esc close"
+//   hints  : apply, ignore, and cycle key bindings
 //             (cycleNextKey/cyclePrevKey are threaded in from the
 //             settings; the hint always reflects the actually bound
 //             keys so it never drifts from the keymap).
@@ -67,6 +67,8 @@ export interface DetailsViewModel {
      *  keys baked into `hints`. */
     cycleNextKey: string;
     cyclePrevKey: string;
+    applyKey: string;
+    ignoreKey: string;
 }
 
 export interface DetailsItemInput {
@@ -82,6 +84,8 @@ export function buildDetailsViewModel(
     total: number,
     cycleNextKey: string = "/",
     cyclePrevKey: string = ".",
+    applyKey: string = "alt+return",
+    ignoreKey: string = "alt+x",
 ): DetailsViewModel {
     const categoryLabel =
         CATEGORY_LABEL[(item.category as Category) ?? "unknown"] ?? CATEGORY_LABEL.unknown;
@@ -107,7 +111,7 @@ export function buildDetailsViewModel(
         diffRight = item.replacement;
     }
     const diffArrow = " → ";
-    const hints = `⏎ apply · x ignore · ${cycleNextKey} ${cyclePrevKey} cycle · esc close`;
+    const hints = `${applyKey} apply · ${ignoreKey} ignore · ${cycleNextKey} ${cyclePrevKey} cycle`;
     const fullText = [title, `${diffLeft}${diffArrow}${diffRight}`, hints].join("\n");
     return {
         title,
@@ -123,5 +127,7 @@ export function buildDetailsViewModel(
         fullText,
         cycleNextKey,
         cyclePrevKey,
+        applyKey,
+        ignoreKey,
     };
 }

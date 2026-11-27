@@ -43,6 +43,8 @@ export interface SuggestionPanelView {
      *  in so the card's hint line can reflect the actual bound key
      *  — never drift from the keymap. */
     cyclePrevKey: string;
+    applyKey?: string;
+    ignoreKey?: string;
 }
 
 export interface RephraseLoadingView {
