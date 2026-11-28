@@ -23,7 +23,7 @@ GrammarForge underlines issues in the OpenCode composer. It changes text only wh
 ```
 
 Use the directory path, not a file path. OpenCode loads `tui.ts` and supplies OpenTUI and Solid.
-The plugin accepts OpenCode 2.3.2 and 2.4.2. A host patch is not necessary.
+The plugin has live tests on OpenCode 2.3.2 and 2.4.2. A host patch is not necessary. On a different version, the plugin shows one warning and continues. If the composer API changed, the plugin stops and shows the cause.
 
 ## Options
 
@@ -41,7 +41,6 @@ Set these fields in `options`:
 | `prevIssueHotkey` | `alt+k` | Moves the cursor to the previous issue. |
 | `cycleNextHotkey` | `alt+n` | Selects the next issue when the cursor has a suggestion. |
 | `cyclePrevHotkey` | `alt+p` | Selects the previous issue when the cursor has a suggestion. |
-| `allowUntestedHostVersion` | `false` | Set to `true` to use a different OpenCode version. The plugin continues to check the composer API. |
 
 Each hotkey must include `Ctrl`, `Alt`, `Meta`, or `Super`.
 If a hotkey uses an OpenCode default key, GrammarForge uses its own default key.

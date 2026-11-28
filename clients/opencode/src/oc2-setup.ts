@@ -28,7 +28,10 @@ export interface Oc2Context {
     };
 }
 
-const supportedVersions = new Set(["2.3.2", "2.4.2"]);
+// Versions with a live test of the composer route. Other versions attach with a
+// warning: the capability probe in composer-adapter.ts refuses a changed API.
+const testedVersions = new Set(["2.3.2", "2.4.2"]);
+const newestTestedVersion = "2.4.2";
 const defaultBridge = "http://127.0.0.1:8000";
 const hotkeyFields = Object.keys(composerHotkeyDefaults);
 
@@ -62,7 +65,9 @@ export function resolveOc2Options(options: unknown, version?: string) {
         realtimeDelayMs: typeof delay === "number" && Number.isSafeInteger(delay) && delay >= 0 && delay <= 2_147_483_647
             ? delay : undefined,
     };
-    const reserved = new Set((version && Object.hasOwn(hostKeybinds, version) ? hostKeybinds[version] : [])?.map(normalizeKeybind));
+    // An untested host has no keymap fixture, so check against the newest one.
+    const keymapVersion = version && Object.hasOwn(hostKeybinds, version) ? version : newestTestedVersion;
+    const reserved = new Set(hostKeybinds[keymapVersion]?.map(normalizeKeybind));
     for (const key of hotkeyFields) {
         const value = raw[key];
         if (typeof value !== "string") continue;
@@ -75,7 +80,7 @@ export function resolveOc2Options(options: unknown, version?: string) {
             }
         }
     }
-    return { ...resolveSettings(valid), allowUntestedHostVersion: raw.allowUntestedHostVersion === true };
+    return resolveSettings(valid);
 }
 
 export function setupOc2(context: Oc2Context): (() => void) | undefined {
@@ -97,9 +102,11 @@ export function setupOc2(context: Oc2Context): (() => void) | undefined {
     };
     try {
         const settings = resolveOc2Options(context.options, context.app.version);
-        if (!supportedVersions.has(context.app.version) && !settings.allowUntestedHostVersion) {
-            stopWithToast(`untested OpenCode version ${context.app.version}`);
-            return;
+        const tested = testedVersions.has(context.app.version);
+        logDebug("OC2 host version", { version: context.app.version, tested });
+        if (!tested) {
+            try { context.ui.toast.show({ message: `GrammarForge: untested OpenCode ${context.app.version}`, variant: "warning" }); }
+            catch { logDebug("OC2 version toast failed"); }
         }
         if (!settings.allowRemoteBridge && !isLocalBridgeUrl(settings.bridgeUrl, "loopback")) {
             stopWithToast("the bridge URL must be loopback unless allowRemoteBridge is true");

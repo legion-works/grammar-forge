@@ -293,7 +293,14 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
         if (missing) return fail(`missing ${missing}`);
         const partTypeId = candidate.extmarks.getTypeId(promptPartType);
         if (partTypeId == null) return;
+        // Probe the return shapes too: an untested host can keep a method name
+        // and change what it returns.
+        if (!Number.isInteger(partTypeId) || partTypeId < 0) return fail(`extmarks.getTypeId returned ${String(partTypeId)}`);
         if (candidate !== attached?.editor) {
+            const issueTypeId = candidate.extmarks.getTypeId(issueType) ?? candidate.extmarks.registerType(issueType);
+            if (!Number.isInteger(issueTypeId) || issueTypeId < 0) {
+                return fail(`extmarks.registerType returned ${String(issueTypeId)}`);
+            }
             detach();
             attached = attach(candidate, partTypeId);
             attached.listen();

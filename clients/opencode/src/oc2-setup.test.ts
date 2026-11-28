@@ -35,16 +35,42 @@ describe("OpenCode 2 setup", () => {
         cleanup?.();
     });
 
-    it("shows one toast and stops on untested versions unless explicitly overridden", () => {
-        const refused = host("2.5.0", { allowUntestedHostVersion: "true" });
-        expect(setupModule.setupOc2(refused)).toBeUndefined();
-        expect(refused.ui.toast.show).toHaveBeenCalledTimes(1);
-        expect(refused.ui.slot).not.toHaveBeenCalled();
-        expect(refused.keymap.layer).not.toHaveBeenCalled();
-        const overridden = host("2.5.0", { allowUntestedHostVersion: true });
-        setupModule.setupOc2(overridden)?.();
-        expect(overridden.ui.toast.show).not.toHaveBeenCalled();
-        expect(overridden.ui.slot).toHaveBeenCalledTimes(1);
+    it("warns once and continues on an untested version", () => {
+        const context = host("2.5.0");
+        const cleanup = setupModule.setupOc2(context);
+        expect(cleanup).toBeTypeOf("function");
+        expect(context.ui.toast.show).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ message: "GrammarForge: untested OpenCode 2.5.0", variant: "warning" }),
+        );
+        expect(context.ui.slot).toHaveBeenCalledTimes(1);
+        cleanup?.();
+    });
+
+    it("checks overrides on an untested version against the newest known host keymap", () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        try {
+            expect(setupModule.resolveOc2Options({ cyclePrevHotkey: "ctrl+p" }, "2.5.0").cyclePrevHotkey).toBe("alt+p");
+            expect(warn).toHaveBeenCalledTimes(1);
+        } finally {
+            warn.mockRestore();
+        }
+    });
+
+    it.each([
+        ["extmarks.registerType", (type: string): unknown => (type === "prompt-part" ? 1 : null), (): unknown => undefined],
+        ["extmarks.getTypeId", (type: string): unknown => (type === "prompt-part" ? "1" : null), (): unknown => 2],
+    ])("stops with one toast if %s returns the wrong shape", (name, getTypeId, registerType) => {
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const candidate = {
+            getClipboardText() {}, editBuffer: new EventEmitter(),
+            extmarks: { getTypeId, registerType }, setSelection() {}, insertText() {}, deleteSelection() {},
+        };
+        const renderer = Object.assign(new EventEmitter(), { currentFocusedEditor: candidate });
+        const context = host("2.5.0", {}, renderer);
+        expect(setupModule.setupOc2(context)).toBeUndefined();
+        expect(context.ui.toast.show).toHaveBeenLastCalledWith(expect.objectContaining({ message: expect.stringContaining(`${name} returned`) }));
+        expect(context.ui.slot).not.toHaveBeenCalled();
+        expect(renderer.eventNames()).toEqual([]);
     });
 
     it.each(["currentFocusedEditor", "editBuffer.on", "extmarks.registerType", "setSelection", "insertText"])(
@@ -151,8 +177,8 @@ describe("OpenCode 2 setup", () => {
             applyPinnedHotkey: "alt+.", ignorePinnedHotkey: "alt+x", applyAllHotkey: "alt+;",
             cycleNextHotkey: "alt+n", cyclePrevHotkey: "alt+p", nextIssueHotkey: "alt+j", prevIssueHotkey: "alt+k",
         });
-        expect(setupModule.resolveOc2Options({ applyPinnedHotkey: " Ctrl+K ", ignorePinnedHotkey: "alt+i" }))
-            .toMatchObject({ applyPinnedHotkey: "ctrl+k", ignorePinnedHotkey: "alt+i" });
+        expect(setupModule.resolveOc2Options({ applyPinnedHotkey: " Alt+Q ", ignorePinnedHotkey: "alt+i" }))
+            .toMatchObject({ applyPinnedHotkey: "alt+q", ignorePinnedHotkey: "alt+i" });
     });
 
     it("isolates errors from a status effect after the slot mounts", async () => {
