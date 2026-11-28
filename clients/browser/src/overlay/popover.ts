@@ -29,6 +29,7 @@ export interface PopoverOptions {
     /** Viewport rect of the highlight the card is anchored to. Measure
      *  BEFORE re-rendering the overlay (INSTRUCTIONS §D). */
     anchorRect: DOMRect
+    clearRect?: DOMRect
     category: Category
     /** Bridge-supplied explanation. */
     message: string
@@ -174,7 +175,7 @@ export function showPopover(root: ShadowRoot, options: PopoverOptions): PopoverH
         panel.setAttribute('popover', 'manual')
     }
 
-    positionPanel(panel, options.anchorRect, view)
+    positionPanel(panel, options.anchorRect, view, options.clearRect)
 
     const meta = CATEGORY_META[options.category]
     panel.innerHTML = renderInnerHTML(meta.label, meta.badge, options)
@@ -285,10 +286,11 @@ export function showPopover(root: ShadowRoot, options: PopoverOptions): PopoverH
     return handle
 }
 
-function positionPanel(panel: HTMLElement, anchor: DOMRect, view: Window): void {
+function positionPanel(panel: HTMLElement, anchor: DOMRect, view: Window, clear?: DOMRect): void {
     const vw = view.innerWidth
     const vh = view.innerHeight
-    const spaceBelow = vh - anchor.bottom
+    const belowEdge = clear ? Math.max(anchor.bottom, clear.bottom) : anchor.bottom
+    const spaceBelow = vh - belowEdge
     const showAbove = spaceBelow < PANEL_HEIGHT_ESTIMATE
     let left = anchor.left
     if (left + PANEL_WIDTH > vw)
@@ -296,10 +298,11 @@ function positionPanel(panel: HTMLElement, anchor: DOMRect, view: Window): void 
     if (left < VIEWPORT_GUTTER) left = VIEWPORT_GUTTER
     panel.style.left = `${left}px`
     if (showAbove) {
-        panel.style.bottom = `${vh - anchor.top + 8}px`
+        const aboveEdge = clear ? Math.min(anchor.top, clear.top) : anchor.top
+        panel.style.bottom = `${vh - aboveEdge + 8}px`
         panel.style.top = 'auto'
     } else {
-        panel.style.top = `${anchor.bottom + 8}px`
+        panel.style.top = `${belowEdge + 8}px`
         panel.style.bottom = 'auto'
     }
 }

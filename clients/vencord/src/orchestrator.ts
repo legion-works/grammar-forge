@@ -907,6 +907,7 @@ export function startOrchestrator(
         closePopoverFor(el)
         const handle = showPopover(overlay.root, {
             anchorRect,
+            clearRect: composerClearRect(el),
             category: item.category,
             message: item.message,
             diffOriginal: item.diffOriginal,

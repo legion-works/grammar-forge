@@ -190,6 +190,33 @@ describe('showPopover (W1-3: correction card)', () => {
         expect(card.style.top).toBe('auto')
     })
 
+    it('places the card above the composer and toolbar when the anchor is near the bottom', () => {
+        const anchorRect = new DOMRect(100, 700, 80, 16)
+        const clearRect = new DOMRect(80, 592, 600, 144)
+        showPopover(root, mkOptions({ anchorRect, clearRect }))
+        const card = root.querySelector<HTMLElement>('.gf-card')
+        expect(card?.style.bottom).toBe('184px')
+        expect(card?.style.top).toBe('auto')
+    })
+
+    it('places the card below the composer when there is room below the clear rect', () => {
+        const anchorRect = new DOMRect(100, 240, 80, 16)
+        const clearRect = new DOMRect(80, 164, 600, 156)
+        showPopover(root, mkOptions({ anchorRect, clearRect }))
+        const card = root.querySelector<HTMLElement>('.gf-card')
+        expect(card?.style.top).toBe('328px')
+        expect(card?.style.bottom).toBe('auto')
+    })
+
+    it('flips above when only the anchor has enough room below', () => {
+        const anchorRect = new DOMRect(100, 520, 80, 16)
+        const clearRect = new DOMRect(80, 448, 600, 312)
+        showPopover(root, mkOptions({ anchorRect, clearRect }))
+        const card = root.querySelector<HTMLElement>('.gf-card')
+        expect(card?.style.top).toBe('auto')
+        expect(card?.style.bottom).toBe('328px')
+    })
+
     it('clamps horizontally to the viewport gutter when the anchor is near the right edge', () => {
         // anchor.left=900; left + PANEL_WIDTH(300) = 1200 > vw(1024) → clamp
         // to vw - PANEL_WIDTH - VIEWPORT_GUTTER = 1024 - 300 - 10 = 714.
