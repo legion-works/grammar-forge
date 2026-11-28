@@ -1588,11 +1588,15 @@ describe("startOrchestrator", () => {
         ["secret", "😀 漢字 password" + "=", "秘密🔒"],
         ["paste part", "😀 漢字 ", "秘密🔒"],
         ["lowercase bearer", "Authorization: bearer ", "xY123_+/-" + "abcdefgh="],
+        ["JSON bearer", '{"aUtHoRiZaTiOn"\n :  "bEaReR\t', "dummy/token"],
+        ["single-quoted bearer", "{'Authorization' : 'bearer ", "dummy/token"],
         ["quoted password", "password" + "=", '"three demo words"'],
         ["quoted CLI password", "--password" + " ", "'three demo words'"],
+        ["multiline shell assignment", "DEMO_PASSWORD" + "=", '"dummy\ncontinuation"'],
+        ["multiline CLI password", "--password" + " ", "'dummy\ncontinuation'"],
         ["closed key block", "Key:\n", ["-----BEGIN", "PRIVATE KEY-----\nFAKE\n-----END", "PRIVATE KEY-----"].join(" ")],
     ])("runCheck masks a %s and drops overlapping suggestions at bridge byte offsets", async (kind, before, maskedValue) => {
-        const after = "\nWe has an issue";
+        const after = (kind === "JSON bearer" ? '"}' : kind === "single-quoted bearer" ? "'}" : "") + "\nWe has an issue";
         const text = before + maskedValue + after;
         const masked = before + " ".repeat(maskedValue.length) + after;
         const maskedByteStart = Buffer.byteLength(before);
@@ -1654,10 +1658,13 @@ describe("startOrchestrator", () => {
         }
     });
 
-    test.each(["incomplete private key", "host read failure"])("checks again after %s without sending the unsafe snapshot", async (scenario) => {
+    test.each(["incomplete private key", "marker alone", "inline PEM mention", "unfinished quoted password", "host read failure"])("protects the request for %s", async (scenario) => {
         const opening = ["-----BEGIN", "PRIVATE KEY-----"].join(" ");
         const closing = ["-----END", "PRIVATE KEY-----"].join(" ");
-        const partial = `Draft:\n${opening}\nFAKE`;
+        const passwordPrefix = "DEMO_PASSWORD" + "=";
+        const partial = scenario === "inline PEM mention" ? `The \`${opening}\` line starts the block.`
+            : scenario === "unfinished quoted password" ? passwordPrefix + '"demo\nvalue\\'
+            : `Draft:\n${opening}${scenario === "marker alone" ? "" : "\nFAKE"}`;
         let text = partial;
         const correct = vi.fn<NonNullable<OrchestratorDeps["correct"]>>(async ({ text }) => ({ original: text, score: 90, suggestions: [] }));
         const ref = {
@@ -1680,6 +1687,11 @@ describe("startOrchestrator", () => {
         const stop = startOrchestrator(api, { realtimeDelayMs: 5 }, { correct });
         try {
             await vi.advanceTimersByTimeAsync(5);
+            if (scenario === "inline PEM mention" || scenario === "unfinished quoted password") {
+                const safe = scenario === "inline PEM mention" ? partial : passwordPrefix + " ".repeat(text.length - passwordPrefix.length);
+                expect(correct).toHaveBeenCalledExactlyOnceWith({ text: safe, source: "opencode" });
+                return;
+            }
             expect(correct).not.toHaveBeenCalled();
             text = `${partial}\n${closing}`;
             change();

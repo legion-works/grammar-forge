@@ -80,6 +80,8 @@ test.each([
     "Say Basic dXNlcjpwYXNz in this example.",
     "Read the file at /usr/local/share/project-v2/readme.md.",
     "const apiKey = getKey()",
+    'const headers = { "authorization": "not a bearer value" }',
+    `const marker = "${["-----BEGIN", "PRIVATE KEY-----"].join(" ")}"`,
     "The marker is a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1.",
     "The alphabet is abcdefghijklmnopqrstuvwxyzABCDEF.",
     "The number is 01234567890123456789012345678901.",

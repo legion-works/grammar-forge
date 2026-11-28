@@ -9,17 +9,21 @@ const secretShapes: ReadonlyArray<{ shape: string; pattern: RegExp; accept?: (va
     { shape: "bearer", pattern: /\bAuthorization[ \t]*:[ \t]*Bearer[ \t]+(?<value>[A-Za-z0-9._~+/-]+=*)/dgi },
     {
         shape: "bearer",
+        pattern: /(?:(["'])Authorization\1|\bAuthorization)\s*:\s*(?:"\s*Bearer\s+(?<double>(?:\\[\s\S]|[^"\\])*(?:\\(?=$))?)|'\s*Bearer\s+(?<single>[^']*))/dgi,
+    },
+    {
+        shape: "bearer",
         pattern: /\bBearer[ \t]+(?<value>[A-Za-z0-9._~+/-]{16,}=*)/dg,
         accept: (value) => /\d/.test(value) || /[A-Z]/.test(value) && /[a-z]/.test(value),
     },
     { shape: "basic", pattern: /\bAuthorization[ \t]*:[ \t]*Basic[ \t]+(?<value>[A-Za-z0-9+/]+={0,2})/dgi },
     {
         shape: "assignment",
-        pattern: /(?<![A-Za-z0-9_])(?=[A-Z_])[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)=(?<value>"(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'|\S+)/dg,
+        pattern: /(?<![A-Za-z0-9_])(?=[A-Z_])[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)=(?<value>"(?:\\[\s\S]|[^"\\])*(?:"|\\?$)|'[^']*(?:'|$)|\S+)/dg,
     },
     {
         shape: "password",
-        pattern: /(?<![\w-])(?:--password(?:=|[ \t]+)|password[ \t]*[:=][ \t]*)(?<value>"(?:\\.|[^"\\\r\n])*"?|'[^'\r\n]*'?)/dgi,
+        pattern: /(?<![\w-])(?:--password(?:=|[ \t]+)|password[ \t]*[:=][ \t]*)(?<value>"(?:\\[\s\S]|[^"\\])*(?:"|\\?$)|'[^']*(?:'|$))/dgi,
     },
     {
         shape: "password",
@@ -38,8 +42,8 @@ const secretShapes: ReadonlyArray<{ shape: string; pattern: RegExp; accept?: (va
 const uuidPattern = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const gitShaPattern = /^[a-f\d]{40}$/i;
 
-const pemOpen = /-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY)-----/g;
-const pemClosed = /-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY)-----[ \t]*\r?\n[\s\S]*?^[ \t]*-----END \1-----[ \t]*(?=\r?$)/gm;
+const pemOpen = /^[ \t]*-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY)-----[ \t]*(?=\r?$)/gm;
+const pemClosed = /^[ \t]*-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY)-----[ \t]*\r?\n[\s\S]*?^[ \t]*-----END \1-----[ \t]*(?=\r?$)/gm;
 
 export function scanPrivateKeyBlocks(text: string): { ranges: SecretRange[]; unclosed: boolean } {
     const ranges = [...text.matchAll(pemClosed)].map(({ index, 0: block }) => ({ start: index, end: index + block.length, shape: "pem" }));
@@ -76,8 +80,10 @@ export function maskSecretShapes(text: string, privateKeys = scanPrivateKeyBlock
     for (const { shape, pattern, accept } of secretShapes) {
         for (const match of text.matchAll(pattern)) {
             if (accept && !accept(match.groups?.value ?? match[0])) continue;
-            const value = match.indices?.groups?.value;
+            const groups = match.indices?.groups;
+            const value = groups?.value ?? groups?.double ?? groups?.single;
             const [start, end] = value ?? [match.index, match.index + match[0].length];
+            if (start === end) continue;
             matches.push({ start, end, shape });
             if (value) labels.push({ start: match.index, end: start });
         }
