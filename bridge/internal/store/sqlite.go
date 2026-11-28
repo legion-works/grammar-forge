@@ -10,6 +10,7 @@ import (
 	"sort"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/grammarforge/bridge/internal/correction"
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
@@ -85,6 +86,12 @@ func Open(path string) (*SQLite, error) {
 // entry, atomically. Returns the correction id and the edit ids (parallel to
 // ev.Edits) — Suggestion.ID is the EDIT id, the unit /signal attributes to.
 func (s *SQLite) LogCorrection(ctx context.Context, ev correction.Event) (int64, []int64, error) {
+	for i, edit := range ev.Edits {
+		span := correction.Span{Start: edit.SpanStart, End: edit.SpanEnd}
+		if err := validateEditSpan(ev.Original, span); err != nil {
+			return 0, nil, fmt.Errorf("edit %d: %w", i, err)
+		}
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, nil, fmt.Errorf("begin tx: %w", err)
@@ -384,9 +391,7 @@ func countWords(s string) int {
 // aggregation time we JOIN each edit to its parent correction, widen the
 // span to the surrounding whitespace-delimited word boundaries, and
 // reconstruct the WORD-LEVEL pair (e.g. "has"→"have") that the user
-// actually accepted. Rows with invalid spans (span_end > len(parent) or
-// start>end) and rows whose reconstructed original==suggestion are
-// silently dropped.
+// actually accepted. Skip invalid spans and pairs with the same text.
 //
 // Both accepted and rejected pairs are ordered most-recent-first
 // (MAX(signal_ts) DESC, then MAX(id) DESC for deterministic ties within
@@ -423,10 +428,8 @@ func (s *SQLite) PersonalizationExamples(ctx context.Context) (correction.Person
 		if err := rows.Scan(&id, &parent, &spanStart, &spanEnd, &replacement, &signal, &signalTS); err != nil {
 			return correction.PersonalizationData{}, fmt.Errorf("scan pair: %w", err)
 		}
-		// Skip rows whose span is unrecoverable (the corrector's diff
-		// never produces these, but a corrupt row must not panic the
-		// aggregation path).
-		if spanStart > spanEnd || spanEnd > len(parent) {
+		span := correction.Span{Start: spanStart, End: spanEnd}
+		if validateEditSpan(parent, span) != nil {
 			continue
 		}
 		// Widen to the surrounding word and splice the replacement in.
@@ -475,6 +478,17 @@ func (s *SQLite) PersonalizationExamples(ctx context.Context) (correction.Person
 		Accepted: orderAndCapPairs(acc, 20, 1),
 		Rejected: orderAndCapPairs(rej, 20, 3),
 	}, nil
+}
+
+func validateEditSpan(original string, span correction.Span) error {
+	if err := span.Validate(len(original)); err != nil {
+		return err
+	}
+	if (span.Start < len(original) && !utf8.RuneStart(original[span.Start])) ||
+		(span.End < len(original) && !utf8.RuneStart(original[span.End])) {
+		return fmt.Errorf("byte span [%d,%d) splits a UTF-8 rune", span.Start, span.End)
+	}
+	return nil
 }
 
 // pairKey is the (Original, Suggestion) tuple the aggregation groups by.

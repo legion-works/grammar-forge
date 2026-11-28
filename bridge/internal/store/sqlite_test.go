@@ -32,6 +32,38 @@ func TestLogCorrectionAndCount(t *testing.T) {
 	require.Equal(t, int64(1), mustCount(t, s))
 }
 
+func TestLogCorrectionRejectsInvalidEditSpansAtomically(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		start, end int
+	}{
+		{"negative start", -1, 3},
+		{"negative end", 0, -1},
+		{"past end", 0, 10},
+		{"inverted", 3, 2},
+		{"split rune at start", 4, 5},
+		{"split rune at end", 3, 4},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newTestStore(t)
+			id, editIDs, err := s.LogCorrection(t.Context(), correction.Event{
+				Original: "café cat",
+				Edits: []correction.EditRecord{
+					{SpanEnd: 5, Original: "café", Replacement: "coffee"},
+					{SpanStart: tt.start, SpanEnd: tt.end, Replacement: "a"},
+				},
+			})
+			require.Error(t, err)
+			require.Zero(t, id)
+			require.Empty(t, editIDs)
+			require.Zero(t, mustCount(t, s))
+			var editCount int
+			require.NoError(t, s.db.QueryRow(`SELECT COUNT(*) FROM edits`).Scan(&editCount))
+			require.Zero(t, editCount)
+		})
+	}
+}
+
 func TestLogSignalUpdatesRow(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
@@ -426,28 +458,53 @@ func TestPersonalizationExamplesReconstructsWordPairFromTailFragment(t *testing.
 	}, got.Accepted, "tail-fragment span must be widened to the containing word and the replacement spliced in")
 }
 
-// An out-of-range span (span_end > len(parent.Original) or start>end) is
-// unrecoverable: drop the row silently rather than emit a junk pair.
 func TestPersonalizationExamplesSkipsInvalidSpan(t *testing.T) {
 	s := newTestStore(t)
-	ctx := context.Background()
-	// Parent Original is "abc" (length 3). The edit's span is [10,20) —
-	// far past the end. After word-boundary expansion on a span that's
-	// already outside the text, the reconstructed pair would be junk
-	// (or an out-of-range slice panic). Drop the row.
-	_, editIDs, err := s.LogCorrection(ctx, correction.Event{
-		Original: "abc", Suggestion: "abc", Model: correction.ModelLLM,
-		Edits: []correction.EditRecord{
-			{SpanStart: 10, SpanEnd: 20, Original: "x", Replacement: "y", Model: correction.ModelLLM},
-		},
-	})
-	require.NoError(t, err)
-	require.NoError(t, s.LogSignal(ctx, editIDs[0], correction.SignalAccepted))
+	ctx := t.Context()
+	seedPersonalizationEdit(t, s, "café cat", 10, 20, "a", correction.SignalAccepted)
+	seedPersonalizationEdit(t, s, "café cat", 5, 2, "a", correction.SignalAccepted)
+	seedPersonalizationEdit(t, s, "café cat", 4, 5, "a", correction.SignalAccepted)
+	seedPersonalizationEdit(t, s, "café cat", 3, 4, "a", correction.SignalAccepted)
+	seedPersonalizationEdit(t, s, "café cat", 0, 5, "coffee", correction.SignalAccepted)
 
 	got, err := s.PersonalizationExamples(ctx)
 	require.NoError(t, err)
-	require.Empty(t, got.Accepted, "rows with out-of-range spans must be skipped, not rendered as junk")
+	require.Equal(t, []correction.EditPair{{Original: "café", Suggestion: "coffee", Count: 1}}, got.Accepted)
 	require.Empty(t, got.Rejected)
+}
+
+func TestRejectSuppressorRefreshKeepsLastGoodWithInvalidSpan(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	for range 3 {
+		seedPersonalizationEdit(t, s, "setup", 0, 5, "set up", correction.SignalRejected)
+	}
+	suppressor := correction.NewRejectSuppressor(s, time.Millisecond)
+	require.Eventually(t, func() bool {
+		return suppressor.Suppressed(ctx, "setup", "set up")
+	}, time.Second, time.Millisecond)
+
+	seedPersonalizationEdit(t, s, "grey cat", -1, 3, "a", correction.SignalIgnored)
+	for range 3 {
+		seedPersonalizationEdit(t, s, "cleanup", 0, 7, "clean up", correction.SignalRejected)
+	}
+	require.Eventually(t, func() bool {
+		return suppressor.Suppressed(ctx, "cleanup", "clean up")
+	}, time.Second, time.Millisecond, "a new pair proves the refresh completed after the bad row was added")
+	require.True(t, suppressor.Suppressed(ctx, "setup", "set up"))
+}
+
+func seedPersonalizationEdit(t *testing.T, s *SQLite, original string, start, end int, replacement string, signal correction.Signal) {
+	t.Helper()
+	ctx := t.Context()
+	_, editIDs, err := s.LogCorrection(ctx, correction.Event{
+		Original: original,
+		Edits:    []correction.EditRecord{{Replacement: replacement}},
+	})
+	require.NoError(t, err)
+	_, err = s.db.ExecContext(ctx, `UPDATE edits SET span_start = ?, span_end = ? WHERE id = ?`, start, end, editIDs[0])
+	require.NoError(t, err)
+	require.NoError(t, s.LogSignal(ctx, editIDs[0], signal))
 }
 
 // An edit whose reconstruction produces pairOriginal == pairSuggestion is a
