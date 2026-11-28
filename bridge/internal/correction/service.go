@@ -744,9 +744,9 @@ func (s *Service) correctOnce(ctx context.Context, req Request) ([]Suggestion, e
 //     correction-tuned.
 //   - Style LLM error: logged at Warn, grammar returned unchanged. Style
 //     is a layer ON TOP of grammar; it must never fail the request.
-//   - Any style suggestion whose span overlaps a grammar suggestion is
-//     dropped. Grammar is authoritative — when both pipelines want to edit
-//     the same byte range, the grammar edit wins.
+//   - If grammar and style spans overlap, keep the grammar edit. An insertion
+//     can conflict at the start or end of a replacement span because clients
+//     widen insertions before they apply them.
 //   - Style-vs-style overlaps are also deduped (first-by-span-start wins).
 //
 // The function is pure except for the LLM call and the log; safe to invoke
@@ -774,19 +774,16 @@ func (s *Service) appendStyleSuggestions(ctx context.Context, req Request, gramm
 	}
 	styled := diffToSuggestionsCategory(req.Text, strings.TrimSpace(out), CategoryStyle)
 
-	// Drop style edits that overlap any grammar edit. Build a span set
-	// of grammar suggestions once; O(N*M) is fine for typical N (grammar
-	// edits) and M (style edits) — both small.
 	var surviving []Suggestion
 	for _, ss := range styled {
-		overlapsGrammar := false
+		conflictsWithGrammar := false
 		for _, gs := range grammar {
-			if overlaps(gs.Span, ss.Span) {
-				overlapsGrammar = true
+			if overlaps(gs.Span, ss.Span) || zeroWidthSuggestionsConflict(gs.Span, ss.Span) {
+				conflictsWithGrammar = true
 				break
 			}
 		}
-		if overlapsGrammar {
+		if conflictsWithGrammar {
 			continue
 		}
 		// Style-vs-style dedup: drop if it overlaps a previously-kept

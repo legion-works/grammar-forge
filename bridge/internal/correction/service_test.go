@@ -1060,6 +1060,28 @@ func TestCorrectPickyStyleOverlapDroppedForGrammar(t *testing.T) {
 	require.Empty(t, styleEdits, "style edit overlapping a grammar edit must be dropped")
 }
 
+func TestCorrectPickyKeepsGrammarInsertionAtStyleReplacementEnd(t *testing.T) {
+	store := &fakeStore{}
+	const original = "He go home every day, then reads a book in the evening."
+	const grammar = "He goes home every day, then reads a book in the evening."
+	llm := &scriptedLLM{
+		grammarOut: grammar,
+		styleOut:   "He walks home every day, then reads a book in the evening.",
+	}
+	service := NewService(pickyPB{}, nil, llm, store, "m", fastPolicy())
+
+	got, err := service.Correct(t.Context(), Request{Text: original, Picky: true})
+
+	require.NoError(t, err)
+	require.Equal(t, 1, llm.styleN)
+	require.Len(t, got.Suggestions, 1)
+	require.Equal(t, CategoryGrammar, got.Suggestions[0].Category)
+	require.Equal(t, Span{Start: 5, End: 5}, got.Suggestions[0].Span)
+	require.Equal(t, "es", got.Suggestions[0].Replacement)
+	require.Len(t, store.lastEvent.Edits, 1)
+	require.Equal(t, grammar, store.lastEvent.Suggestion)
+}
+
 func TestAppendStyleSuggestionsKeepsGrammarBeforeStyle(t *testing.T) {
 	original := "The quick brown fox jump over the lazy dog"
 	grammar := []Suggestion{{
