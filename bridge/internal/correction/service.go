@@ -1068,6 +1068,11 @@ func (s *Service) finalize(ctx context.Context, req Request, all []Suggestion) (
 		return all[i].Span.Start < all[j].Span.Start
 	})
 	all = deduplicateFinalizeSuggestions(all)
+	// The store refuses all of the event when one edit span is out of range
+	// or divides a UTF-8 rune. Remove these suggestions here, and the correct
+	// suggestions keep the feedback IDs that the store gives.
+	// A client cannot apply a suggestion that has a bad span.
+	all = s.dropInvalidSpans(req.Text, all)
 	result := Correction{Original: req.Text, Suggestions: all, Score: score(req.Text, all)}
 	if len(all) == 0 {
 		return result, nil
@@ -1715,6 +1720,32 @@ func score(original string, suggestions []Suggestion) int {
 	return sc
 }
 
+// dropInvalidSpans removes each suggestion that has a byte span out of range,
+// an inverted span, or a span that starts or ends in a UTF-8 rune.
+// The store uses the same rule and refuses all of the event for one such span.
+func (s *Service) dropInvalidSpans(text string, sugs []Suggestion) []Suggestion {
+	out := sugs[:0:0]
+	for _, sg := range sugs {
+		if validTextSpan(text, sg.Span) {
+			out = append(out, sg)
+			continue
+		}
+		s.log.Warn("dropped suggestion with invalid span",
+			"start", sg.Span.Start, "end", sg.Span.End, "text_len", len(text), "model", sg.Model)
+	}
+	return out
+}
+
+func validTextSpan(text string, span Span) bool {
+	if span.Validate(len(text)) != nil {
+		return false
+	}
+	if span.Start < len(text) && !utf8.RuneStart(text[span.Start]) {
+		return false
+	}
+	return span.End >= len(text) || utf8.RuneStart(text[span.End])
+}
+
 // dropAllowlisted removes suggestions whose edit falls ENTIRELY within
 // allowlisted words (case-insensitive): a single dictionary word, or several
 // separated by whitespace — the LLM can merge two adjacent unknown words into
@@ -1727,8 +1758,8 @@ func score(original string, suggestions []Suggestion) int {
 // non-allowlisted token (including punctuation glued to a dictionary word) is
 // kept — it is still a real correction. Zero-width spans (pure insertions)
 // are never suppressed. Suggestions with invalid spans (e.g. out of bounds)
-// are passed through unchanged; Span.Validate is the source of truth and the
-// rest of the pipeline is robust to it.
+// are passed through unchanged; finalize removes them later with
+// dropInvalidSpans.
 func (s *Service) dropAllowlisted(text string, sugs []Suggestion) []Suggestion {
 	out := make([]Suggestion, 0, len(sugs))
 	for _, sg := range sugs {

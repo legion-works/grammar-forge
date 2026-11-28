@@ -1149,6 +1149,23 @@ func TestFinalizeLogsExactReplacementOnce(t *testing.T) {
 	require.Equal(t, "They went", store.lastEvent.Suggestion)
 }
 
+func TestFinalizeDropsInvalidSpanAndLogsValidSibling(t *testing.T) {
+	store := &fakeStore{}
+	service := NewService(fakePB{}, nil, nil, store, "m", fastPolicy())
+	text := "café au lait"
+	splitsRune := Suggestion{Span: Span{Start: 4, End: 5}, Replacement: "e"}
+	outOfBounds := Suggestion{Span: Span{Start: 10, End: 40}, Replacement: "x"}
+	valid := Suggestion{Span: Span{Start: 6, End: 8}, Replacement: "with"}
+
+	got, err := service.finalize(t.Context(), Request{Text: text}, []Suggestion{splitsRune, outOfBounds, valid})
+
+	require.NoError(t, err)
+	require.Len(t, got.Suggestions, 1)
+	require.Equal(t, "with", got.Suggestions[0].Replacement)
+	require.Len(t, store.lastEvent.Edits, 1)
+	require.Equal(t, "café with lait", store.lastEvent.Suggestion)
+}
+
 func TestFinalizeKeepsGrammarInsertionAtStyleReplacementStart(t *testing.T) {
 	store := &fakeStore{}
 	service := NewService(fakePB{}, nil, nil, store, "m", fastPolicy())
