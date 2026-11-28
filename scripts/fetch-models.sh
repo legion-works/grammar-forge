@@ -55,8 +55,13 @@ else
 fi
 # Go 1.26.11 and later refuse CGo archives that contain LLVM bitcode. The
 # archive also contains native object code, which is sufficient for the link.
-# This step also runs for an archive that is already present.
-objcopy --remove-section=.llvmbc --remove-section=.llvmcmd "$NATIVE_DIR/libtokenizers.a"
+# This step also runs for an archive that is already present, but it changes
+# the archive only when the archive contains these sections.
+if objdump -h "$NATIVE_DIR/libtokenizers.a" | grep -E '\.llvm(bc|cmd)' >/dev/null; then
+  objcopy --remove-section=.llvmbc --remove-section=.llvmcmd \
+    "$NATIVE_DIR/libtokenizers.a" "$NATIVE_DIR/libtokenizers.a.partial"
+  mv "$NATIVE_DIR/libtokenizers.a.partial" "$NATIVE_DIR/libtokenizers.a"
+fi
 
 echo "==> [3/7] GECToR model.onnx (~345 MB, INT8, resumable)"
 if [ -f "$GECTOR_DIR/model.onnx" ]; then
