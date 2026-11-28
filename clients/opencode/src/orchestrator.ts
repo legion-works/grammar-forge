@@ -1525,6 +1525,7 @@ export function startOrchestrator(
         const onCursorMove = (): void => {
             const ref = api.prompt?.ref();
             if (!ref) {
+                detailsState.unpin();
                 logDebug("onCursorChange: no live ref", {});
                 return;
             }

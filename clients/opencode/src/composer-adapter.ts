@@ -126,6 +126,7 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
         const previous = attached;
         attached = undefined;
         previous?.dispose();
+        if (previous && !stopped) for (const callback of cursors) callback();
     }
 
     function dispose(): void {
@@ -340,6 +341,9 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
     }
 
     function focusChanged(): void {
+        guarded("notify composer focus loss", undefined, () => {
+            if (attached && !attached.focused()) for (const callback of cursors) callback();
+        });
         if (focusQueued) return;
         focusQueued = true;
         queueMicrotask(() => guarded("follow composer focus", undefined, () => {

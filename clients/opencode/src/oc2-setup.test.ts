@@ -245,22 +245,29 @@ describe("OpenCode 2 setup", () => {
         }
     });
 
-    it.each(["home.footer", "session.composer.top"])("renders a full-width pinned card at %s and nothing when unpinned", async (slot) => {
+    it.each([
+        ["home.footer", "lost"], ["session.composer.top", "palette"], ["home.footer", "destroyed"],
+    ] as const)("renders a full-width card at %s and clears it when focus is %s", async (slot, loss) => {
         const { createRoot } = await import("solid-js");
         const editBuffer = new EventEmitter();
         const text = "He go. We has it.";
         const candidate = {
             getClipboardText() {}, editBuffer,
-            plainText: text, cursorOffset: 0, getTextRange: (start: number, end: number) => text.slice(start, end),
+            plainText: text, cursorOffset: 0, isDestroyed: false, getTextRange: (start: number, end: number) => text.slice(start, end),
             focus() {}, clearSelection() {}, setSelection() {}, insertText() {}, deleteSelection() {},
             extmarks: {
                 getTypeId: (name: string) => name === "prompt-part" ? 1 : null,
                 registerType: () => 2, create: () => 1, delete: () => true, getAllForTypeId: () => [],
             },
         };
+        const setFrameCallback = vi.fn<(callback: () => Promise<void>) => void>();
+        const renderer = Object.assign(new EventEmitter(), {
+            currentFocusedEditor: candidate as unknown,
+            setFrameCallback, removeFrameCallback: vi.fn(),
+        });
         const context = Object.assign(host("2.4.2", {
             realtimeDelayMs: 5, cycleNextHotkey: "alt+q", applyPinnedHotkey: "alt+i",
-        }, Object.assign(new EventEmitter(), { currentFocusedEditor: candidate })), {
+        }, renderer), {
             theme: { text: { base: "white", muted: "gray", feedback: {
                 error: { base: "red" }, success: { base: "green" },
             } }, border: { base: "blue" } },
@@ -276,16 +283,29 @@ describe("OpenCode 2 setup", () => {
         const stop = setupModule.setupOc2(context);
         try {
             const claim = context.ui.slot.mock.calls.find(([{ append }]) => append === slot)?.[0];
+            const other = context.ui.slot.mock.calls.find(([{ append }]) => append === (
+                slot === "home.footer" ? "session.composer.top" : "home.footer"
+            ))?.[0];
             expect(claim).toBeDefined();
+            expect(other).toBeDefined();
+            const render = (target: typeof claim): (() => unknown) => {
+                const result = target?.append === "home.footer" ? target.render({})
+                    : target?.append === "session.composer.top" ? target.render({ sessionID: "example-session" }) : null;
+                return typeof result === "function" ? result as () => unknown : () => result;
+            };
+            const checkRemount = () => createRoot((close) => {
+                try { expect(render(other)()).toBeNull(); }
+                finally { close(); }
+            });
             const { read, dispose } = createRoot((dispose) => ({
-                read: (claim?.append === "home.footer" ? claim.render({})
-                    : claim?.append === "session.composer.top" ? claim.render({ sessionID: "example-session" }) : null) as () => unknown,
-                dispose,
+                read: render(claim), dispose,
             }));
             try {
                 expect(read()).toBeNull();
                 await vi.advanceTimersByTimeAsync(5);
-                expect(globalThis.fetch).toHaveBeenCalled();
+                expect(globalThis.fetch).toHaveBeenCalledWith(expect.stringContaining("/correct"), expect.objectContaining({
+                    proxy: false, redirect: "error",
+                }));
                 candidate.cursorOffset = 4;
                 editBuffer.emit("cursor-changed");
                 await vi.advanceTimersByTimeAsync(0);
@@ -312,6 +332,23 @@ describe("OpenCode 2 setup", () => {
                 editBuffer.emit("cursor-changed");
                 await vi.advanceTimersByTimeAsync(0);
                 expect(read()).toBeNull();
+                checkRemount();
+
+                candidate.cursorOffset = 11;
+                editBuffer.emit("cursor-changed");
+                await vi.advanceTimersByTimeAsync(0);
+                expect(read()).not.toBeNull();
+                if (loss === "destroyed") {
+                    candidate.isDestroyed = true;
+                    await setFrameCallback.mock.calls[0]![0]();
+                } else {
+                    renderer.currentFocusedEditor = loss === "palette" ? {} : null;
+                    renderer.emit("focused_editor", renderer.currentFocusedEditor, candidate);
+                }
+                checkRemount();
+                expect(read()).toBeNull();
+                expect(context.keymap.layer.mock.calls.map(([readLayer]) => readLayer())
+                    .flatMap((layer) => layer.enabled?.() ? layer.commands : [])).toEqual([]);
             } finally {
                 dispose();
             }

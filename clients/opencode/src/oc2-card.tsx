@@ -9,13 +9,13 @@ export interface CardTheme {
     hue?: { accent?: { 500?: Color } };
 }
 
-export function renderCardSlot(controller: PanelController, readTheme: () => CardTheme | undefined) {
+export function renderCardSlot(controller: PanelController, readTheme: () => CardTheme | undefined, isFocused = () => true) {
     const [view, setView] = createSignal(controller.currentView());
     onCleanup(controller.subscribe(setView));
 
     return createMemo(() => {
         const pinned = view();
-        if (pinned?.kind !== "suggestion") return null;
+        if (pinned?.kind !== "suggestion" || !isFocused()) return null;
         const theme = readTheme();
         const { item, total } = pinned;
         const replacement = item.isDeletion ? "(delete)" : item.replacement;

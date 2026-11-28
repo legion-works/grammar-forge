@@ -221,7 +221,7 @@ export function setupOc2(context: Oc2Context): (() => void) | undefined {
         const renderCard = () => {
             if (stopped) return null;
             return catchError(
-                () => renderCardSlot(controller, () => context.theme),
+                () => renderCardSlot(controller, () => context.theme, () => Boolean(adapter.prompt.ref())),
                 () => queueMicrotask(() => stopWithToast("the suggestion card failed")),
             ) ?? null;
         };
