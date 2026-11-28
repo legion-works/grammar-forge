@@ -5,8 +5,11 @@ import { resolveOc2Options } from "./oc2-setup";
 
 test.each(["2.3.2", "2.4.2"])("no GrammarForge default collides with OpenCode %s", (version) => {
     const host = hostKeybinds[version];
-    expect(host).toHaveLength(170);
-    expect(host).toEqual(expect.arrayContaining(["ctrl+p", "ctrl+n", "ctrl+g", "ctrl+.", "alt+return"]));
+    expect(host).toHaveLength(172);
+    // ctrl+v uses the object binding form and ctrl+x is the leader constant.
+    expect(host).toEqual(
+        expect.arrayContaining(["ctrl+p", "ctrl+n", "ctrl+g", "ctrl+.", "alt+return", "ctrl+v", "ctrl+x"]),
+    );
     const settings = resolveOc2Options({}, version);
     for (const key of Object.keys(composerHotkeyDefaults) as (keyof typeof composerHotkeyDefaults)[]) {
         expect(settings[key]).toBe(composerHotkeyDefaults[key]);
@@ -22,9 +25,18 @@ test.each(["2.3.2", "2.4.2"])("OpenCode %s conflicts warn and fall back; valid o
             cyclePrevHotkey: "ctrl+p",
             applyAllHotkey: "ctrl+.",
             nextIssueHotkey: "alt+q",
+            ignorePinnedHotkey: "ctrl+v",
+            prevIssueHotkey: "ctrl+x",
         }, version);
-        expect(settings).toMatchObject({ applyPinnedHotkey: "alt+.", cyclePrevHotkey: "alt+p", applyAllHotkey: "alt+;", nextIssueHotkey: "alt+q" });
-        expect(warn).toHaveBeenCalledTimes(3);
+        expect(settings).toMatchObject({
+            applyPinnedHotkey: "alt+.",
+            cyclePrevHotkey: "alt+p",
+            applyAllHotkey: "alt+;",
+            nextIssueHotkey: "alt+q",
+            ignorePinnedHotkey: "alt+x",
+            prevIssueHotkey: "alt+k",
+        });
+        expect(warn).toHaveBeenCalledTimes(5);
         expect(warn).toHaveBeenCalledWith(expect.stringContaining(`conflicts with an OpenCode ${version} key`));
     } finally {
         warn.mockRestore();

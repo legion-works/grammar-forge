@@ -7,12 +7,20 @@ if (!upstream) throw new Error("Usage: node scripts/generate-host-keybinds.mjs <
 const entries = ["2.3.2", "2.4.2"].map((version) => {
     const source = execFileSync("git", ["-C", upstream, "show", `v${version}:packages/tui/src/config/keybind.ts`], { encoding: "utf8" });
     const keys = new Set();
-    for (const [, encoded] of source.matchAll(/^\s*"[^"]+":\s*keybind\(("(?:[^"\\]|\\.)*")/gm)) {
+    const addKeys = (encoded) => {
         for (const value of JSON.parse(encoded).split(",")) {
             const key = value.trim().toLowerCase();
             if (key && key !== "none") keys.add(key);
         }
-    }
+    };
+    // String form: "action": keybind("ctrl+c,ctrl+d", ...).
+    for (const [, encoded] of source.matchAll(/^\s*"[^"]+":\s*keybind\(("(?:[^"\\]|\\.)*")/gm)) addKeys(encoded);
+    // Object form: "prompt.paste": keybind({ key: "ctrl+v", ... }, ...).
+    for (const [, encoded] of source.matchAll(/^\s*"[^"]+":\s*keybind\(\{\s*key:\s*("(?:[^"\\]|\\.)*")/gm)) addKeys(encoded);
+    // The leader key is a constant, not a string literal in the binding.
+    const leader = source.match(/^export const LeaderDefault = ("(?:[^"\\]|\\.)*")/m);
+    if (!leader) throw new Error(`No LeaderDefault found for v${version}`);
+    addKeys(leader[1]);
     if (keys.size === 0) throw new Error(`No key bindings found for v${version}`);
     return `    ${JSON.stringify(version)}: [\n${[...keys].sort().map((key) => `        ${JSON.stringify(key)},`).join("\n")}\n    ],`;
 });
