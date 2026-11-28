@@ -137,6 +137,16 @@ describe('showRephraseButton (split control: Rephrase + Synonyms)', () => {
             expect(container.style.top).toBe('306px')
         })
 
+        it('positions below the selection when the clear rect ends earlier', () => {
+            const root = mkRoot()
+            showRephraseButton(root, {
+                anchorRect: new DOMRect(100, 80, 80, 20),
+                clearRect: new DOMRect(90, 60, 100, 30),
+                onClick: vi.fn<() => void>(),
+            })
+            expect(root.querySelector<HTMLElement>('.gf-rephrase-btn')?.style.top).toBe('106px')
+        })
+
         it('omitting clearRect positions exactly as before (back-compat — browser client passes none)', () => {
             const anchor = new DOMRect(100, 80, 80, 20)
             const root = mkRoot()

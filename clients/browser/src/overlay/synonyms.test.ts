@@ -535,4 +535,25 @@ describe('showSynonyms (DOM mount)', () => {
         const POPOVER_GAP_BELOW = 6
         expect(top).toBeGreaterThanOrEqual(100 + POPOVER_GAP_BELOW)
     })
+
+    it('keeps composer clearance when the measured height makes the popover flip', async () => {
+        const root = mkRoot()
+        const handle = showSynonyms(
+            root,
+            mkOptions({
+                anchorRect: new DOMRect(80, 500, 50, 18),
+                clearRect: new DOMRect(0, 450, 800, 100),
+            }),
+        )
+        try {
+            const pop = root.querySelector<HTMLElement>('.gf-syn')!
+            expect(pop.style.top).toBe('556px')
+            const realHeight = 240
+            Object.defineProperty(pop, 'offsetHeight', { value: realHeight })
+            await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+            expect(Number.parseFloat(pop.style.top) + realHeight).toBe(450 - 14)
+        } finally {
+            handle.destroy()
+        }
+    })
 })

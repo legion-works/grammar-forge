@@ -1304,35 +1304,26 @@ describe('vencord orchestrator — applyAllForHighConf end-to-end (P1-6d)', () =
         document.querySelectorAll('[data-grammarforge-overlay]').forEach((el) => el.remove())
     })
 
-    it('accept-high applies only the >=0.90 suggestion and leaves the low-confidence one open', async () => {
-        // "teh word bad" — a high-confidence spelling fix ("teh"->"the",
-        // 0.95) and a low-confidence style nudge ("bad"->"good", 0.5).
-        // Byte offsets == code-unit offsets here (ASCII only).
+    async function applyBatchFromPanel(action: 'accept-high' | 'accept-all') {
         const TEXT = 'teh word bad'
-        // Steady-state response for every call AFTER the initial one: only
-        // the still-open low-confidence item, at its position in "the word
-        // bad" (post-apply text). Set as the BASE implementation (not a
-        // "Once") because applySlateFix's own synthetic
-        // "insertReplacementText" beforeinput bubbles to the field's normal
-        // attachment listener and schedules an ADDITIONAL debounced
-        // recheck (same as it would on real Discord) beyond the
-        // orchestrator's own deliberate post-apply rerunFor call — every
-        // call from here on should see the same converged state.
+        const expectedText = action === 'accept-all' ? 'correct word good' : 'correct word bad'
+        const remaining: CorrectResponse['suggestions'] = []
+        if (action === 'accept-high') {
+            remaining.push({
+                id: 2,
+                span: { start: 13, end: 16 },
+                replacement: 'good',
+                model: 'llm',
+                confidence: 0.5,
+                category: 'style',
+            })
+        }
         correctStreamMock.mockImplementation(async (_req, onFast) => {
-            onFast({ original: 'the word bad', suggestions: [], score: 80 })
+            onFast({ original: expectedText, suggestions: [], score: 80 })
             return {
-                original: 'the word bad',
+                original: expectedText,
                 score: 80,
-                suggestions: [
-                    {
-                        id: 2,
-                        span: { start: 9, end: 12 },
-                        replacement: 'good',
-                        model: 'llm',
-                        confidence: 0.5,
-                        category: 'style',
-                    },
-                ],
+                suggestions: remaining,
             } as CorrectResponse
         })
         // The INITIAL check only: both suggestions, before anything is
@@ -1346,7 +1337,7 @@ describe('vencord orchestrator — applyAllForHighConf end-to-end (P1-6d)', () =
                     {
                         id: 1,
                         span: { start: 0, end: 3 },
-                        replacement: 'the',
+                        replacement: 'correct',
                         model: 'harper',
                         confidence: 0.95,
                         category: 'spelling',
@@ -1430,28 +1421,34 @@ describe('vencord orchestrator — applyAllForHighConf end-to-end (P1-6d)', () =
 
         // showHighConfButton requires 0 < highConfCount < visible.length —
         // with one 0.95 item and one 0.5 item out of two, it must render.
-        const acceptHighBtn = panel?.querySelector<HTMLButtonElement>('[data-action="accept-high"]')
-        expect(acceptHighBtn).not.toBeNull()
-        expect(acceptHighBtn?.textContent).toContain('1')
+        const acceptButton = panel?.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)
+        expect(acceptButton).toBeTruthy()
+        const buttonLabel = acceptButton?.textContent
 
-        acceptHighBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+        acceptButton?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
         // applyBatchFor yields a requestAnimationFrame between edits, then
         // calls rerunFor — drain both.
         await new Promise<void>((r) => requestAnimationFrame(() => r()))
         await new Promise<void>((r) => setTimeout(r, 200))
         await new Promise<void>((r) => requestAnimationFrame(() => r()))
 
-        // The high-confidence fix landed in the live DOM; the low-
-        // confidence suggestion's text ("bad") was left untouched.
-        expect(composer.textContent).toBe('the word bad')
-        // Only the high-confidence item's id was signalled as accepted.
-        // (getSummary().count reads visibleItems for the current field —
-        // after the recheck mock above, only the untouched style item
-        // remains open.)
-        expect(api.getSummary().count).toBe(1)
-
+        const result = { text: composer.textContent, count: api.getSummary().count, buttonLabel }
         composer.remove()
         wrapper.remove()
+        return result
+    }
+
+    it('accept-high leaves the low-confidence correction open', async () => {
+        const result = await applyBatchFromPanel('accept-high')
+        expect(result.buttonLabel).toContain('1')
+        expect(result.text).toBe('correct word bad')
+        expect(result.count).toBe(1)
+    })
+
+    it('accept-all applies length-changing replacements right to left', async () => {
+        const result = await applyBatchFromPanel('accept-all')
+        expect(result.text).toBe('correct word good')
+        expect(result.count).toBe(0)
     })
 })
 
@@ -1598,6 +1595,40 @@ describe('Feature 2: split rephrase/synonyms control (vencord parity)', () => {
         expect(root?.querySelector('.gf-syn')).not.toBeNull()
     })
 
+    it('places the split control and synonyms popover above the composer toolbar band', async () => {
+        api = startOrchestrator(
+            () => cfg,
+            () => {},
+        )
+        const composer = await mountComposer('hello world')
+        const bottom = window.innerHeight
+        const composerTop = bottom - 68
+        const selection = new DOMRect(80, bottom - 28, 50, 18)
+        const toolbarTop = composerTop - 56
+        vi.spyOn(composer, 'getBoundingClientRect').mockReturnValue(
+            new DOMRect(0, composerTop, 800, 68),
+        )
+        Range.prototype.getBoundingClientRect = () => selection
+        Range.prototype.getClientRects = () => [selection] as unknown as DOMRectList
+
+        selectRange(composer, 0, 5)
+        document.dispatchEvent(new Event('selectionchange'))
+        await new Promise<void>((resolve) => setTimeout(resolve, 200))
+
+        const root = document.querySelector('[data-grammarforge-overlay]')?.shadowRoot
+        const control = root?.querySelector<HTMLElement>('.gf-rephrase-btn')
+        expect(bottom - Number.parseFloat(control?.style.bottom ?? '')).toBe(toolbarTop - 6)
+        const synonymsButton = control?.querySelector<HTMLButtonElement>(
+            '.gf-rephrase-btn__synonyms',
+        )
+        expect(synonymsButton).toBeDefined()
+        synonymsButton?.click()
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+
+        const popover = root?.querySelector<HTMLElement>('.gf-syn')
+        expect(Number.parseFloat(popover?.style.top ?? '') + 140).toBe(toolbarTop - 14)
+    })
+
     it('a dblclick no longer auto-opens the synonyms popover (Feature 2c)', async () => {
         api = startOrchestrator(
             () => cfg,
@@ -1700,6 +1731,26 @@ describe('vencord orchestrator — send-clears-state (Enter send path)', () => {
         expect(api.getSummary().count).toBeGreaterThan(0)
         return { composer, wrapper }
     }
+
+    it('cancels a pending typing check when a native paste changes the composer', async () => {
+        const { composer } = await mountWithItems()
+        correctStreamMock.mockClear()
+        composer.textContent = 'teh quick foxe'
+        composer.dispatchEvent(
+            new InputEvent('beforeinput', {
+                inputType: 'insertText',
+                bubbles: true,
+                cancelable: true,
+                data: 'e',
+            }),
+        )
+        composer.dispatchEvent(new Event('paste', { bubbles: true }))
+        composer.textContent = 'teh quick foxe pasted text'
+
+        await new Promise<void>((resolve) => setTimeout(resolve, 200))
+
+        expect(correctStreamMock).not.toHaveBeenCalled()
+    })
 
     it('clears state when composer is emptied after Enter (the bug)', async () => {
         const { composer, wrapper } = await mountWithItems()

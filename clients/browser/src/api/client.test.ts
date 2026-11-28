@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BridgeClient } from '@/api/client'
+import { createSignalQueue } from '@/signal/queue'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -108,6 +109,36 @@ describe('BridgeClient.correct', () => {
 })
 
 describe('BridgeClient.signal', () => {
+    it('keeps a signal queue flush pending until all signal posts finish', async () => {
+        let resolveFirst!: (response: Response) => void
+        let resolveLast!: (response: Response) => void
+        const first = new Promise<Response>((resolve) => {
+            resolveFirst = resolve
+        })
+        const last = new Promise<Response>((resolve) => {
+            resolveLast = resolve
+        })
+        const transport = vi.fn<typeof fetch>().mockReturnValueOnce(first).mockReturnValueOnce(last)
+        const client = new BridgeClient('http://localhost', false, transport)
+        const queue = createSignalQueue({ send: (events) => client.signal(events) })
+        queue.enqueue({ id: 1, action: 'accepted', source: 'browser' })
+        queue.enqueue({ id: 2, action: 'ignored', source: 'browser' })
+
+        const finished = vi.fn<() => void>()
+        const flush = queue.flush().then(finished)
+        try {
+            expect(transport).toHaveBeenCalledTimes(2)
+            resolveFirst(new Response(null, { status: 204 }))
+            await new Promise<void>((resolve) => setTimeout(resolve, 0))
+            expect(finished).not.toHaveBeenCalled()
+        } finally {
+            resolveFirst(new Response(null, { status: 204 }))
+            resolveLast(new Response(null, { status: 204 }))
+            await flush
+        }
+        expect(finished).toHaveBeenCalledOnce()
+    })
+
     it('POSTs one {id, signal} per attributable event (action -> signal)', async () => {
         const bodies: unknown[] = []
         const fetchMock = vi.fn<typeof fetch>().mockImplementation((_url, init) => {
@@ -161,6 +192,7 @@ describe('BridgeClient.signalOnUnload (P0-2)', () => {
         c.signalOnUnload([
             { id: 7, action: 'accepted', category: 'grammar', source: 'browser' },
             { id: 9, action: 'ignored', source: 'browser' },
+            { id: 0, action: 'rejected', source: 'browser' },
             { action: 'accepted', source: 'browser' }, // no id -> unattributable, dropped
         ])
 
@@ -198,7 +230,7 @@ describe('BridgeClient.signalOnUnload (P0-2)', () => {
 })
 
 describe('BridgeClient.health', () => {
-    it('GETs /health, times out, and throws on non-ok', async () => {
+    it('GETs /health and throws on non-ok', async () => {
         const ok = vi.fn<typeof fetch>().mockResolvedValue(
             new Response(JSON.stringify({ status: 'ok', premium: true }), {
                 status: 200,
@@ -218,6 +250,25 @@ describe('BridgeClient.health', () => {
     it('refuses a non-local URL when allowRemote is false', async () => {
         const c = new BridgeClient('http://evil.com', false)
         await expect(c.health()).rejects.toThrow(/local/i)
+    })
+})
+
+describe('BridgeClient timeouts', () => {
+    it.each(['GET', 'stream'] as const)('aborts the %s transport at its timeout', async (kind) => {
+        vi.useFakeTimers()
+        const transport = vi.fn<typeof fetch>().mockReturnValue(new Promise(() => {}))
+        try {
+            const client = new BridgeClient('http://localhost', false, transport, 20)
+            if (kind === 'GET') void client.health()
+            else void client.correctStream({ text: 'hello', source: 'browser' }, () => {})
+            const signal = transport.mock.calls[0]?.[1]?.signal
+            await vi.advanceTimersByTimeAsync(19)
+            expect(signal?.aborted).toBe(false)
+            await vi.advanceTimersByTimeAsync(1)
+            expect(signal?.aborted).toBe(true)
+        } finally {
+            vi.useRealTimers()
+        }
     })
 })
 
@@ -769,6 +820,34 @@ describe('BridgeClient.correctStream', () => {
             )
             await client.correctStream({ text: 'd e f', source: 'browser' }, () => {})
             expect(String(fetchMock.mock.calls[0]![0])).toContain('/correct/stream')
+        })
+
+        it('keeps streaming enabled when cancellation interrupts the response body', async () => {
+            const transport = vi.fn<typeof fetch>().mockImplementationOnce(async (_url, init) => {
+                const body = new ReadableStream<Uint8Array>({
+                    start(stream) {
+                        init?.signal?.addEventListener('abort', () => {
+                            stream.error(new DOMException('body interrupted', 'AbortError'))
+                        })
+                    },
+                })
+                return new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+            })
+            const client = new BridgeClient('http://localhost', false, transport)
+            const ctrl = new AbortController()
+            const req = { text: 'a b c', source: 'browser' }
+            const pending = client.correctStream(req, () => {}, ctrl.signal)
+            ctrl.abort()
+            await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+
+            transport.mockResolvedValueOnce(
+                sseResponse(`event: final\ndata: ${JSON.stringify(FINAL)}\n\n`),
+            )
+            await expect(client.correctStream(req, () => {})).resolves.toEqual(FINAL)
+            expect(transport.mock.calls.map(([url]) => url)).toEqual([
+                'http://localhost/correct/stream',
+                'http://localhost/correct/stream',
+            ])
         })
 
         it('rejects immediately with AbortError (no fetch call) when the signal is already aborted', async () => {
