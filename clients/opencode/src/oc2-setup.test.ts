@@ -23,9 +23,70 @@ function host(version = "2.3.2", options: unknown = {}, renderer: object = Objec
     return { app: { version }, options, renderer, ui: { toast: { show }, slot }, keymap: { layer } };
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+});
 
 describe("OpenCode 2 setup", () => {
+    it.each([
+        ["hTtP_pRoXy", "unrelated.test", undefined, false],
+        ["HTTPS_PROXY", "127.0.0.1", "unrelated.test", false],
+        ["ALL_PROXY", "127.0.0.10", undefined, false],
+        ["HTTP_PROXY", "other.test, 127.0.0.1:8000", undefined, true],
+        ["HTTP_PROXY", "other.test", "127.0.0.1", true],
+        ["HTTP_PROXY", "*", undefined, true],
+    ])("guards requests under %s with bypass entries %s and %s", (proxy, upper, lower, allowed) => {
+        vi.stubEnv(proxy, "http://proxy.test");
+        vi.stubEnv("NO_PROXY", upper);
+        vi.stubEnv("no_proxy", lower);
+        const context = host();
+        const cleanup = setupModule.setupOc2(context);
+        try {
+            if (allowed) expect(cleanup).toBeTypeOf("function");
+            else {
+                expect(cleanup).toBeUndefined();
+                expect(context.ui.toast.show).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+                    message: expect.stringContaining("127.0.0.1 to NO_PROXY"),
+                }));
+                expect(context.ui.slot).not.toHaveBeenCalled();
+            }
+        } finally {
+            cleanup?.();
+        }
+    });
+
+    it("stops before fetch if an ambient proxy appears after setup", async () => {
+        vi.stubEnv("HTTP_PROXY", undefined);
+        vi.stubEnv("NO_PROXY", undefined);
+        vi.stubEnv("no_proxy", undefined);
+        const candidate = {
+            getClipboardText() {}, editBuffer: new EventEmitter(),
+            plainText: "He go", cursorOffset: 0, getTextRange: () => "", focus() {}, clearSelection() {},
+            extmarks: {
+                getTypeId: (name: string) => name === "prompt-part" ? 1 : null,
+                registerType: () => 2, create: () => 1, delete: () => true, getAllForTypeId: () => [],
+            },
+            setSelection() {}, insertText() {}, deleteSelection() {},
+        };
+        const context = host("2.4.2", { realtimeDelayMs: 5 }, Object.assign(new EventEmitter(), { currentFocusedEditor: candidate }));
+        const fetch = vi.spyOn(globalThis, "fetch");
+        vi.useFakeTimers();
+        const stop = setupModule.setupOc2(context);
+        try {
+            expect(stop).toBeTypeOf("function");
+            vi.stubEnv("HTTP_PROXY", "http://proxy.test");
+            await vi.advanceTimersByTimeAsync(5);
+            expect(fetch).not.toHaveBeenCalled();
+            expect(context.ui.toast.show).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+                message: expect.stringContaining("127.0.0.1 to NO_PROXY"),
+            }));
+        } finally {
+            stop?.();
+            vi.useRealTimers();
+        }
+    });
+
     it.each(["2.3.2", "2.4.2"])("allows %s and claims only prompt.footer.status", (version) => {
         const context = host(version);
         expect(setupModule).toHaveProperty("setupOc2");
@@ -63,7 +124,9 @@ describe("OpenCode 2 setup", () => {
         vi.spyOn(console, "error").mockImplementation(() => undefined);
         const candidate = {
             getClipboardText() {}, editBuffer: new EventEmitter(),
-            extmarks: { getTypeId, registerType }, setSelection() {}, insertText() {}, deleteSelection() {},
+            plainText: "", cursorOffset: 0, getTextRange: () => "", focus() {}, clearSelection() {},
+            extmarks: { getTypeId, registerType, create() {}, delete() {}, getAllForTypeId: () => [] },
+            setSelection() {}, insertText() {}, deleteSelection() {},
         };
         const renderer = Object.assign(new EventEmitter(), { currentFocusedEditor: candidate });
         const context = host("2.5.0", {}, renderer);
@@ -79,6 +142,7 @@ describe("OpenCode 2 setup", () => {
             const renderer = new EventEmitter();
             const candidate: Record<string, unknown> = {
                 getClipboardText() {}, editBuffer: new EventEmitter(),
+                plainText: "", cursorOffset: 0,
                 extmarks: { registerType() {}, getTypeId: () => 1 }, setSelection() {}, insertText() {}, deleteSelection() {},
             };
             if (name !== "currentFocusedEditor") {

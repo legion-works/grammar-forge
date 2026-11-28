@@ -55,6 +55,19 @@ function bridgeUrl(value: unknown): string {
     return defaultBridge;
 }
 
+function proxyBypassesBridge(url: URL): boolean {
+    const env = process.env;
+    if (!Object.keys(env).some((key) => /^(https?|all)_proxy$/i.test(key) && Boolean(env[key]))) return true;
+    // Bun uses lowercase no_proxy in preference to uppercase NO_PROXY.
+    const bypass = (env.no_proxy ?? env.NO_PROXY ?? "").trim().toLowerCase();
+    const host = url.hostname.toLowerCase();
+    const address = `${host}:${url.port || (url.protocol === "https:" ? "443" : "80")}`;
+    return bypass === "*" || bypass.split(",").some((entry) => {
+        const rule = entry.trim();
+        return rule === host || rule === address;
+    });
+}
+
 export function resolveOc2Options(options: unknown, version?: string) {
     const raw = options && typeof options === "object" && !Array.isArray(options)
         ? options as Record<string, unknown> : {};
@@ -112,6 +125,12 @@ export function setupOc2(context: Oc2Context): (() => void) | undefined {
             stopWithToast("the bridge URL must be loopback unless allowRemoteBridge is true");
             return;
         }
+        const endpoint = new URL(settings.bridgeUrl);
+        const proxyWarning = `add ${endpoint.hostname} to NO_PROXY (or no_proxy if set) to bypass the proxy`;
+        if (!proxyBypassesBridge(endpoint)) {
+            stopWithToast(proxyWarning);
+            return;
+        }
 
         const adapter = createComposerAdapter(context.renderer, stopWithToast);
         if (stopped) return;
@@ -164,7 +183,13 @@ export function setupOc2(context: Oc2Context): (() => void) | undefined {
             panelRenderer: () => controller,
             onBridgeState: setBridge,
             // A loopback endpoint must not redirect a prompt to a different host.
-            fetch: (url, init) => fetch(url, { ...init, redirect: "error" }),
+            fetch: (url, init) => {
+                if (!proxyBypassesBridge(endpoint)) {
+                    stopWithToast(proxyWarning);
+                    throw new Error("Bridge request blocked by proxy settings");
+                }
+                return fetch(url, { ...init, redirect: "error" });
+            },
         }));
         const onStatusError = () => queueMicrotask(() => stopWithToast("the status slot failed"));
         disposers.add(context.ui.slot({
