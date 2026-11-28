@@ -1735,6 +1735,7 @@ export function startOrchestrator(
                     original: item.diffOriginal,
                     replacement: item.diffCorrected,
                     isDeletion: item.diffIsDeletion,
+                    message: item.message,
                 },
                 index,
                 total: state.items.length,

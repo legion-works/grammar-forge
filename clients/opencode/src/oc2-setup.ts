@@ -5,6 +5,7 @@ import { logDebug } from "./debug";
 import { composerHotkeyDefaults } from "./hotkey-defaults";
 import { hostKeybinds } from "./host-keybinds.generated";
 import { createDetailsPanelController } from "./details-panel-view";
+import { renderCardSlot, type CardTheme } from "./oc2-card";
 import { renderStatusSlot, type BridgeState } from "./oc2-status";
 import type { TuiApi } from "./opencode-types";
 import { resolveSettings, startOrchestrator } from "./orchestrator";
@@ -20,11 +21,11 @@ export interface Oc2Context {
     app: { version: string };
     options: unknown;
     renderer: unknown;
-    theme?: { text: { muted: unknown } };
+    theme?: CardTheme;
     keymap: { layer(factory: () => HostLayer): void };
     ui: {
         toast: { show(options: { message: string; variant: ToastVariant }): void };
-        slot(claim: { append: "prompt.footer.status"; render(input: { mode: "normal" | "shell" }): unknown }): () => void;
+        slot(claim: { append: "prompt.footer.status" | "prompt.footer"; render(input: { mode: "normal" | "shell" }): unknown }): () => void;
     };
 }
 
@@ -199,6 +200,16 @@ export function setupOc2(context: Oc2Context): (() => void) | undefined {
                 return catchError(() => renderStatusSlot(
                     controller, bridge, () => context.theme?.text.muted, settings.applyPinnedHotkey,
                 ), onStatusError) ?? null;
+            },
+        }));
+        disposers.add(context.ui.slot({
+            append: "prompt.footer",
+            render: (input) => {
+                if (stopped) return null;
+                return catchError(
+                    () => renderCardSlot(controller, () => input.mode === "normal", () => context.theme),
+                    () => queueMicrotask(() => stopWithToast("the suggestion card failed")),
+                ) ?? null;
             },
         }));
         logDebug("OC2 plugin ready", { version: context.app.version });

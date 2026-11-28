@@ -47,11 +47,20 @@ If a hotkey uses an OpenCode default key, GrammarForge uses its own default key.
 
 ## Use
 
-- Move the cursor to an underline to see its suggestion in the footer. Use `Alt+.` to apply it or `Alt+X` to ignore it.
-- Move the cursor away from the suggestion to close the hint. `Return`, `Escape`, and `x` keep their OpenCode functions.
+- Move the cursor to an underline to open the `suggestion card` adjacent to the composer.
+- The `suggestion card` opens on the home and session screens. It shows the initial text, the replacement, and the rule message if available.
+- Use `Alt+.` to apply the suggestion or `Alt+X` to ignore it. With the `suggestion card` open, use `Alt+N` and `Alt+P` to cycle through suggestions.
+- Move the cursor away from the suggestion to close the `suggestion card`. `Return`, `Escape`, and `x` keep their OpenCode functions.
 - The footer shows the issue count and bridge state. If the bridge is unavailable, type again to retry.
-- The plugin masks the text of each compact paste mark and text that agrees with a known secret pattern. The bridge gets the masked text. OpenCode uses plain text for a small paste. The plugin can check that text.
 - Rephrase, ghost text, and mouse shortcuts are not available.
+
+## Safety checks
+
+- If the composer or its text changes after a check, GrammarForge does not apply the suggestions from that check. It starts a new check.
+- The plugin stops if it cannot use the composer API. It also stops if a proxy can send the request to the bridge.
+- To bypass the proxy, add the bridge host to `NO_PROXY`. If the environment has `no_proxy`, add the host to `no_proxy`.
+- The plugin sends no text if a private key has no end marker. When you add the end marker, the plugin masks the key before it sends the text.
+- The plugin also masks compact paste marks and known secret patterns. It cannot find all secrets. OpenCode uses plain text for a small paste, and the plugin can check that text.
 
 ## Development
 

@@ -22,6 +22,7 @@ export interface PanelItemInput {
     original: string;
     replacement: string;
     isDeletion?: boolean;
+    message?: string;
 }
 
 export type PanelView = SuggestionPanelView | RephraseLoadingView | RephraseResultView;

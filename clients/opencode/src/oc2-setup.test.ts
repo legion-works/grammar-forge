@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as setupModule from "./oc2-setup";
 import { createDetailsPanelController } from "./details-panel-view";
 import * as statusModule from "./oc2-status";
+import { renderCardSlot } from "./oc2-card";
 
 vi.mock("@opentui/solid", async () => {
     const { createRenderEffect } = await import("solid-js/dist/solid.js") as typeof import("solid-js");
@@ -13,12 +14,16 @@ vi.mock("@opentui/solid", async () => {
         insert: (node: { text: string }, read: () => string) => createRenderEffect(() => { node.text = read(); }),
     };
 });
+vi.mock("@opentui/solid/jsx-dev-runtime", () => ({ jsxDEV: (tag: string, props: object) => ({ tag, ...props }) }));
+vi.mock("@opentui/solid/jsx-runtime", () => {
+    const jsx = (tag: string, props: object) => ({ tag, ...props });
+    return { jsx, jsxs: jsx };
+});
 vi.mock("solid-js", () => import("solid-js/dist/solid.js"));
 
 function host(version = "2.3.2", options: unknown = {}, renderer: object = Object.assign(new EventEmitter(), { currentFocusedEditor: null })) {
     const show = vi.fn();
-    const removeSlot = vi.fn();
-    const slot = vi.fn<(claim: Parameters<setupModule.Oc2Context["ui"]["slot"]>[0]) => () => void>(() => removeSlot);
+    const slot = vi.fn<(claim: Parameters<setupModule.Oc2Context["ui"]["slot"]>[0]) => () => void>(() => vi.fn());
     const layer = vi.fn<setupModule.Oc2Context["keymap"]["layer"]>();
     return { app: { version }, options, renderer, ui: { toast: { show }, slot }, keymap: { layer } };
 }
@@ -87,12 +92,12 @@ describe("OpenCode 2 setup", () => {
         }
     });
 
-    it.each(["2.3.2", "2.4.2"])("allows %s and claims only prompt.footer.status", (version) => {
+    it.each(["2.3.2", "2.4.2"])("allows %s and claims both shared composer footer slots", (version) => {
         const context = host(version);
         expect(setupModule).toHaveProperty("setupOc2");
         const cleanup = setupModule.setupOc2(context);
         expect(context.ui.toast.show).not.toHaveBeenCalled();
-        expect(context.ui.slot).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ append: "prompt.footer.status" }));
+        expect(context.ui.slot.mock.calls.map(([claim]) => claim.append)).toEqual(["prompt.footer.status", "prompt.footer"]);
         cleanup?.();
     });
 
@@ -103,7 +108,7 @@ describe("OpenCode 2 setup", () => {
         expect(context.ui.toast.show).toHaveBeenCalledExactlyOnceWith(
             expect.objectContaining({ message: "GrammarForge: untested OpenCode 2.5.0", variant: "warning" }),
         );
-        expect(context.ui.slot).toHaveBeenCalledTimes(1);
+        expect(context.ui.slot).toHaveBeenCalledTimes(2);
         cleanup?.();
     });
 
@@ -195,7 +200,7 @@ describe("OpenCode 2 setup", () => {
         const remote = host("2.3.2", { bridgeUrl: "https://bridge.example", allowRemoteBridge: true });
         setupModule.setupOc2(remote)?.();
         expect(remote.ui.toast.show).not.toHaveBeenCalled();
-        expect(remote.ui.slot).toHaveBeenCalledTimes(1);
+        expect(remote.ui.slot).toHaveBeenCalledTimes(2);
     });
 
     it("renders a status update and a pinned replacement through a mounted slot", async () => {
@@ -222,6 +227,100 @@ describe("OpenCode 2 setup", () => {
         }
     });
 
+    it.each([undefined, "example-session"])("renders the pinned card in the footer for session ID %s", async (sessionID) => {
+        const { createRoot, createSignal } = await import("solid-js");
+        const editBuffer = new EventEmitter();
+        const text = "He go. We has it.";
+        const candidate = {
+            getClipboardText() {}, editBuffer,
+            plainText: text, cursorOffset: 0, getTextRange: (start: number, end: number) => text.slice(start, end),
+            focus() {}, clearSelection() {}, setSelection() {}, insertText() {}, deleteSelection() {},
+            extmarks: {
+                getTypeId: (name: string) => name === "prompt-part" ? 1 : null,
+                registerType: () => 2, create: () => 1, delete: () => true, getAllForTypeId: () => [],
+            },
+        };
+        const context = Object.assign(host("2.4.2", {
+            realtimeDelayMs: 5, cycleNextHotkey: "alt+q", applyPinnedHotkey: "alt+i",
+        }, Object.assign(new EventEmitter(), { currentFocusedEditor: candidate })), {
+            theme: { text: { base: "white", muted: "gray" }, border: { base: "blue" } },
+        });
+        const blockedFetch = globalThis.fetch;
+        const originalBun = Reflect.get(globalThis, "Bun");
+        vi.stubGlobal("Bun", { stringWidth: (value: string) => value.length });
+        vi.stubGlobal("fetch", vi.fn(async () => Response.json({ original: text, score: 80, suggestions: [
+            { span: { start: 3, end: 5 }, replacement: "goes", model: "harper", message: "Match the subject." },
+            { span: { start: 10, end: 13 }, replacement: "have", model: "harper" },
+        ] })));
+        vi.useFakeTimers();
+        const stop = setupModule.setupOc2(context);
+        try {
+            const claim = context.ui.slot.mock.calls.find(([{ append }]) => String(append) === "prompt.footer")?.[0];
+            expect(claim).toBeDefined();
+            const [mode, setMode] = createSignal<"normal" | "shell">("normal");
+            const input = { sessionID, get mode() { return mode(); } };
+            const { read, dispose } = createRoot((dispose) => ({ read: claim?.render(input) as () => unknown, dispose }));
+            try {
+                expect(read()).toBeNull();
+                await vi.advanceTimersByTimeAsync(5);
+                expect(globalThis.fetch).toHaveBeenCalled();
+                candidate.cursorOffset = 4;
+                editBuffer.emit("cursor-changed");
+                await vi.advanceTimersByTimeAsync(0);
+                expect(context.ui.toast.show).not.toHaveBeenCalled();
+                expect(read()).toMatchObject({ tag: "box", borderColor: "blue", children: [
+                    { tag: "text", fg: "white", children: "go. → goes." },
+                    { tag: "text", fg: "gray", children: "Match the subject." },
+                    { tag: "text", fg: "gray", children: "1/2 alternatives · alt+q next · alt+p previous" },
+                    { tag: "text", fg: "gray", children: "alt+i apply · alt+x ignore" },
+                ] });
+                setMode("shell");
+                expect(read()).toBeNull();
+                setMode("normal");
+                candidate.cursorOffset = 11;
+                editBuffer.emit("cursor-changed");
+                await vi.advanceTimersByTimeAsync(0);
+                expect(read()).toMatchObject({ children: [
+                    { children: "has → have" }, null,
+                    { children: "2/2 alternatives · alt+q next · alt+p previous" },
+                    { children: "alt+i apply · alt+x ignore" },
+                ] });
+                candidate.cursorOffset = 0;
+                editBuffer.emit("cursor-changed");
+                await vi.advanceTimersByTimeAsync(0);
+                expect(read()).toBeNull();
+            } finally {
+                dispose();
+            }
+        } finally {
+            stop?.();
+            vi.useRealTimers();
+            vi.stubGlobal("fetch", blockedFetch);
+            if (originalBun === undefined) Reflect.deleteProperty(globalThis, "Bun");
+            else vi.stubGlobal("Bun", originalBun);
+        }
+    });
+
+    it("labels a deletion and omits cycle keys if there is only one suggestion", async () => {
+        const { createRoot } = await import("solid-js");
+        const controller = createDetailsPanelController();
+        controller.setView({
+            kind: "suggestion", item: { category: "grammar", original: "extra", replacement: "", isDeletion: true },
+            index: 0, total: 1, displayStart: 3, cycleNextKey: "alt+n", cyclePrevKey: "alt+p",
+        });
+        createRoot((dispose) => {
+            try {
+                const read = renderCardSlot(controller, () => true, () => undefined);
+                expect(read()).toMatchObject({ children: [
+                    { children: "extra → (delete)" }, null, { children: "1/1 alternative" },
+                    { children: "alt+. apply · alt+x ignore" },
+                ] });
+            } finally {
+                dispose();
+            }
+        });
+    });
+
     it("isolates a slot render error and disables GrammarForge once", async () => {
         const context = host();
         setupModule.setupOc2(context);
@@ -231,6 +330,36 @@ describe("OpenCode 2 setup", () => {
         await Promise.resolve();
         expect(context.ui.toast.show).toHaveBeenCalledTimes(1);
         expect(context.ui.slot.mock.results[0]?.value).toHaveBeenCalledTimes(1);
+    });
+
+    it("contains a reactive card error and removes both claims", async () => {
+        const { createRoot, createSignal } = await import("solid-js");
+        const context = host();
+        const stop = setupModule.setupOc2(context);
+        try {
+            const claim = context.ui.slot.mock.calls.find(([{ append }]) => String(append) === "prompt.footer")?.[0];
+            expect(claim).toBeDefined();
+            const [broken, setBroken] = createSignal(false);
+            const dispose = createRoot((dispose) => {
+                claim?.render({ get mode(): "normal" {
+                    if (broken()) throw new Error("footer input unavailable");
+                    return "normal";
+                } });
+                return dispose;
+            });
+            try {
+                expect(() => setBroken(true)).not.toThrow();
+                await Promise.resolve();
+                expect(context.ui.toast.show).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+                    message: "GrammarForge disabled: the suggestion card failed",
+                }));
+                for (const { value } of context.ui.slot.mock.results) expect(value).toHaveBeenCalledTimes(1);
+            } finally {
+                dispose();
+            }
+        } finally {
+            stop?.();
+        }
     });
 
     it("rejects unmodified options and accepts modified pinned keys", () => {
