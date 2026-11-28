@@ -3,7 +3,10 @@
 // transport (HTTP/gRPC) or storage package.
 package correction
 
-import "fmt"
+import (
+	"fmt"
+	"unicode/utf8"
+)
 
 // Source identifies which client produced a request.
 type Source string
@@ -40,6 +43,19 @@ type Span struct {
 func (s Span) Validate(textLen int) error {
 	if s.Start < 0 || s.End > textLen || s.Start > s.End {
 		return fmt.Errorf("invalid byte span [%d,%d) for text length %d", s.Start, s.End, textLen)
+	}
+	return nil
+}
+
+// ValidateText checks the span limits and the UTF-8 rune boundaries.
+// The end of the text is also a boundary.
+func (s Span) ValidateText(text string) error {
+	if err := s.Validate(len(text)); err != nil {
+		return err
+	}
+	if (s.Start < len(text) && !utf8.RuneStart(text[s.Start])) ||
+		(s.End < len(text) && !utf8.RuneStart(text[s.End])) {
+		return fmt.Errorf("byte span [%d,%d) splits a UTF-8 rune", s.Start, s.End)
 	}
 	return nil
 }

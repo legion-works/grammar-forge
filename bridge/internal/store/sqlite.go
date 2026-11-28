@@ -10,7 +10,6 @@ import (
 	"sort"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/grammarforge/bridge/internal/correction"
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
@@ -88,7 +87,7 @@ func Open(path string) (*SQLite, error) {
 func (s *SQLite) LogCorrection(ctx context.Context, ev correction.Event) (int64, []int64, error) {
 	for i, edit := range ev.Edits {
 		span := correction.Span{Start: edit.SpanStart, End: edit.SpanEnd}
-		if err := validateEditSpan(ev.Original, span); err != nil {
+		if err := span.ValidateText(ev.Original); err != nil {
 			return 0, nil, fmt.Errorf("edit %d: %w", i, err)
 		}
 	}
@@ -429,7 +428,7 @@ func (s *SQLite) PersonalizationExamples(ctx context.Context) (correction.Person
 			return correction.PersonalizationData{}, fmt.Errorf("scan pair: %w", err)
 		}
 		span := correction.Span{Start: spanStart, End: spanEnd}
-		if validateEditSpan(parent, span) != nil {
+		if span.ValidateText(parent) != nil {
 			continue
 		}
 		// Widen to the surrounding word and splice the replacement in.
@@ -478,17 +477,6 @@ func (s *SQLite) PersonalizationExamples(ctx context.Context) (correction.Person
 		Accepted: orderAndCapPairs(acc, 20, 1),
 		Rejected: orderAndCapPairs(rej, 20, 3),
 	}, nil
-}
-
-func validateEditSpan(original string, span correction.Span) error {
-	if err := span.Validate(len(original)); err != nil {
-		return err
-	}
-	if (span.Start < len(original) && !utf8.RuneStart(original[span.Start])) ||
-		(span.End < len(original) && !utf8.RuneStart(original[span.End])) {
-		return fmt.Errorf("byte span [%d,%d) splits a UTF-8 rune", span.Start, span.End)
-	}
-	return nil
 }
 
 // pairKey is the (Original, Suggestion) tuple the aggregation groups by.

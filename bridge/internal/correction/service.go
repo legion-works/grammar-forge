@@ -1737,7 +1737,7 @@ func score(original string, suggestions []Suggestion) int {
 func (s *Service) dropInvalidSpans(text string, sugs []Suggestion) []Suggestion {
 	out := sugs[:0:0]
 	for _, sg := range sugs {
-		if validTextSpan(text, sg.Span) {
+		if sg.Span.ValidateText(text) == nil {
 			out = append(out, sg)
 			continue
 		}
@@ -1745,16 +1745,6 @@ func (s *Service) dropInvalidSpans(text string, sugs []Suggestion) []Suggestion 
 			"start", sg.Span.Start, "end", sg.Span.End, "text_len", len(text), "model", sg.Model)
 	}
 	return out
-}
-
-func validTextSpan(text string, span Span) bool {
-	if span.Validate(len(text)) != nil {
-		return false
-	}
-	if span.Start < len(text) && !utf8.RuneStart(text[span.Start]) {
-		return false
-	}
-	return span.End >= len(text) || utf8.RuneStart(text[span.End])
 }
 
 // dropAllowlisted removes suggestions whose edit falls ENTIRELY within
