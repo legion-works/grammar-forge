@@ -9,6 +9,14 @@
 // scope:message + "|" + JSON-encoded args. Pure append — does not
 // rotate, does not fsync. On write error, swallow silently (we never
 // want the debug path to throw into a render fn).
+//
+// The plugin runs on the TUI render thread. A synchronous append stops
+// rendering until the disk stall ends. We measured stalls of more than
+// 1 s on a QLC disk.
+//
+// Thus lines go into a queue, and one asynchronous append at a time
+// writes them in order. If the process crashes, the file does not
+// receive the lines in the queue.
 
 import { createFileBackend } from "@/lib/debug-backends";
 // node: builtins resolve in Bun regardless of --conditions (the host
@@ -16,7 +24,7 @@ import { createFileBackend } from "@/lib/debug-backends";
 // undefined → the default createFileBackend append silently no-ops and
 // NO debug output is ever written). Import appendFileSync statically and
 // inject it so GF_TUI_DEBUG actually produces a log under the host runtime.
-import { appendFileSync } from "node:fs";
+import { appendFile } from "node:fs";
 
 let enabled = false;
 let path = "/tmp/grammarforge-tui-debug.log";
@@ -36,13 +44,31 @@ try {
     enabled = false;
 }
 
+// The limit stops the queue from becoming too large while the disk
+// stalls. The log does not keep the lines above the limit.
+const QUEUE_LIMIT = 10_000;
+let queue: string[] = [];
+let writing = false;
+
+function flush(p: string): void {
+    if (writing || queue.length === 0) return;
+    writing = true;
+    const chunk = queue.join("");
+    queue = [];
+    appendFile(p, chunk, "utf8", () => {
+        writing = false;
+        flush(p);
+    });
+}
+
 const backend = createFileBackend({
     path,
     isEnabled: () => enabled,
     // Inject a working append — the default path uses globalThis.require,
     // which is undefined under the host's --conditions=browser launch.
     append: (p, line) => {
-        appendFileSync(p, line, "utf8");
+        if (queue.length < QUEUE_LIMIT) queue.push(line);
+        flush(p);
     },
 });
 
