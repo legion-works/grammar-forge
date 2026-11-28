@@ -222,6 +222,7 @@ type Config struct {
 	// sentence-start capitalizations are always preserved. Default true;
 	// opt out with GF_CAPITALIZATION_FIX=false.
 	CapitalizationFixEnabled bool
+	FastPathChatFilters      bool
 
 	// Phase-2 P4 prompt-cache personalisation. On by default. The cache is
 	// TTL-bounded (no background goroutine) and the snapshot is read
@@ -495,6 +496,7 @@ func Load(getenv Getenv) Config {
 		ArticleFixEnabled:         getBool("GF_ARTICLE_FIX", true),
 		IrregularPluralFixEnabled: getBool("GF_IRREGULAR_PLURAL_FIX", true),
 		CapitalizationFixEnabled:  getBool("GF_CAPITALIZATION_FIX", true),
+		FastPathChatFilters:       getBool("GF_FASTPATH_CHAT_FILTERS", false),
 		FastHintsEnabled:          getBool("GF_FAST_HINTS", false),
 		LLMSentenceContext:        getBool("GF_LLM_SENTENCE_CONTEXT", false),
 

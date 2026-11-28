@@ -171,6 +171,7 @@ type Service struct {
 	// (zero value); enabled by SetCapitalizationFix(true) /
 	// GF_CAPITALIZATION_FIX=true (default true in config).
 	capitalizationFix bool
+	chatFilters       *fastPathChatFilters
 	// sf collapses concurrent identical-key correctOnce calls onto ONE
 	// execution (singleflight escalation quick-win). Debounce races (a
 	// client re-sending the same keystroke-triggered check before the first
@@ -1082,6 +1083,9 @@ func (s *Service) finalize(ctx context.Context, req Request, all []Suggestion) (
 		return all[i].Span.Start < all[j].Span.Start
 	})
 	all = deduplicateFinalizeSuggestions(all)
+	if s.chatFilters != nil {
+		all = filterFastPathChatSuggestions(req.Text, all, s.chatFilters.isPastParticiple)
+	}
 	result := Correction{Original: req.Text, Suggestions: all, Score: score(req.Text, all)}
 	if len(all) == 0 {
 		return result, nil
@@ -1340,6 +1344,9 @@ func (s *Service) runFastIncremental(ctx context.Context, req Request, onFast fu
 		preview := mergeSuggestions(accumulated)
 		if s.allowlist != nil && len(preview) > 0 {
 			preview = s.dropAllowlisted(req.Text, preview)
+		}
+		if s.chatFilters != nil {
+			preview = filterFastPathChatSuggestions(req.Text, preview, s.chatFilters.isPastParticiple)
 		}
 		onFast(Correction{Original: req.Text, Suggestions: preview, Score: score(req.Text, preview)})
 	}
@@ -1758,9 +1765,8 @@ func (s *Service) dropInvalidSpans(text string, sugs []Suggestion) []Suggestion 
 // resolve to the real words. An edit whose expanded text contains ANY
 // non-allowlisted token (including punctuation glued to a dictionary word) is
 // kept — it is still a real correction. Zero-width spans (pure insertions)
-// are never suppressed. Suggestions with invalid spans (e.g. out of bounds)
-// are passed through unchanged; finalize removes them later with
-// dropInvalidSpans.
+// are never suppressed. `finalize` removes suggestions with invalid spans
+// before it applies this filter.
 func (s *Service) dropAllowlisted(text string, sugs []Suggestion) []Suggestion {
 	out := make([]Suggestion, 0, len(sugs))
 	for _, sg := range sugs {

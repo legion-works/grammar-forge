@@ -213,6 +213,7 @@ func main() {
 	// sentence-start capitalizations are always preserved. Default on;
 	// GF_CAPITALIZATION_FIX=false disables.
 	svc.SetCapitalizationFix(cfg.CapitalizationFixEnabled)
+	svc.SetFastPathChatFilters(cfg.FastPathChatFilters)
 	// Merge-not-replace escalation composition (experimental spike; default
 	// "" keeps the measured replace semantics). See correction.MergeFastEdits*.
 	if cfg.MergeFastEditsMode != "" {

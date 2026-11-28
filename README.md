@@ -175,7 +175,7 @@ Start the stack with `docker compose -f docker-compose.yml -f docker-compose.ove
 
 | Setting | Default | Effect |
 |---|---|---|
-| `GF_FASTPATH_CHAT_FILTERS` | `false` | Set to `true` to omit some Harper and GECToR suggestions for chat text and code. |
+| `GF_FASTPATH_CHAT_FILTERS` | `false` | Set to `true` to ignore some Harper and GECToR suggestions for chat text and code. |
 
 ### Ports
 

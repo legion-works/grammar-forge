@@ -119,7 +119,7 @@ func isMidSentenceCapMisfire(text string, s Suggestion) bool {
 	// First byte of replacement must be the uppercase of first byte of orig.
 	// We use strings.ToUpper on the first rune for full Unicode safety.
 	origLower := strings.ToLower(orig)
-	if repl != strings.ToUpper(string([]rune(orig)[0]))+string([]rune(orig)[1:]) {
+	if !capitalizesFirstRune(orig, repl) {
 		// Not a simple first-letter capitalization.
 		return false
 	}
@@ -139,6 +139,14 @@ func isMidSentenceCapMisfire(text string, s Suggestion) bool {
 	}
 
 	return true
+}
+
+func capitalizesFirstRune(original, replacement string) bool {
+	if original == "" {
+		return false
+	}
+	runes := []rune(original)
+	return replacement == strings.ToUpper(string(runes[0]))+string(runes[1:])
 }
 
 // isTrueSentenceStart returns true when the byte offset pos is at a position
