@@ -6,5 +6,6 @@ export default defineConfig({
     test: {
         // Default to node; per-file `// @vitest-environment jsdom` opts DOM tests in.
         environment: 'node',
+        setupFiles: ['./vitest.setup.ts'],
     },
 })
