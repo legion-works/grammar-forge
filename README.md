@@ -128,7 +128,7 @@ services:
     profiles: ["disabled"]
   bridge:
     environment:
-      GF_LLM_BASE_URL: "http://<loopback-address>:9/v1"
+      GF_LLM_BASE_URL: "http://127.0.0.1:9/v1"
       GF_LLM_RETRY_ENABLED: "false"
       GF_ESCALATE_ON_FAST_EDIT: "false"
       GF_ESCALATE_MIN_CONFIDENCE: "0"
@@ -136,7 +136,7 @@ services:
       GF_ESCALATE_MIN_WORDS: "1000000"
 ```
 
-Replace `<loopback-address>` with the IPv4 loopback address. Make sure no service listens on that port in the bridge container.
+This address must not answer: make sure no service listens on port 9 in the bridge container.
 Do not set `GF_REPHRASE_*`, `GF_TONE_*`, or `GF_COMPLETE_ENABLED`. Do not use a rephrase backend override or enable picky mode in a client.
 The bridge gives a connection error for `/rephrase` without a retry. The `/tone` and `/complete` routes stay off.
 
@@ -170,6 +170,12 @@ services:
 Start the stack with `docker compose -f docker-compose.yml -f docker-compose.override.yml up -d`.
 
 **Option C: a different OpenAI-compatible endpoint.** Use the host-backend override above. Set the URL, model name, and request format for your server.
+
+### Bridge configuration
+
+| Setting | Default | Effect |
+|---|---|---|
+| `GF_FASTPATH_CHAT_FILTERS` | `false` | Set to `true` to omit some Harper and GECToR suggestions for chat text and code. |
 
 ### Ports
 
