@@ -146,8 +146,12 @@ function positionRephraseButton(
     const vh = view.innerHeight
     const width = container.offsetWidth || REPHRASE_BUTTON_WIDTH_FALLBACK
     // Default anchor: just below-left of the selection. Flip above if there
-    // is no room below (mirrors tooltip's showAbove heuristic).
-    const spaceBelow = vh - anchor.bottom
+    // is no room below (mirrors tooltip's showAbove heuristic). Measure the
+    // room below from the edge that the control actually uses. With `clear`,
+    // that edge can be lower than the selection, and the control then goes
+    // off-screen.
+    const belowEdge = clear ? Math.max(anchor.bottom, clear.bottom) : anchor.bottom
+    const spaceBelow = vh - belowEdge
     const showAbove = spaceBelow < REPHRASE_BUTTON_HEIGHT_FALLBACK + ANCHOR_GAP
     let left = anchor.left
     if (left + width > vw - VIEWPORT_GUTTER) {
@@ -166,7 +170,6 @@ function positionRephraseButton(
         container.style.bottom = `${vh - aboveEdge + ANCHOR_GAP}px`
         container.style.top = 'auto'
     } else {
-        const belowEdge = clear ? Math.max(anchor.bottom, clear.bottom) : anchor.bottom
         container.style.top = `${belowEdge + ANCHOR_GAP}px`
         container.style.bottom = 'auto'
     }

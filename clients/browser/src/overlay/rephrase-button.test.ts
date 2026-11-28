@@ -137,6 +137,21 @@ describe('showRephraseButton (split control: Rephrase + Synonyms)', () => {
             expect(container.style.top).toBe('306px')
         })
 
+        it('flips ABOVE when the clear rect leaves no room below, even if the selection has room', () => {
+            // Selection bottom=700 leaves 68px (enough), but clearRect bottom=768
+            // leaves 0px: placing below would put the control at top=774, off-screen.
+            const root = mkRoot()
+            showRephraseButton(root, {
+                anchorRect: new DOMRect(100, 680, 80, 20),
+                clearRect: new DOMRect(50, 624, 400, 144),
+                onClick: vi.fn<() => void>(),
+            })
+            const container = root.querySelector('.gf-rephrase-btn') as HTMLElement
+            expect(container.style.top).toBe('auto')
+            // bottom = 768 - min(680, 624) + 6 = 150.
+            expect(container.style.bottom).toBe('150px')
+        })
+
         it('positions below the selection when the clear rect ends earlier', () => {
             const root = mkRoot()
             showRephraseButton(root, {
