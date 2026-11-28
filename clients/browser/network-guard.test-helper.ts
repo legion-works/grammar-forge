@@ -1,4 +1,9 @@
-export function createNetworkGuard() {
+type GuardedTransport = readonly [target: object, name: string, label: string]
+
+export function createNetworkGuard(
+    additionalTransports: readonly GuardedTransport[] = [],
+    syncNamedExports?: () => void,
+) {
     const attempts: string[] = []
     const installers: Array<() => void> = []
     const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
@@ -30,6 +35,9 @@ export function createNetworkGuard() {
     if (typeof globalThis.navigator?.sendBeacon === 'function') {
         block(navigator, 'sendBeacon', 'navigator.sendBeacon')
     }
+
+    for (const transport of additionalTransports) block(...transport)
+    if (syncNamedExports) installers.push(syncNamedExports)
 
     return {
         // Use the guard as the default so bulk mock cleanup cannot restore a live transport.
