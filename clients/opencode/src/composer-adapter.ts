@@ -52,6 +52,11 @@ function composerCandidate(value: unknown): value is Editor {
 function missingEditorMember(editor: Editor): string | undefined {
     if (typeof editor.plainText !== "string") return "plainText";
     if (!Number.isSafeInteger(editor.cursorOffset) || editor.cursorOffset < 0) return "cursorOffset";
+    let cursor: PropertyDescriptor | undefined;
+    for (let owner: object | null = editor; owner && !cursor; owner = Object.getPrototypeOf(owner)) {
+        cursor = Object.getOwnPropertyDescriptor(owner, "cursorOffset");
+    }
+    if (!cursor?.writable && typeof cursor?.set !== "function") return "writable cursorOffset";
     if (typeof editor.editBuffer?.on !== "function") return "editBuffer.on";
     if (typeof editor.extmarks?.registerType !== "function") return "extmarks.registerType";
     if (typeof editor.setSelection !== "function") return "setSelection";

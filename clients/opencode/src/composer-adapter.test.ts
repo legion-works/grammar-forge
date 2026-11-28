@@ -92,11 +92,11 @@ describe("OC2 composer adapter", () => {
     });
 
     it.each([
-        "getClipboardText", "plainText", "cursorOffset", "getTextRange", "setSelection", "clearSelection",
+        "getClipboardText", "plainText", "cursorOffset", "read-only cursorOffset", "getTextRange", "setSelection", "clearSelection",
         "insertText", "deleteSelection", "focus", "extmarks", "extmarks.getTypeId", "extmarks.registerType",
         "extmarks.create", "extmarks.delete", "extmarks.getAllForTypeId", "editBuffer", "editBuffer.on",
-        "editBuffer.off", "syntaxStyle.registerStyle",
-    ])("refuses an editor missing %s before registering marks or listening", async (member) => {
+        "editBuffer.off", "editBuffer.cellOffsetToStringIndex", "syntaxStyle.registerStyle", "isDestroyed",
+    ])("refuses an editor with an invalid %s before registering marks or listening", async (member) => {
         vi.spyOn(console, "error").mockImplementation(() => undefined);
         try {
             for (const initiallyFocused of [true, false]) {
@@ -104,7 +104,9 @@ describe("OC2 composer adapter", () => {
                 const { registerType } = editor.extmarks;
                 const { editBuffer } = editor;
                 const [owner, key] = member.split(".");
-                Reflect.set(key ? Reflect.get(editor, owner!) : editor, key ?? owner!, undefined);
+                if (member === "read-only cursorOffset") Object.defineProperty(editor, "cursorOffset", { writable: false });
+                else Reflect.set(key ? Reflect.get(editor, owner!) : editor, key ?? owner!,
+                    member === "editBuffer.cellOffsetToStringIndex" || member === "isDestroyed" ? "invalid" : undefined);
                 const renderer = new FakeRenderer(initiallyFocused ? editor : null);
                 const failure = vi.fn();
                 const adapter = adapterModule.createComposerAdapter(renderer, failure);
@@ -113,7 +115,7 @@ describe("OC2 composer adapter", () => {
                         renderer.focus(editor);
                         await Promise.resolve();
                     }
-                    expect(failure).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(member));
+                    expect(failure).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(member.replace("read-only ", "")));
                     expect(adapter.prompt.ref()).toBeUndefined();
                     expect(registerType).not.toHaveBeenCalled();
                     expect(editBuffer.eventNames()).toEqual([]);
