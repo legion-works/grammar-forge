@@ -1,6 +1,6 @@
-import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as setupModule from "./oc2-setup";
+import { fakeEditor, FakeRenderer } from "./composer-adapter.test-helper";
 import { createDetailsPanelController } from "./details-panel-view";
 import * as statusModule from "./oc2-status";
 import * as cardModule from "./oc2-card";
@@ -21,7 +21,7 @@ vi.mock("@opentui/solid/jsx-runtime", () => {
 });
 vi.mock("solid-js", () => import("solid-js/dist/solid.js"));
 
-function host(version = "2.3.2", options: unknown = {}, renderer: object = Object.assign(new EventEmitter(), { currentFocusedEditor: null })) {
+function host(version = "2.3.2", options: unknown = {}, renderer = new FakeRenderer()) {
     const show = vi.fn();
     const slot = vi.fn<(claim: Parameters<setupModule.Oc2Context["ui"]["slot"]>[0]) => () => void>(() => vi.fn());
     const layer = vi.fn<setupModule.Oc2Context["keymap"]["layer"]>();
@@ -81,16 +81,7 @@ describe("OpenCode 2 setup", () => {
         vi.stubEnv("HTTP_PROXY", undefined);
         vi.stubEnv("NO_PROXY", undefined);
         vi.stubEnv("no_proxy", undefined);
-        const candidate = {
-            getClipboardText() {}, editBuffer: new EventEmitter(),
-            plainText: "He go", cursorOffset: 0, getTextRange: () => "", focus() {}, clearSelection() {},
-            extmarks: {
-                getTypeId: (name: string) => name === "prompt-part" ? 1 : null,
-                registerType: () => 2, create: () => 1, delete: () => true, getAllForTypeId: () => [],
-            },
-            setSelection() {}, insertText() {}, deleteSelection() {},
-        };
-        const context = host("2.4.2", { realtimeDelayMs: 5 }, Object.assign(new EventEmitter(), { currentFocusedEditor: candidate }));
+        const context = host("2.4.2", { realtimeDelayMs: 5 }, new FakeRenderer(fakeEditor()));
         const fetch = vi.spyOn(globalThis, "fetch");
         vi.useFakeTimers();
         const stop = setupModule.setupOc2(context);
@@ -141,20 +132,16 @@ describe("OpenCode 2 setup", () => {
     });
 
     it.each([
-        ["extmarks.registerType", (type: string): unknown => (type === "prompt-part" ? 1 : null), (): unknown => undefined],
-        ["extmarks.getTypeId", (type: string): unknown => (type === "prompt-part" ? "1" : null), (): unknown => 2],
-    ])("stops with one toast if %s returns the wrong shape", (name, getTypeId, registerType) => {
+        ["registerType", undefined],
+        ["getTypeId", "1"],
+    ] as const)("stops with one toast if extmarks.%s returns the wrong shape", (name, value) => {
         vi.spyOn(console, "error").mockImplementation(() => undefined);
-        const candidate = {
-            getClipboardText() {}, editBuffer: new EventEmitter(),
-            plainText: "", cursorOffset: 0, getTextRange: () => "", focus() {}, clearSelection() {},
-            extmarks: { getTypeId, registerType, create() {}, delete() {}, getAllForTypeId: () => [] },
-            setSelection() {}, insertText() {}, deleteSelection() {},
-        };
-        const renderer = Object.assign(new EventEmitter(), { currentFocusedEditor: candidate });
+        const candidate = fakeEditor("");
+        Reflect.set(candidate.extmarks, name, () => value);
+        const renderer = new FakeRenderer(candidate);
         const context = host("2.5.0", {}, renderer);
         expect(setupModule.setupOc2(context)).toBeUndefined();
-        expect(context.ui.toast.show).toHaveBeenLastCalledWith(expect.objectContaining({ message: expect.stringContaining(`${name} returned`) }));
+        expect(context.ui.toast.show).toHaveBeenLastCalledWith(expect.objectContaining({ message: expect.stringContaining(`extmarks.${name} returned`) }));
         expect(context.ui.slot).not.toHaveBeenCalled();
         expect(renderer.eventNames()).toEqual([]);
     });
@@ -162,18 +149,12 @@ describe("OpenCode 2 setup", () => {
     it.each(["currentFocusedEditor", "editBuffer.on", "extmarks.registerType", "setSelection", "insertText"])(
         "shows one toast and stops if %s is missing", (name) => {
             vi.spyOn(console, "error").mockImplementation(() => undefined);
-            const renderer = new EventEmitter();
-            const candidate: Record<string, unknown> = {
-                getClipboardText() {}, editBuffer: new EventEmitter(),
-                plainText: "", cursorOffset: 0,
-                extmarks: { registerType() {}, getTypeId: () => 1 }, setSelection() {}, insertText() {}, deleteSelection() {},
-            };
-            if (name !== "currentFocusedEditor") {
-                if (name === "editBuffer.on") candidate.editBuffer = {};
-                else if (name === "extmarks.registerType") candidate.extmarks = {};
-                else delete candidate[name];
-                Object.assign(renderer, { currentFocusedEditor: candidate });
-            }
+            const candidate = fakeEditor("");
+            const renderer = new FakeRenderer(candidate);
+            if (name === "currentFocusedEditor") Reflect.deleteProperty(renderer, name);
+            else if (name === "editBuffer.on") Reflect.set(candidate.editBuffer, "on", undefined);
+            else if (name === "extmarks.registerType") Reflect.deleteProperty(candidate.extmarks, "registerType");
+            else Reflect.deleteProperty(candidate, name);
             const context = host("2.3.2", {}, renderer);
             expect(setupModule.setupOc2(context)).toBeUndefined();
             expect(context.ui.toast.show).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: expect.stringContaining(name) }));
@@ -184,7 +165,7 @@ describe("OpenCode 2 setup", () => {
     );
 
     it("unregisters the slot and listeners, permanently disables keys, and never registers rephrase or completion", () => {
-        const renderer = Object.assign(new EventEmitter(), { currentFocusedEditor: null });
+        const renderer = new FakeRenderer();
         const context = host("2.3.2", { rephraseHotkey: "ctrl+r", completionEnabled: true }, renderer);
         const cleanup = setupModule.setupOc2(context);
         const layers = context.keymap.layer.mock.calls.map(([read]) => read());
@@ -249,22 +230,10 @@ describe("OpenCode 2 setup", () => {
         ["home.footer", "lost"], ["session.composer.top", "palette"], ["home.footer", "destroyed"],
     ] as const)("renders a full-width card at %s and clears it when focus is %s", async (slot, loss) => {
         const { createRoot } = await import("solid-js");
-        const editBuffer = new EventEmitter();
         const text = "He go. We has it.";
-        const candidate = {
-            getClipboardText() {}, editBuffer,
-            plainText: text, cursorOffset: 0, isDestroyed: false, getTextRange: (start: number, end: number) => text.slice(start, end),
-            focus() {}, clearSelection() {}, setSelection() {}, insertText() {}, deleteSelection() {},
-            extmarks: {
-                getTypeId: (name: string) => name === "prompt-part" ? 1 : null,
-                registerType: () => 2, create: () => 1, delete: () => true, getAllForTypeId: () => [],
-            },
-        };
-        const setFrameCallback = vi.fn<(callback: () => Promise<void>) => void>();
-        const renderer = Object.assign(new EventEmitter(), {
-            currentFocusedEditor: candidate as unknown,
-            setFrameCallback, removeFrameCallback: vi.fn(),
-        });
+        const candidate = fakeEditor(text);
+        const { editBuffer } = candidate;
+        const renderer = new FakeRenderer(candidate);
         const context = Object.assign(host("2.4.2", {
             realtimeDelayMs: 5, cycleNextHotkey: "alt+q", applyPinnedHotkey: "alt+i",
         }, renderer), {
@@ -340,10 +309,9 @@ describe("OpenCode 2 setup", () => {
                 expect(read()).not.toBeNull();
                 if (loss === "destroyed") {
                     candidate.isDestroyed = true;
-                    await setFrameCallback.mock.calls[0]![0]();
+                    await renderer.frame();
                 } else {
-                    renderer.currentFocusedEditor = loss === "palette" ? {} : null;
-                    renderer.emit("focused_editor", renderer.currentFocusedEditor, candidate);
+                    renderer.focus(loss === "palette" ? fakeEditor("search", false) : null);
                 }
                 checkRemount();
                 expect(read()).toBeNull();

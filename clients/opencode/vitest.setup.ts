@@ -1,12 +1,14 @@
-import { afterEach, expect, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, expect } from "vitest";
+import { createNetworkGuard } from "../browser/network-guard.test-helper";
 
-const blockedFetch = vi.fn<typeof fetch>(() => {
-    throw new Error("Unexpected network request in OpenCode tests. Inject a bridge transport.");
-});
-vi.stubGlobal("fetch", blockedFetch);
+const networkGuard = createNetworkGuard();
+networkGuard.install();
 
-afterEach(() => {
-    const requests = blockedFetch.mock.calls.length;
-    blockedFetch.mockClear();
-    expect(requests, "Unexpected network request in OpenCode tests. Inject a bridge transport.").toBe(0);
-});
+beforeEach(networkGuard.install);
+
+export function assertNoNetworkAttempts() {
+    expect(networkGuard.takeAttempts(), "Inject a transport for each network request.").toEqual([]);
+}
+
+afterEach(assertNoNetworkAttempts);
+afterAll(assertNoNetworkAttempts);

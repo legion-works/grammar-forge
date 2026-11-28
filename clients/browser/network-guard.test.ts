@@ -4,7 +4,7 @@ import net, { connect as netConnect } from 'node:net'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { expect, it, vi } from 'vitest'
-import { assertNoNetworkAttempts } from './vitest.setup'
+import { assertNoNetworkAttempts, takeNetworkAttempts } from './vitest.setup'
 
 it('blocks un-injected fetch and fails the after-test check when the error is swallowed', () => {
     expect('browser' in globalThis).toBe(true)
@@ -33,13 +33,16 @@ it.each([
     expect(assertNoNetworkAttempts).toThrow(transport)
 })
 
-it('blocks an imported undici request and records the attempt', async () => {
+const undiciMethods = ['fetch', 'request', 'stream', 'pipeline', 'connect', 'upgrade'] as const
+
+it.each(undiciMethods)('blocks an imported undici.%s and records the attempt', async (method) => {
     const localRequire = createRequire(import.meta.url)
     const jsdomRequire = createRequire(localRequire.resolve('jsdom'))
     const undiciUrl = pathToFileURL(jsdomRequire.resolve('undici')).href
-    const { request } = (await import(undiciUrl)) as { request(url: string): unknown }
-    expect(() => request('guard-proof:')).toThrow(
-        'Unexpected network request via undici.request. Inject a transport.',
-    )
-    expect(assertNoNetworkAttempts).toThrow('undici.request')
+    const undici = (await import(undiciUrl)) as Record<(typeof undiciMethods)[number], (url: string) => unknown>
+    const transport = `undici.${method}`
+    const refused = (async () => undici[method]('guard-proof:'))()
+    const attempts = takeNetworkAttempts()
+    await expect(refused).rejects.toThrow(`Unexpected network request via ${transport}. Inject a transport.`)
+    expect(attempts).toEqual([transport])
 })

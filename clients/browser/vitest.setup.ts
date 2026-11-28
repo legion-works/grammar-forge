@@ -27,8 +27,10 @@ networkGuard.install()
 
 beforeEach(networkGuard.install)
 
+export const takeNetworkAttempts = networkGuard.takeAttempts
+
 export function assertNoNetworkAttempts() {
-    expect(networkGuard.takeAttempts(), 'Inject a transport for each network request.').toEqual([])
+    expect(takeNetworkAttempts(), 'Inject a transport for each network request.').toEqual([])
 }
 
 afterEach(assertNoNetworkAttempts)
