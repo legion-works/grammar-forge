@@ -40,7 +40,7 @@ fi
 
 echo "==> [2/7] hugot native libs ($HUGOT_VER)"
 # Assets are plain files (not tarballs) — mirror the Dockerfile's install exactly.
-# libonnxruntime-linux-x64.so is renamed to libonnxruntime.so; libtokenizers.a is used as-is.
+# libonnxruntime-linux-x64.so is renamed to libonnxruntime.so.
 if [ -f "$NATIVE_DIR/libonnxruntime.so" ] && [ -f "$NATIVE_DIR/libtokenizers.a" ]; then
   echo "    present, skipping (delete to re-fetch)"
 else
@@ -53,6 +53,10 @@ else
   curl -fL --retry 5 -o "$NATIVE_DIR/libtokenizers.a" \
     "https://github.com/knights-analytics/hugot/releases/download/$HUGOT_VER/libtokenizers.a"
 fi
+# Go 1.26.11 and later refuse CGo archives that contain LLVM bitcode. The
+# archive also contains native object code, which is sufficient for the link.
+# This step also runs for an archive that is already present.
+objcopy --remove-section=.llvmbc --remove-section=.llvmcmd "$NATIVE_DIR/libtokenizers.a"
 
 echo "==> [3/7] GECToR model.onnx (~345 MB, INT8, resumable)"
 if [ -f "$GECTOR_DIR/model.onnx" ]; then
