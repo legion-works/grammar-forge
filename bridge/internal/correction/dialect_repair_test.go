@@ -128,3 +128,9 @@ func TestDialectRepairAllCapsPreserved(t *testing.T) {
 	got := rule("I LOVE COLOUR SO MUCH.", "I LOVE COLOR SO MUCH.")
 	require.Equal(t, "I LOVE COLOUR SO MUCH.", got)
 }
+
+func TestDialectRepairLeavesMatchingWordSuffixAlone(t *testing.T) {
+	rule := NewDialectSpellingRepair(map[string]string{"labor": "labour"})
+	require.Equal(t, "Discuss labour, but do not belabor it.",
+		rule("Discuss labour, but do not belabor it.", "Discuss labor, but do not belabor it."))
+}

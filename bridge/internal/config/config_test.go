@@ -547,14 +547,16 @@ func TestParseTrustedCategories(t *testing.T) {
 		require.Error(t, err)
 	})
 	t.Run("literal grammar rejected", func(t *testing.T) {
-		_, err := ParseTrustedCategories("spelling,grammar")
+		got, err := ParseTrustedCategories("spelling,grammar")
 		require.Error(t, err)
+		require.Empty(t, got)
 		require.Contains(t, err.Error(), "grammar",
 			"error must name the rejected token so the operator can diagnose")
 	})
 	t.Run("empty token (consecutive commas) rejected", func(t *testing.T) {
-		_, err := ParseTrustedCategories("spelling,,typography")
+		got, err := ParseTrustedCategories("spelling,,typography")
 		require.Error(t, err)
+		require.Empty(t, got)
 	})
 	t.Run("trailing comma rejected", func(t *testing.T) {
 		_, err := ParseTrustedCategories("spelling,")
@@ -568,8 +570,9 @@ func TestParseTrustedCategories(t *testing.T) {
 		// A typo'd subset must NOT silently parse into the remaining tokens.
 		// That's the whole reason the parser exists — partial success on a
 		// typo is a foot-gun.
-		_, err := ParseTrustedCategories("spelling,bogus,typography")
+		got, err := ParseTrustedCategories("spelling,bogus,typography")
 		require.Error(t, err)
+		require.Empty(t, got)
 	})
 	t.Run("all four trustable categories accepted together", func(t *testing.T) {
 		got, err := ParseTrustedCategories("spelling,punctuation,typography,style")

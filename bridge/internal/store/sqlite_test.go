@@ -347,6 +347,23 @@ func TestPersonalizationNegativePoolCountsIgnored(t *testing.T) {
 	require.Equal(t, 3, data.Rejected[0].Count)
 }
 
+func TestPersonalizationNegativePoolCombinesRejectedAndIgnored(t *testing.T) {
+	store := newTestStore(t)
+	ctx := t.Context()
+	for _, signal := range []correction.Signal{correction.SignalRejected, correction.SignalIgnored, correction.SignalIgnored} {
+		_, ids, err := store.LogCorrection(ctx, correction.Event{
+			Source: "browser", Original: "grey cat", Suggestion: "gray cat", Model: correction.ModelLLM,
+			Edits: []correction.EditRecord{{SpanStart: 2, SpanEnd: 3, Original: "e", Replacement: "a", Model: correction.ModelLLM}},
+		})
+		require.NoError(t, err)
+		require.NoError(t, store.LogSignal(ctx, ids[0], signal))
+	}
+	got, err := store.PersonalizationExamples(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []correction.EditPair{{Original: "grey", Suggestion: "gray", Count: 3}}, got.Rejected)
+	require.Empty(t, got.Accepted)
+}
+
 // Production logs edits as SPAN-LEVEL diff fragments (the diff between the
 // LLM's rewrite and the original text often returns the changed suffix only —
 // "has"→"have" stored as span over the trailing "s" with replacement "ve",

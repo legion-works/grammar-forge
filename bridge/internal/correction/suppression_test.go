@@ -179,3 +179,28 @@ func TestSuppressedStoreErrorKeepsPopulatedLastGood(t *testing.T) {
 	}, 2*time.Second, 5*time.Millisecond,
 		"populated last-good must survive a later refresh error")
 }
+
+func TestSuppressedRetriesAfterFailedRefreshWithoutWaitingForTTL(t *testing.T) {
+	store := &fakeSuppressionStore{
+		data:         PersonalizationData{Rejected: []EditPair{{Original: "setup", Suggestion: "set up", Count: 3}}},
+		err:          errors.New("db locked"),
+		succeedFirst: true,
+	}
+	suppressor := NewRejectSuppressor(store, time.Hour)
+	ctx := t.Context()
+	require.Eventually(t, func() bool {
+		return suppressor.Suppressed(ctx, "setup", "set up")
+	}, time.Second, 5*time.Millisecond)
+	suppressor.mu.Lock()
+	suppressor.builtAt = time.Time{}
+	suppressor.mu.Unlock()
+
+	require.True(t, suppressor.Suppressed(ctx, "setup", "set up"))
+	require.Eventually(t, func() bool {
+		suppressor.mu.Lock()
+		defer suppressor.mu.Unlock()
+		return !suppressor.refreshing && store.calls.Load() == 2
+	}, time.Second, 5*time.Millisecond)
+	require.True(t, suppressor.Suppressed(ctx, "setup", "set up"))
+	require.Eventually(t, func() bool { return store.calls.Load() == 3 }, time.Second, 5*time.Millisecond)
+}

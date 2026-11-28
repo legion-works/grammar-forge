@@ -1111,6 +1111,36 @@ func TestFinalizeDropsConflictingZeroWidthReplacementsAtSamePosition(t *testing.
 	require.Len(t, st.lastEvent.Edits, 1)
 }
 
+func TestFinalizeLogsExactReplacementOnce(t *testing.T) {
+	store := &fakeStore{}
+	service := NewService(fakePB{}, nil, nil, store, "m", fastPolicy())
+	first := Suggestion{Span: Span{Start: 0, End: 2}, Replacement: "They", Model: ModelGECToR}
+	duplicate := first
+	duplicate.Model = ModelLLM
+
+	got, err := service.finalize(t.Context(), Request{Text: "We went"}, []Suggestion{first, duplicate})
+
+	require.NoError(t, err)
+	require.Len(t, got.Suggestions, 1)
+	require.Equal(t, ModelGECToR, got.Suggestions[0].Model)
+	require.Len(t, store.lastEvent.Edits, 1)
+	require.Equal(t, "They went", store.lastEvent.Suggestion)
+}
+
+func TestFinalizeKeepsGrammarInsertionAtStyleReplacementStart(t *testing.T) {
+	store := &fakeStore{}
+	service := NewService(fakePB{}, nil, nil, store, "m", fastPolicy())
+	grammar := Suggestion{Span: Span{Start: 0, End: 0}, Replacement: "The "}
+	style := Suggestion{Span: Span{Start: 0, End: 4}, Replacement: "Hounds", Category: CategoryStyle}
+
+	got, err := service.finalize(t.Context(), Request{Text: "Dogs bark."}, []Suggestion{grammar, style})
+
+	require.NoError(t, err)
+	require.Len(t, got.Suggestions, 1)
+	require.Equal(t, CategoryGrammar, got.Suggestions[0].Category)
+	require.Equal(t, "The Dogs bark.", store.lastEvent.Suggestion)
+}
+
 func TestClientStyleWideningCorruptsDifferentInsertionsAtSamePosition(t *testing.T) {
 	got := applyWithClientInsertionWidening("The fox jump", []Suggestion{
 		{Span: Span{Start: 12, End: 12}, Replacement: "ed"},
@@ -2515,6 +2545,32 @@ func TestRejectSuppressorDropsMatchingFastPathSuggestion(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, gotSup.Suggestions,
 		"the rejected pair must drop the matching fast-path suggestion")
+}
+
+func TestDropRejectedReconstructsBothSidesOfFragment(t *testing.T) {
+	store := &fakeSuppressionStore{data: PersonalizationData{
+		Rejected: []EditPair{{Original: "colour", Suggestion: "color", Count: 3}},
+	}}
+	service := &Service{rejectSuppressor: NewRejectSuppressor(store, time.Minute)}
+	ctx := t.Context()
+	require.Eventually(t, func() bool {
+		return service.rejectSuppressor.Suppressed(ctx, "colour", "color")
+	}, time.Second, 5*time.Millisecond)
+
+	deleteU := Suggestion{Span: Span{Start: 6, End: 7}}
+	changeArticle := Suggestion{Span: Span{Start: 0, End: 1}, Replacement: "the"}
+	require.Equal(t, []Suggestion{changeArticle},
+		service.dropRejected(ctx, "a colour swatch", []Suggestion{deleteU, changeArticle}))
+}
+
+func TestDropRejectedLeavesInvalidSpansUnchanged(t *testing.T) {
+	service := &Service{rejectSuppressor: NewRejectSuppressor(&fakeSuppressionStore{}, time.Minute)}
+	invalid := []Suggestion{
+		{Span: Span{Start: -1, End: 0}, Replacement: "x"},
+		{Span: Span{Start: 0, End: 7}, Replacement: "y"},
+		{Span: Span{Start: 4, End: 2}, Replacement: "z"},
+	}
+	require.Equal(t, invalid, service.dropRejected(t.Context(), "colour", invalid))
 }
 
 // ---- Phase 1b: parallel fast path (runFast / runFastIncremental) ----

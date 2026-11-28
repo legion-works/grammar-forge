@@ -201,7 +201,24 @@ func TestMergeNonOverlappingBothKept(t *testing.T) {
 func TestOverlapsTreatsZeroWidthSpansAsNonOverlapping(t *testing.T) {
 	zeroWidth := Span{Start: 24, End: 24}
 	require.False(t, overlaps(zeroWidth, zeroWidth))
-	require.False(t, overlaps(Span{Start: 20, End: 24}, zeroWidth))
+	for _, adjacent := range []Span{{Start: 20, End: 24}, {Start: 24, End: 28}} {
+		require.False(t, overlaps(adjacent, zeroWidth))
+		require.False(t, overlaps(zeroWidth, adjacent))
+	}
+}
+
+func TestMergeDropsInsertionInsideHigherConfidenceReplacement(t *testing.T) {
+	replacement := Suggestion{Span: Span{Start: 1, End: 5}, Replacement: "went", Confidence: 0.9}
+	interior := Suggestion{Span: Span{Start: 3, End: 3}, Replacement: "s", Confidence: 0.8}
+	edge := Suggestion{Span: Span{Start: 5, End: 5}, Replacement: ".", Confidence: 0.8}
+	require.Equal(t, []Suggestion{replacement, edge}, mergeSuggestions([]Suggestion{interior, edge, replacement}))
+}
+
+func TestMergeTiesFavorSmallerSpanThenEarlierStart(t *testing.T) {
+	wider := Suggestion{Span: Span{Start: 0, End: 5}, Replacement: "a", Confidence: 0.9}
+	narrower := Suggestion{Span: Span{Start: 3, End: 5}, Replacement: "b", Confidence: 0.9}
+	later := Suggestion{Span: Span{Start: 4, End: 6}, Replacement: "c", Confidence: 0.9}
+	require.Equal(t, []Suggestion{narrower}, mergeSuggestions([]Suggestion{later, wider, narrower}))
 }
 
 func TestPropagateFastCategoriesTagsSpelling(t *testing.T) {
@@ -293,6 +310,19 @@ func TestTrustedCategoriesSkipsEscalation(t *testing.T) {
 		{Category: CategoryTypography, Confidence: 0.9},
 	}
 	require.False(t, p.ShouldEscalate("Teh word — nice.", fast, nil)) //nolint:misspell // intentional fixture
+}
+
+func TestTrustedCategoryUsesInclusiveConfidenceFloor(t *testing.T) {
+	policy := EscalationPolicy{
+		MaxSentenceLen:     100,
+		MinConfidence:      0.7,
+		EscalateOnFastEdit: true,
+		TrustedCategories:  []string{CategoryPunctuation},
+	}
+	fast := []Suggestion{{Category: CategoryPunctuation, Confidence: 0.69}}
+	require.True(t, policy.ShouldEscalate("Hello world", fast, nil))
+	fast[0].Confidence = 0.7
+	require.False(t, policy.ShouldEscalate("Hello world", fast, nil))
 }
 
 func TestUntrustedCategoryStillEscalates(t *testing.T) {
