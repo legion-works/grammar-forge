@@ -19,10 +19,9 @@ one-maintainer project — response time scales with severity.
 
 ## Scope
 
-The bridge binds `localhost` (and optionally LAN) by design. It has no
-authentication layer — that is deliberate for a single-user local tool. If you
-expose the bridge to an untrusted network, you are operating outside the
-security model. See the README threat model for context.
+The default Compose file publishes bridge ports on the host loopback interface only.
+By default, the bridge listens on all interfaces. Set `GF_REST_ADDR` for REST or `GF_GRPC_ADDR` for gRPC to change the listen address.
+The bridge has no authentication. Keep its ports off untrusted networks.
 
 Reports about the following are in scope:
 

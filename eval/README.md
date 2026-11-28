@@ -1,8 +1,10 @@
 # GrammarForge eval
 
-Two complementary GEC evaluations for the bridge `/correct` pipeline.
+These tests measure the bridge `/correct` pipeline.
 
-## 1. Golden set (`golden.jsonl`) — primary regression gate
+For correction pipeline changes, report the full cold golden and clean-text false-positive results in the pull request. Include a control run from the base branch on the same backend at the same time. Change only the settings that the test measures. Record each revision, backend, model, flag set, and dialect. These results are for review, not merge checks.
+
+## 1. Golden set (`golden.jsonl`)
 
 125 hand-built, reviewed cases (`{id, cat, input, golden}`), one minimal correction
 each, across 16 categories (sva, tense, article, plural, homophone, spelling, caps,
@@ -10,8 +12,7 @@ punct, prep, pronoun, negation, confusable, wordorder, multi, unicode, **clean**
 20 `clean` cases are over-correction bait (code snippets, accented text, uncountable
 "less water", `data suggest`) — the tool must leave them **unchanged**.
 
-> Hand-built sets are over-fit-prone: a high score proves failure *classes* are closed
-> and clean text doesn't regress, NOT real-world accuracy. Pair it with JFLEG (below).
+> A high score on these cases does not prove accuracy on other text. Use JFLEG to measure a different corpus.
 
 ```bash
 # 1. bring up the stack (or a local bridge) on a URL, then:
@@ -26,37 +27,36 @@ python3 eval/run_eval.py http://127.0.0.1:8000 path/to/cases.jsonl
 / invalid-span breakdowns. `errant_score.py` is the canonical span-level metric (F0.5,
 precision-weighted) over `results.json`.
 
-### Determinism: the COLD-RESTART protocol (required for comparable runs)
+### Cold-run procedure
 
-Golden-set results depend on the llama.cpp **prompt-cache state**: a warm server reuses
-KV-cache prefixes from earlier requests, which can shift sampling and flip borderline
-cases. Runs are only comparable to the committed baseline (and to each other) when taken
-cold. The protocol:
+Use an isolated bridge with no feedback and an empty user dictionary. Do not clear live data. Start a new backend for each run to remove prompt-cache effects. A cold start does not make the model deterministic.
 
-1. **Neutralize prompt personalization.** The bridge injects accepted/rejected few-shot
-   examples from the signal log into the system prompt (SPEC §5.5), so accumulated
-   signals change eval output. Either run against a fresh `corrections.db`, set
-   `GF_PERSONALIZATION_ENABLED=false` on the bridge, or clear stale signals
-   (`UPDATE edits SET signal=NULL, signal_ts=NULL`) — then **restart the bridge** so its
-   TTL-cached personalization snapshot is dropped.
-1. **Empty the user dictionary.** Dictionary words are injected into the system prompt
-   as protected vocabulary, so a populated dictionary shifts prompts (and sentence-cache
-   keys) away from the baseline. Back up and truncate the file at
-   `GF_HARPER_USER_DICT` (default `/data/user-dict.txt`); restore it after the run.
-   An EMPTY dictionary produces prompts byte-identical to the no-dictionary build.
-2. **Cold-restart the LLM backend** and wait for warmup (~25 s for the default
-   llama.cpp container):
-   ```bash
-   docker compose restart llamacpp && sleep 25
-   ```
-3. **Run the full set** — never gate on a subset:
-   ```bash
-   python3 eval/run_eval.py http://127.0.0.1:8000
-   ```
+For an isolated GPU run, download the model assets as in the [quickstart](../README.md#quickstart). Save this example as `compose.eval.yml` in the repository root. Use Docker Compose 2.24.4 or newer for `!override`.
 
-> **Never gate a prompt change on a probe subset.** A measured system-prompt candidate
-> passed a 20-case probe but DROPPED the full cold eval 119→117 (new under-corrections
-> from over-conservatism). Only the full 125-case cold run decides.
+```yaml
+services:
+  bridge:
+    image: grammarforge-bridge:${COMPOSE_PROJECT_NAME}
+    ports: !override
+      - "127.0.0.1:8001:8000"
+    volumes:
+      - eval-data:/data
+volumes:
+  eval-data: {}
+```
+
+Use a new project name for each run. This isolates the image tag, network, and `eval-data` volume from the default stack. Stop the first stack before you use port `8001` for the second.
+
+```bash
+docker compose -p gf-eval-candidate -f docker-compose.yml -f compose.eval.yml up -d --build --wait
+python3 eval/run_eval.py http://127.0.0.1:8001
+python3 eval/clean_eval.py http://127.0.0.1:8001 eval/clean_corpus.jsonl --out eval/clean_corpus.runs.json
+docker compose -p gf-eval-candidate -f docker-compose.yml -f compose.eval.yml down
+```
+
+Save the candidate results before you run the control. The scripts can overwrite their output files. Run the commands again from the base checkout with the same override and a new project name.
+
+A prior prompt change gave good results on a 20-case probe. The full golden result decreased from 119 to 117. Use the full 125 cases in the report.
 
 **Committed baseline (`results.json`): 125/125** (ERRANT span-level F0.5 1.000)
 with the default `gemma-4-E4B-it-qat-Q4_K_XL` chat path. The two former
@@ -70,21 +70,15 @@ which deterministically reverts the offending output classes BEFORE the diff:
   ("Neither the manager nor the employees were" → "was"); the
   proximity-agreement rule reverts the flip.
 
-Any failing case in a cold run now indicates a pipeline change (or a non-cold
-run) — investigate before trusting the number. History: 119/125 (failures
-`40, 79, 96, 112, 113, 118`) → 123/125 when the user-dictionary feature
-switched Harper to its merged-dictionary path by default
-(`GF_HARPER_USER_DICT`), changing fast-path lints and therefore LLM escalation
-routing (+4, one new over-edit `91`) → 125/125 with the over-edit repair
-chain. The raw model behaviour on 91/118 is unchanged — disabling
-`GF_OVEREDIT_FILTER` restores the 123/125 result.
+Compare missed cases with the same-time control before you attribute a difference to the patch.
+
+The historical baseline was 119/125. Harper's merged dictionary changed fast-path edits and routing. The next baseline was 123/125. The repair chain increased the recorded score to 125/125.
 
 ## 2. JFLEG held-out (`jfleg_eval.py`) — generalization signal
 
 [JFLEG](https://github.com/keisks/jfleg) (Napoles et al. 2017) is an independent fluency
 GEC benchmark: 754 dev sentences, 4 human references each, scored with **GLEU** (its native
-multi-reference metric). The model never saw these, so it checks whether golden-set gains
-generalize. This is a **directional signal, not a pass/fail gate** (human inter-annotator
+multi-reference metric). It measures performance on a different corpus. This is a **directional measurement, not a merge check** (human inter-annotator
 GLEU on JFLEG is ~0.62).
 
 The data is **gitignored** (CC BY-NC-SA corpus text — not committed to this public repo).
@@ -126,19 +120,9 @@ mean/stdev/min/max GLEU (LLM sampling is stochastic; a single pass has no error 
 
 ## 3. Standard academic benchmarks — comparable F0.5 (`conll14_eval.py`, `bea19_eval.py`)
 
-The golden set and JFLEG are NOT comparable to published GEC numbers. These two are: they
-run the bridge over the standard benchmarks and score with the **canonical scorers**, so the
-F0.5 sits directly beside published SOTA.
+CoNLL-2014 uses the benchmark's M² scorer. BEA-2019-dev uses ERRANT with regenerated references by default. Do not compare that BEA result directly with the published leaderboard.
 
-> **STALE-NUMBERS WARNING (as of 2026-07-10):** the committed CoNLL-2014 (F0.5 60.86, P
-> 65.0/R 48.5, dated 2026-06-09) and BEA-2019-dev (F0.5 14.53) numbers **predate the
-> over-edit filter** (`internal/correction/overedit.go`, `GF_OVEREDIT_FILTER`) that the
-> golden set's 125/125 now depends on (see §1's history: 123/125 → 125/125 when the filter
-> landed). Neither academic benchmark has been re-run cold since. Both numbers are
-> DIRECTIONALLY informative (precision-leaning shape, the ballpark recall gap) but are
-> **not current** — do not cite them as today's standing without a fresh cold run via
-> `eval/run_all.sh` (§8 below). BEA-2019-dev additionally carries the instrument caveat
-> below, now fixed as of this revision.
+The July 11, 2026 cold baseline measured CoNLL F0.5 of 60.78 and BEA-dev F0.5 of 42.51 (§9). These are historical measurements, not scores for the current checkout.
 
 ```bash
 bash eval/get_benchmarks.sh                                   # one-time: download data + m2scorer (gitignored)
@@ -195,7 +179,7 @@ one. It is still not bit-comparable to the published BEA leaderboard (which used
 Both `conll14_eval.py` and `bea19_eval.py` now print AND persist a per-error-type P/R/F0.5
 table (ERRANT's own operation+type codes — `M:DET`, `R:VERB:TENSE`, `U:PREP`, ...), sorted
 by gold-edit count. Neither m2scorer nor `errant_compare` breaks this out on their own — this
-is THE diagnostic for "which error types carry CoNLL's 48.5% recall gap" (§ warning above).
+shows which error types lower CoNLL recall.
 Mirrors `errant_score.py`'s existing per-category (golden-set `cat` tag) structure, bucketing
 by ERRANT type instead; see `lib_errant_types.py`. For CoNLL-14, the gold CORRECTED TEXT is
 reconstructed from the M2's own edit lines the same way as the BEA fix, then re-annotated
@@ -210,15 +194,7 @@ stdout): `eval/benchmarks/conll14/conll14_results.json` and
 `eval/benchmarks/bea19/bea19_results.json`, each carrying `{p, r, f05, latency,
 by_error_type, ...}`.
 
-**Last known-good FULL-set numbers (2026-06-09, STALE per the warning above):**
-CoNLL-2014-test F0.5 = 60.86 (P 65.00 / R 48.50, 1312 sents, ~4 min) — a strong single-model
-GEC result, ~4–5 F0.5 below published GECToR single-model (65.3) and below the ensemble SOTA
-(76). The shape is **precision-leaning** (the cascade is conservative — it doesn't
-over-correct, good for a writing assistant, but recall 48% means it misses over half the
-aggressive gold edits; the top quality lever is a 2nd GEC model for majority-vote before LLM
-escalation — the new per-type breakdown above is where to look first). BEA-2019-dev F0.5 =
-14.53 (4384 sents, ~12 min) was measured under the OLD cross-version instrument (see fix
-above) — re-run with the fixed default mode before trusting a BEA number again.
+The June 9, 2026 CoNLL run recorded F0.5 of 60.86 (precision 65.00, recall 48.50). The legacy BEA score of 14.53 used different ERRANT versions for hypotheses and references.
 
 ## ERRANT / benchmark venv setup (`.venv`, gitignored)
 
@@ -240,18 +216,15 @@ a suggestion on clean text is a user-visible underline even when applying it is
 a no-op; do not "align" the two definitions). Regenerate the corpus with
 `build_clean_corpus.py` after golden changes.
 
-    python3 clean_eval.py http://127.0.0.1:8001 clean_corpus.jsonl --max-fp-rate 12
+    python3 clean_eval.py http://127.0.0.1:8001 clean_corpus.jsonl
 
-Baseline lives in `clean_baseline.json` — gate PRs at (baseline + 2pp) or better.
-Registers: `golden` (golden outputs), `casual`, `technical`, `british`.
-Per-model attribution tells you WHERE the FP came from (`harper`/`gector`/`llm`).
-The baseline was measured with GF_HARPER_DIALECT=british (live config). Golden gates run with american — see the dialect note in the plan; never compare FP numbers across dialect envs (single-dialect runs, that is — see `dialect_matrix.py` in §8, which runs BOTH dialects in one report instead).
+The corpus has four registers: `golden`, `casual`, `technical`, and `british`. The report identifies the source of each false positive (`harper`, `gector`, or `llm`).
+The historical baseline in `clean_baseline.json` uses `GF_HARPER_DIALECT=british`. Use the same dialect when you compare results. See §12 for a two-dialect report.
 
 **Variance across runs (`--runs N`):** LLM sampling is stochastic, so a single run's
 fp_rate has no error bars. `--runs N` repeats the full corpus N times and reports mean
-+/- stdev and min/max (gating on the MEAN, not a lucky/unlucky single run); every
-individual run is persisted (not just the aggregate) to `--out` (default
-`<corpus_stem>.runs.json`) so an outlier run is inspectable, not just averaged away.
++/- stdev and min/max. If you set `--max-fp-rate`, the script checks the mean against that local limit.
+The script saves each run to `--out`. The default path is `<corpus_stem>.runs.json` in the current directory.
 
     python3 clean_eval.py http://127.0.0.1:8001 clean_corpus.jsonl --runs 5 --max-fp-rate 12
 
@@ -294,10 +267,9 @@ before any operator enable.
 
 ```bash
 # Python reference (sentence-transformers). Caches under eval/.huggingface_cache/,
-# so the project tree stays tidy and the system ~/.cache permission is bypassed.
-cd eval
-HF_HOME="$PWD/.huggingface_cache" HF_HUB_CACHE="$PWD/.huggingface_cache/hub" \
-    .venv/bin/python3 verifier_calibration.py golden.jsonl overedit_fixtures.jsonl
+# Run from the repository root.
+(cd eval && HF_HOME="$PWD/.huggingface_cache" HF_HUB_CACHE="$PWD/.huggingface_cache/hub" \
+    .venv/bin/python3 verifier_calibration.py golden.jsonl overedit_fixtures.jsonl)
 
 # Go probe (hugot) — runs the same pair set via the real bridge build.
 docker build -t grammarforge-bridge:dev bridge/
@@ -308,7 +280,7 @@ docker run --rm \
       /eval/golden.jsonl > /eval/semverify_probe_scores.tsv'
 
 # Cross-check the two and re-emit the ground-truth verdict (Go numbers).
-.venv/bin/python3 verifier_equivalence_check.py
+(cd eval && .venv/bin/python3 verifier_equivalence_check.py)
 ```
 
 Output artifacts (committed):
@@ -319,163 +291,41 @@ Output artifacts (committed):
 
 ## 6. Trusted-category escalation routing (Phase B, Task B2)
 
-`GF_ESCALATION_TRUSTED_CATEGORIES` (default `""` = legacy
-`GF_SKIP_LLM_FOR_SPELLING_ONLY` semantics) extends the spelling-only skip
-into a configurable category set — only fast-path results where EVERY
-suggestion's category is in the trust set skip the LLM. Grammar
-(`CategoryGrammar`, the empty string) is never trustable; the bridge
-parser (`config.ParseTrustedCategories`) rejects empty tokens, the literal
-`grammar`, and unknown category names by ignoring the WHOLE variable (a typo
-must not silently produce a partial-subset foot-gun).
+`GF_ESCALATION_TRUSTED_CATEGORIES` extends `GF_SKIP_LLM_FOR_SPELLING_ONLY` to other categories. The trusted set must contain all fast-edit categories. Sentence length and the confidence floor apply. Grammar cannot be a trusted category. An empty token, `grammar`, or an unknown category makes `ParseTrustedCategories` reject the full setting.
 
-**Default deploys keep `""`.** Enablement is an eval-gated operator action —
-no candidate set goes live on a real deploy without passing BOTH gates below
-on `gf-bridge-eval`:
+The default trust set is empty. In the June 10, 2026 study, the cold golden result decreased from 123/125 to 116/125 with the spelling-only skip. Harper can give high confidence to incorrect edits such as `buyed` → `bayed`.
 
-1. **Data-driven motivation.** Pick a candidate set from
-   `clean_baseline.json[by_category]` — categories with no eval-visible LLM
-   lift (the LLM's contribution there is zero) are the candidates for
-   trusted-set inclusion. Spelling-only skip has a **mixed empirical
-   history**: the legacy `SkipLLMForSpellingOnly` exists, but a full cold
-   golden eval (2026-06-10) measured blanket escalation as justified
-   (123/125 → 116/125 with the skip on — Harper's dictionary engine emits
-   confident-wrong morphology suggestions like `buyed`→`bayed`). Even
-   `spelling` therefore needs **fresh Phase-A per-category attribution
-   data** before any re-enablement — pick candidates from data, not
-   intuition.
+To measure a candidate set, use the isolated stack in §1. Set `GF_ESCALATION_TRUSTED_CATEGORIES` in `services.bridge.environment` for the candidate. Compare against the same revision with the flag off to measure the flag alone. For a pull request, also report the base-branch control.
 
-2. **Both gates must pass, in this order:**
-   ```bash
-   docker build -t grammarforge-bridge:dev bridge/
-   docker run -d --name gf-bridge-eval --network homelab_default \
-       -p 127.0.0.1:8001:8000 \
-       -e GF_ESCALATION_TRUSTED_CATEGORIES='spelling,typography' \
-       -e GF_HARPER_DIALECT=american \
-       -v "$PWD/bridge/models/gector:/models/gector" \
-       grammarforge-bridge:dev
+## 7. Calibrated escalation
 
-   # exit 0 ⇒ 125/125 exact
-   eval/.venv/bin/python3 run_eval.py --require-exact http://127.0.0.1:8001
+`GF_ESCALATION_CALIBRATED` controls routing. `GF_CONFIDENCE_CALIBRATION` controls display. The two settings can use one shared calibrator. `ShouldEscalate` uses calibration only for non-trusted sets in the `EscalateOnFastEdit` branch. To skip the LLM, all edits must be non-grammar with calibrated confidence at or above `MinConfidence`.
 
-   # ≤ baseline ⇒ no clean-text regression on the trusted-set-induced skips
-   eval/.venv/bin/python3 clean_eval.py http://127.0.0.1:8001 \
-       clean_corpus.jsonl --max-fp-rate $(jq -r '.fp_rate * 100 + 2' clean_baseline.json)
+The default is `GF_ESCALATION_CALIBRATED=false`. Measure the effect in an isolated stack before you change a deployment.
 
-   docker stop gf-bridge-eval
-   ```
+### (a) Signal counts for routing
 
-   A single low score is **not** a regression: double-run back-to-back plus a
-   `/correct` homophone sanity check (expect `model:"llm"`) before concluding
-   the trust set broke something. Any candidate set that fails EITHER gate
-   stays off; the default `""` stays the deploy default. **Never** set this
-   flag on the live container without first running both gates on
-   `gf-bridge-eval`; the operator-action gate exists so a routing change
-   never ships without evidence.
-
-## 7. Operator enable protocol — calibrated escalation
-
-`GF_ESCALATION_CALIBRATED` (default `false`) wires the SAME
-`correction.ConfidenceCalibrator` used for `GF_CONFIDENCE_CALIBRATION`
-(display) onto `correction.Service.SetEscalationCalibrator` (routing):
-setting either flag alone is enough for main to CONSTRUCT the calibrator
-(`cfg.ConfidenceCalibration || cfg.EscalationCalibrated`), and each flag
-independently controls which setter is called. With `GF_ESCALATION_CALIBRATED`
-on, a fast-path suggestion set that fails the `EscalateOnFastEdit` /
-`TrustedCategories` check gets one more chance to skip the LLM: if EVERY
-suggestion is non-grammar AND the calibrator reports a value at or above
-`MinConfidence` for that suggestion's `(model, category)` bucket, the LLM
-call is elided (see `correction.EscalationPolicy.ShouldEscalate`'s
-`calibrated` parameter). `CategoryGrammar` (`""`) never skips — same
-invariant as the Phase-B trusted-set exception in §6.
-
-**Default deploys keep `GF_ESCALATION_CALIBRATED=false`.** Enabling it is an
-eval-gated operator action; do not flip it on a live container without first
-clearing the prerequisite and passing both gates below on `gf-bridge-eval`.
-
-### (a) Prerequisite: every routing-relevant bucket must be warm
-
-The calibrator reports `ok=false` (raw confidence kept, no skip) for any
-`(model, category)` bucket with fewer than `GF_CALIBRATION_MIN_SAMPLES`
-(default 10) accepted+rejected signals — so an under-sampled bucket is safe
-by construction, but it also means the flag is a no-op for that bucket until
-enough `/signal` feedback has accumulated. Before enabling, confirm every
-bucket the fast path actually emits on the routing-relevant categories
-(`harper`/spelling, `harper`/punctuation, `harper`/typography,
-`gector`/grammar) has reached the threshold:
+The calibrator reports `ok=false` when a model and category group has fewer accepted and rejected signals than `GF_CALIBRATION_MIN_SAMPLES` (default 10). Thus, its result cannot bypass escalation. To test calibrated routing, supply the same controlled feedback to the candidate and control. List groups with fewer than 10 signals:
 
 ```bash
-curl -s http://127.0.0.1:8001/stats | jq '.signal_rates[] | select(.accepted + .rejected < 10)'
+curl -fsS http://127.0.0.1:8001/stats | jq '.signal_rates[]? | select(.accepted + .rejected < 10)'
 ```
 
-An empty result means every observed bucket is warm enough to be trusted.
-Buckets absent from `signal_rates` entirely have zero signals and are
-equally under threshold — the flag will not skip the LLM for them until
-signal volume accumulates naturally (or via a deliberate signal-generation
-pass), so there is nothing to force here; just re-check before enabling.
+An empty result does not prove that a group has sufficient signals. Groups missing from `signal_rates` have no accepted or rejected signals.
 
-### (b) The two-env eval gate
+### (b) Candidate and control
 
-Same recipe as §6, `-e GF_ESCALATION_CALIBRATED=true` added, and BOTH
-sub-gates must pass:
-
-```bash
-docker build -t grammarforge-bridge:dev bridge/
-
-# Golden gate: american dialect, exact-match required.
-docker run -d --name gf-bridge-eval --network homelab_default \
-    -p 127.0.0.1:8001:8000 \
-    -e GF_ESCALATION_CALIBRATED=true \
-    -e GF_HARPER_DIALECT=american \
-    -v "$PWD/bridge/models/gector:/models/gector" \
-    grammarforge-bridge:dev
-
-# exit 0 ⇒ 125/125 exact
-eval/.venv/bin/python3 run_eval.py --require-exact http://127.0.0.1:8001
-
-docker stop gf-bridge-eval && docker rm gf-bridge-eval
-
-# Clean-FP gate: british dialect + the dialect spelling guard, since a
-# calibrated skip is most likely to fire on the spelling/punctuation
-# categories the guard also touches.
-docker run -d --name gf-bridge-eval --network homelab_default \
-    -p 127.0.0.1:8001:8000 \
-    -e GF_ESCALATION_CALIBRATED=true \
-    -e GF_HARPER_DIALECT=british \
-    -e GF_DIALECT_SPELLING_GUARD=true \
-    -v "$PWD/bridge/models/gector:/models/gector" \
-    grammarforge-bridge:dev
-
-# ≤ baseline + 2pp ⇒ no clean-text regression from the calibrated skip
-eval/.venv/bin/python3 clean_eval.py http://127.0.0.1:8001 \
-    clean_corpus.jsonl --max-fp-rate $(jq -r '.fp_rate * 100 + 2' clean_baseline.json)
-
-docker stop gf-bridge-eval && docker rm gf-bridge-eval
-```
-
-Both the golden gate (american) and the clean-FP gate (british +
-`GF_DIALECT_SPELLING_GUARD=true`) must pass before the flag goes live on any
-real deploy. A single low score is not itself a regression — re-run
-back-to-back before concluding the flag broke something (mirrors §6).
+Use the Compose example in §1. Add `GF_ESCALATION_CALIBRATED: "true"` in `services.bridge.environment` for the candidate. The study used American English for golden and British English with the spelling guard for clean text. Use the same dialect and guard settings for each candidate and its control.
 
 ### (c) Rollback
 
-`GF_ESCALATION_CALIBRATED` is a pure routing gate with no schema or data
-migration attached — rollback is always a config change, never a code
-revert:
+Rollback changes only the configuration.
 
-1. Unset (or set `false`) `GF_ESCALATION_CALIBRATED` in the deploy
-   environment.
-2. Recreate the container (`docker stop` + `docker rm` + `docker run` with
-   the updated env — an env change does not apply to a running container).
-3. Re-run the golden gate flag-off and confirm `125/125` — this reconfirms
-   the deploy is back to the flag's default (legacy, byte-identical)
-   behaviour, not just that the flag is unset in the env file.
+1. Set `GF_ESCALATION_CALIBRATED=false` in the deployment configuration.
+2. Recreate the bridge container to apply the change.
+3. Run the eval again with the flag off. Compare the results with the flag-off control. An exact-match count alone does not prove the route changed.
 
-Because the default (`false`) is always the legacy, already-shipped
-behaviour, a rollback never requires reverting any code change — only the
-env var and a container recreate.
-
-## 8. Gated turnkey runs (`GF_GATE=1`)
+## 8. Optional local thresholds (`GF_GATE=1`)
 
 `run_all.sh` is report-only by default (exit 0 regardless of step outcomes).
 Two additions make it machine-enforceable:
@@ -490,11 +340,9 @@ Two additions make it machine-enforceable:
   jfleg `gleu`, clean `fp_count/total/rate`, calibration `ece`) plus a
   `"gate"` field with FOUR states:
   - `"pass"` — ran, exit 0, metrics parsed
-  - `"fail"` — ran, its own threshold said no (`--require-exact` failures,
-    FP rate over `--max-fp-rate`)
-  - `"skipped"` — never launched: a DECLARED precondition (missing
-    corpus/venv, `GF_SKIP_BENCHMARKS=1`, `GF_SKIP_RESTART=1`) failed
-    BEFORE the run
+   - `"fail"` — ran, its own threshold said no (`--require-exact` failures,
+     FP rate over `--max-fp-rate`)
+   - `"skipped"`: the script did not start the step because data was missing or a flag disabled the step.
   - `"error"` — the step RAN but exited nonzero without a threshold
     verdict, or its metrics could not be parsed from its log. A
     missing/unparseable metric on a step that ran is `"error"`, NEVER
@@ -505,11 +353,10 @@ OR `"error"`; `"skipped"` alone never fails (skips are declared, errors are
 not). Default behavior is unchanged: report-only, exit 0.
 
 ```bash
-GF_GATE=1 eval/run_all.sh http://127.0.0.1:8001
+GF_GATE=1 GF_SKIP_RESTART=1 eval/run_all.sh http://127.0.0.1:8001
 ```
 
-Gate logic lives in `eval/lib_summary.py` (`build_summary` /
-`overall_gate`), unit-tested in `eval/test_run_all_summary.py`.
+`eval/lib_summary.py` applies the optional local thresholds. `eval/test_run_all_summary.py` tests them. These thresholds do not set pull request policy.
 
 **Dialect/threshold pairing caveat:** the in-suite clean step gates against
 the 13.6% ceiling derived from `clean_baseline.json`, which was measured
@@ -518,19 +365,18 @@ under `GF_HARPER_DIALECT=british` (+ the dialect spelling guard) — but
 configured with. On an american-configured bridge (the golden/benchmark
 config) the clean step reads high (~16% observed 2026-07-11) and can fail
 the gate spuriously; that is a threshold-pairing artifact, not a
-regression. The CANONICAL clean-FP gate is the separate british-configured
-run (§4/§6). Treat an in-suite clean "fail" on an american bridge as
-informational; never compare FP numbers across dialect envs (§4).
+regression. To compare with the historical clean-text threshold, run §4 against a bridge with the same British settings.
 
 ## 9. Recall measurement matrix
 
-Phase-3 measurement matrix, run 2026-07-11 at bridge commit `ead7995` on
-`gf-bridge-eval` (american unless noted, cold `gf-llamacpp` restarts per §1's
-protocol, one flag on per run). Candidate criteria (from the P2-P4 plan):
-golden 125/125, clean-FP (british re-run) ≤ 13.6%, CoNLL F0.5 ≥ 60.63 OR
-JFLEG GLEU ≥ 0.4180, golden p50 ≤ 150ms for context/multi-pass (N-best is
-exempt from the p50 ceiling — an opt-in quality knob priced at ~k× LLM
-latency, never a default candidate).
+This Phase 3 study ran on July 11, 2026 at bridge commit `ead7995`. It used American English unless noted. Each run used a cold backend. Each candidate used one flag.
+
+The study used these criteria, not pull request gates:
+
+- Golden exact matches: 125/125.
+- British clean-text false-positive rate: 13.6% maximum.
+- CoNLL F0.5: 60.63 minimum, or JFLEG GLEU: 0.4180 minimum.
+- Golden p50: 150 ms maximum for context and multiple passes. The study did not apply this limit to N-best.
 
 | Metric | run0 (all off) | `GF_LLM_SENTENCE_CONTEXT` | `GF_GECTOR_PASSES=2` | `GF_LLM_NBEST=3` |
 |---|---|---|---|---|
@@ -642,32 +488,19 @@ on top of them.
 Reproduce:
 
 ```bash
-. /tmp/tools/env.sh && cd bridge && CGO_ENABLED=0 go run ./cmd/overedit-fired ../eval/golden.jsonl > ../eval/overedit_fired.tsv
-cd eval && /tmp/tools/eval-venv/bin/python overedit_rule_study.py
+(cd bridge && CGO_ENABLED=0 go run ./cmd/overedit-fired ../eval/golden.jsonl > ../eval/overedit_fired.tsv)
+(cd eval && .venv/bin/python overedit_rule_study.py)
 ```
 
 ## 11. Confidence calibration (`calibration_eval.py`)
 
-Every row `run_eval.py` writes to `results.json` carries a `score` field (0-100, the
-model's own confidence) alongside `pass` (exact-match correctness). `calibration_eval.py`
-buckets rows by score into a **reliability table** (10-pt buckets, mean confidence vs
-empirical pass rate per bucket) and reports **Expected Calibration Error (ECE)** — the
-weighted-average gap between predicted confidence and observed accuracy. This is the ONE
-script in this harness that needs no bridge/LLM call at all — it runs entirely offline
-against an existing `results.json`:
+`calibration_eval.py` reads `results.json` without a bridge. It groups per-edit confidence into 10-point buckets by default. It reports Expected Calibration Error (ECE), the weighted mean difference between confidence and the fraction of correct edits. If the result file has no edit records, use `--per-case`.
 
 ```bash
-python3 eval/calibration_eval.py results.json
+python3 eval/calibration_eval.py eval/results.json
 ```
 
-Prints the table + ECE and persists both to `eval/calibration_results.json`. **Caveat:**
-the golden set is currently 125/125, so every bucket's empirical accuracy is 1.0 — ECE
-against it only measures "does the model say 100 when it's always actually right," not
-true discrimination between confident-and-wrong vs confident-and-right. A calibration
-study with real diagnostic power needs a mix of passing AND failing rows (e.g. run against
-a harder/adversarial cases file, or a CoNLL/BEA-derived per-sentence score if the bridge
-ever surfaces one there). Read the current ECE as "how far off is the model's stated
-confidence from 100% on a near-saturated set," not as a general trustworthiness verdict.
+The script writes `eval/calibration_results.json`. With `--per-case`, a 125/125 result has no misses. Its ECE does not tell you if confidence can distinguish correct edits from incorrect edits on other text.
 
 ## 12. Dialect matrix (`dialect_matrix.py`)
 
@@ -677,11 +510,10 @@ british-configured bridge deployment in ONE invocation, reporting them side by s
 
 ```bash
 python3 eval/dialect_matrix.py http://127.0.0.1:8000 http://127.0.0.1:8001 \
-    golden.jsonl clean_corpus.jsonl
+    eval/golden.jsonl eval/clean_corpus.jsonl
 ```
 
-(bring up a second bridge container with `-e GF_HARPER_DIALECT=british` on the second
-port first — see §6's `gf-bridge-eval` recipe for the docker pattern.) Prints one table
+Start one isolated bridge for each dialect (see §1). Use a different project name and host port for each. The script prints one table
 with a column per dialect (golden pass-rate, clean FP-rate, per-category golden pass-rate,
 p50 latency) and persists the full detail to `eval/dialect_matrix_results.json`. This
 script cannot be run live in an environment with no bridge — its test suite
@@ -691,19 +523,17 @@ deployments.
 
 ## 13. Turnkey re-run (`run_all.sh`)
 
-A single entrypoint that runs the full documented cold-restart protocol (§1) end to end:
-golden → clean → conll14 → bea19 → jfleg → calibration, in that order, persisting every
-artifact and printing a one-screen summary table.
+The suite runs golden, clean text, CoNLL, BEA, JFLEG, and calibration in that order. Set up an isolated bridge first (§1). The script does not isolate the signal log or dictionary.
 
 ```bash
-eval/run_all.sh http://127.0.0.1:8000
+GF_SKIP_RESTART=1 eval/run_all.sh http://127.0.0.1:8001
 ```
 
 - Cold-restarts the LLM backend (`docker compose restart llamacpp && sleep 25`) unless
   `GF_SKIP_RESTART=1` (e.g. the caller already restarted, or the bridge isn't a local
   docker-compose deployment).
-- Records a timestamp + bridge commit hash (`-dirty` suffixed if `bridge/` has
-  uncommitted changes — worth knowing when reading a number next to a benchmark commit).
+- Records the time and checkout revision. It adds `-dirty` if `bridge/` has uncommitted changes. This does not identify the revision on a remote server.
+- Uses `python3` if `eval/.venv/bin/python` is missing or not executable.
 - Each step is best-effort: a missing gitignored corpus (conll14/bea19 need
   `get_benchmarks.sh`; jfleg needs its manual fetch recipe in §2) is reported as SKIPPED,
   not fatal, so a quick smoke run without the academic corpora still exercises
@@ -711,7 +541,7 @@ eval/run_all.sh http://127.0.0.1:8000
 - Prints a per-step status table (`ok` / `fail(rc=N)` / `skipped`) and writes
   `eval/run_all_summary.json` (timestamp, bridge commit, bridge URL, per-step headline
   metrics + gate state — see §8 — and the list of per-step artifact files to inspect:
-  `results.json`, `results.latency.json`, `clean_corpus.runs.json`,
+  `results.json`, `results.latency.json`, `clean_corpus.runs.json` (in the current directory),
   `benchmarks/conll14/conll14_results.json`, `benchmarks/bea19/bea19_results.json`,
   `jfleg_results.json`, `calibration_results.json`).
 - Set `GF_GATE=1` to turn the report into an enforced gate (§8).

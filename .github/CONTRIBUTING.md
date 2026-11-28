@@ -5,35 +5,25 @@
 ### Bridge (Go)
 
 - **Go 1.26+** required.
-- Build: `task bridge:build` or `cd bridge && go build -tags ORT ./cmd/grammarforge`.
-- Native libraries (Harper CGo + ONNX Runtime) are fetched by `scripts/fetch-models.sh`.
-- CI builds without `-tags ORT` use a stub fast path (consults only the LLM).
+- Install the native libraries before you run `task bridge:build`. See `bridge/Dockerfile` for the Harper build.
+- Run `scripts/fetch-models.sh` for model and ONNX runtime assets. It does not build Harper.
+- CI builds without CGo do not include the fast-path correctors.
 
 ### Clients (TypeScript)
 
-- **pnpm** required. Each client is a self-contained pnpm workspace:
-  - `clients/browser/` — WXT browser extension (Chrome + Firefox)
-  - `clients/vencord/` — Vencord plugin
-  - `clients/opencode/` — OpenCode TUI plugin
-- Per-client scripts: `pnpm install`, `pnpm run lint`, `pnpm run typecheck`, `pnpm test`.
-- Browser extension: run `pnpm run prepare` before typecheck so `#imports` resolves.
+- Run `pnpm install` in the client directory.
+- For Vencord and OpenCode development checks, also install dependencies in `clients/browser`.
+- In `clients/browser`, run `pnpm exec wxt prepare` before the type check. This makes the `#imports` declarations.
 
 ### Eval harness (Python)
 
-- **uv** (or venv + pip). Create venv: `cd eval && uv venv && uv pip install -r <(uv pip compile pyproject.toml)`.
-- Run: `python -m pytest eval/` or `cd eval && ./run_all.sh`.
+Follow the [eval setup instructions](../eval/README.md). Run `.venv/bin/python -m pytest` from `eval` for the unit tests.
 
 ## Gates
 
-These must pass before a PR is reviewed:
+CI runs gitleaks and checks the applicable Go, proto, Compose, and client changes. See [the CI workflow](workflows/ci.yml) for the commands.
 
-| Layer | Gate |
-|---|---|
-| Bridge | `cd bridge && golangci-lint run && go test -race -cover ./...` |
-| Browser | `cd clients/browser && oxlint && pnpm run prepare && tsc --noEmit && vitest run` |
-| Vencord | `cd clients/vencord && oxlint && tsc --noEmit && vitest run` |
-| OpenCode | `cd clients/opencode && oxlint && tsc --noEmit && vitest run` |
-| Eval | `cd eval && ruff format --check && ruff check && python -m pytest` |
+Run `task bridge:test` locally for Go race and coverage checks. Run the Python lint and unit tests locally for eval changes. CI does not run these checks.
 
 ### Golden eval
 
@@ -42,7 +32,9 @@ LLM prompt, repair chains, reject suppression, semantic verifier), run the
 golden eval and the clean-FP eval, and put the results in the PR:
 
 ```bash
-cd eval && python run_eval.py && python clean_eval.py
+cd eval
+.venv/bin/python run_eval.py http://127.0.0.1:8000
+.venv/bin/python clean_eval.py http://127.0.0.1:8000 clean_corpus.jsonl
 ```
 
 These results are a measurement, not a merge gate. LLM backends are not
@@ -71,8 +63,8 @@ Breaking changes: append `!` after the type (`feat!: …`) or include
 
 ## Branch model
 
-- **`dev`** — integration branch. Open PRs against `dev`.
-- **`master`** — release-only. Updated by release-please via merge from `dev`.
+- Open pull requests against `dev`.
+- The release workflow sets `master` to the release commit.
 - Feature branches fork from and rebase onto `dev`.
 
 ## Hooks
@@ -83,4 +75,4 @@ Install lefthook (one-liner):
 lefthook install
 ```
 
-Pre-commit runs gitleaks on the staged changes. CI runs the lint, type and test checks.
+The pre-commit hook runs only `gitleaks protect --staged`. CI runs the lint, type, and test checks.

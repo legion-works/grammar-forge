@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>Grammar checking that never leaves your hardware. Fast enough to run on every keystroke.</strong>
+  <strong>Self-hosted grammar checking. Local by default.</strong>
 </p>
 
 <p align="center">
@@ -15,28 +15,24 @@
 
 ---
 
-Cloud grammar checkers read everything you type — that is the product. Your messages, your code reviews, your half-written thoughts, shipped to someone else's servers for scoring.
+GrammarForge runs Harper and GECToR in the Go bridge. For some text, the bridge also sends requests to a language model (LLM). The bridge uses the LanguageTool protocol. GrammarForge has clients for browsers, Discord, and OpenCode.
 
-GrammarForge is a self-hosted replacement. A single Go bridge runs the whole correction pipeline in-process: Harper (~10 ms) for spelling and mechanics, GECToR (~25 ms, ONNX) for structural grammar, and a bring-your-own LLM for the hard cases only. It speaks LanguageTool's wire protocol natively, so existing LT clients work unchanged — and it ships its own clients for the browser, Discord, and the terminal.
+## How it works
 
-## Why it exists
-
-Privacy tools usually trade away quality; grammar tools usually trade away privacy. The design refuses both trades:
-
-- **No text leaves the server, ever.** No telemetry, no analytics, no phone-home. The only outbound traffic is to the LLM endpoint *you* configure — and the default is a local llama.cpp in the same compose stack.
-- **The LLM is escalation, not the pipeline.** Every keystroke is checked by the in-process fast path in ~35 ms; the LLM (~300–800 ms) runs only when the fast path isn't confident. A three-tier pipeline, not a chatbot with a spellcheck prompt.
-- **Bring your own model.** The slow path speaks the OpenAI-compatible API. llama.cpp is the default; vLLM, Ollama, LM Studio, or a remote endpoint are config changes, not code changes. Pointing at a remote endpoint is an explicit opt-in.
-- **Learns your style — locally.** Accept and reject suggestions and the bridge builds a personal profile from the signal log (SQLite, on your disk): rejected corrections stop being suggested, accepted ones steer the prompt.
+- **Local by default.** GrammarForge does not send telemetry or analytics. The default Compose stack uses a local llama.cpp service. If you configure a remote LLM endpoint, the bridge sends text there.
+- **Fast path before escalation.** On a cache miss, the bridge runs the configured fast-path engines. By default, the LLM reviews fast-path edits. It can also review longer text with no fast-path edits.
+- **Backend options.** The bridge uses an OpenAI-compatible API. To use vLLM, Ollama, or LM Studio, change the backend settings.
+- **Local feedback.** The model prompt can include examples of accepted and rejected edits. To suppress edits that agree with prior rejections, set `GF_REJECT_SUPPRESSION=true`.
 
 ### Pipeline
 
-| Stage | Engine | Latency | Catches |
-|---|---|---|---|
-| Fast path 1 | Harper (Rust, in-process) | ~10 ms | spelling, punctuation, style mechanics |
-| Fast path 2 | GECToR-2024 (ONNX INT8, in-process) | ~25 ms CPU | agreement, articles, tense, plurals |
-| Escalation | Any OpenAI-compatible LLM | ~300–800 ms | everything the fast path can't prove |
+| Stage | Engine | Examples |
+|---|---|---|
+| Fast path | Harper (Rust, in-process) | spelling, punctuation, style mechanics |
+| Fast path | GECToR-2024 (ONNX INT8, in-process) | agreement, articles, tense, plurals |
+| Escalation | OpenAI-compatible LLM | review of the input text and fast-path edits |
 
-A per-sentence cache skips unchanged text. Deterministic repair chains revert measured LLM over-edit classes — contraction expansion, dialect Americanisation, prescriptivist rewrites — before suggestions reach a client.
+The bridge caches sentence results. The repair rules correct some unwanted LLM changes before the bridge makes suggestions.
 
 ### Clients
 
@@ -44,42 +40,38 @@ A per-sentence cache skips unchanged text. Deterministic repair chains revert me
 |---|---|
 | Browser extension (WXT MV3, Chrome + Firefox) — overlay, rephrase, synonyms, stats | Ready |
 | Vencord plugin — Discord composer underlines, popover, dictionary, rephrase | Ready |
-| OpenCode TUI plugin — review card + inline completion ghost in the terminal | Beta |
+| OpenCode 2 TUI plugin: composer underlines and a suggestion footer | Beta |
 | Any LanguageTool client — the bridge serves `POST /v2/check` natively | Ready |
 
-### Beyond corrections
+### Other bridge operations
 
-Rephrase with alternatives, tone tags, offline synonyms (Moby Thesaurus), inline completion, and a hot-reload user dictionary. Per-category stats with streaks. Dialect-aware checking (British/Canadian/Australian) that stops the LLM from "fixing" your spelling of *colour*.
+The bridge also has rephrase alternatives, offline synonyms (Moby Thesaurus), a user dictionary, and correction statistics. The `/tone` and `/complete` routes are off by default. The optional British spelling guard repairs some US spelling changes.
 
 ## Quickstart
 
-Requires Docker and an NVIDIA GPU host for the default llama.cpp backend (CPU-only works — point the bridge at any OpenAI-compatible server).
+Docker and an NVIDIA GPU are necessary for the default stack. See the CPU-only instructions for systems without a GPU.
 
 ```bash
 # 0. Provision model assets (~4.2 GB GGUF, GECToR INT8 ONNX, MiniLM ONNX,
 #    native libs). All plain downloads — no custom export or quantize step.
 ./scripts/fetch-models.sh
 
-# 1. Local env (edit if you want a non-default LLM endpoint)
-cp .env.example .env
-
-# 2. Bring up the stack: bridge + llama.cpp
+# 1. Start the bridge and llama.cpp
 docker compose up -d
 
-# 3. Check it
+# 2. Check the bridge
 curl http://localhost:8000/health
 curl -s -X POST http://localhost:8000/v2/check -d "text=I has three cats" -d "language=en-US"
 ```
 
-To use a different backend, set `GF_LLM_BASE_URL` / `GF_LLM_MODEL` / `GF_LLM_FORMAT` — see the commented BYO blocks in `docker-compose.yml`.
+To use a different backend, set `GF_LLM_BASE_URL`, `GF_LLM_MODEL`, and `GF_LLM_FORMAT` in `services.bridge.environment` in a Compose override. A shell export alone does not change the values in the Compose file.
 
 ### macOS (Apple Silicon / Metal)
 
-> **Community-verified status** — tested under Docker QEMU emulation on Linux;
-> not yet validated on real Apple Silicon hardware. Reports welcome.
+The release workflow builds bridge images for `linux/amd64` and `linux/arm64`.
+On macOS, run llama.cpp on the host to use Metal:
 
-Docker Desktop for Mac runs the bridge natively on arm64 (image published from
-v0.1.2). The LLM runs on the host with Metal acceleration:
+Keep host port `8080` off untrusted networks. The example lets the container connect to the backend at the host address.
 
 ```bash
 # 1. Install llama.cpp via Homebrew
@@ -88,48 +80,57 @@ brew install llama.cpp
 # 2. Provision the model (or point at an existing GGUF)
 ./scripts/fetch-models.sh
 
-# 3. Start llama.cpp with Metal (offload 99 layers to GPU)
+# 3. Start llama.cpp with Metal
 llama-server \
   -m ./models/llm/gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf \
+  --alias gemma-4-E4B-it-qat-Q4_K_XL \
+  --host 0.0.0.0 \
   --port 8080 \
   -ngl 99
-
-# 4. Point the bridge at the host Metal server
-export GF_LLM_BASE_URL=http://host.docker.internal:8080/v1
-docker compose up -d
 ```
 
-In compose, disable the `llamacpp` service and set `GF_LLM_BASE_URL` — see the
-commented macOS/Metal block in `docker-compose.yml`.
+Save this override as `docker-compose.override.yml`:
+
+```yaml
+services:
+  llamacpp:
+    profiles: ["disabled"]
+  bridge:
+    environment:
+      GF_LLM_BASE_URL: "http://host.docker.internal:8080/v1"
+      GF_LLM_MODEL: "gemma-4-E4B-it-qat-Q4_K_XL"
+      GF_LLM_FORMAT: "chat_instruct"
+```
+
+If the default stack is active, stop it before you switch backends. Start the stack with the override. Do not set `COMPOSE_PROFILES=disabled` or `--profile disabled`.
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.override.yml up -d
+```
 
 ### CPU-only
 
-No GPU? Swap the LLM backend to CPU. Two options:
+To run without a GPU, use one of these options:
 
-**Option A — CPU llama.cpp** (simplest, keeps the same stack):
+**Option A: CPU llama.cpp.** Save this as `docker-compose.override.yml`. Use Docker Compose 2.24.4 or newer. The `!reset` tag removes the GPU reservation from the base file.
 
 ```yaml
 # docker-compose.override.yml
 services:
   llamacpp:
     image: ghcr.io/ggml-org/llama.cpp:server
-    deploy: {}  # remove the GPU reservation
+    deploy: !reset null
 ```
 
-**Option B — point at any OpenAI-compatible endpoint** (e.g. Ollama). Set in `.env`:
+Start the stack with `docker compose -f docker-compose.yml -f docker-compose.override.yml up -d`.
 
-```ini
-GF_LLM_BASE_URL=http://host.docker.internal:11434/v1
-GF_LLM_MODEL=gemma2:9b
-```
-
-Latency: the fast path (Harper + GECToR, ~35 ms) is unaffected. The slow-path LLM goes from ~300–800 ms (GPU) to seconds on CPU. Sentence caching avoids repeated calls; most text clears on the fast path alone.
+**Option B: a different OpenAI-compatible endpoint.** Use the host-backend override above. Set the URL, model name, and request format for your server.
 
 ### Ports
 
 | Service | Host | Endpoint |
 |---|---|---|
-| Bridge REST | `localhost:8000` | `/correct`, `/rephrase`, `/tone`, `/complete`, `/synonyms`, `/signal`, `/health`, `/stats` — plus LT-compatible `/v2/check` + `/v2/languages` |
+| Bridge REST | `localhost:8000` | `/correct`, `/correct/stream`, `/rephrase`, `/tone`, `/complete`, `/synonyms`, `/dictionary`, `/signal`, `/health`, `/stats`, `/v2/check`, `/v2/languages` |
 | Bridge gRPC | `localhost:8082` | LT `RemoteRule` (only used by the optional LanguageTool profile) |
 | LanguageTool | `localhost:8081` | optional compose profile, for LT's native Java rules on top |
 | llama.cpp | internal only | clients hit the bridge, never the LLM |
@@ -152,31 +153,35 @@ Download the latest release from [GitHub Releases](https://github.com/legion-wor
 
 | Browser | Asset | Install |
 |---|---|---|
-| Chrome | `grammarforge-browser-<version>-chrome.zip` | `chrome://extensions` → Developer mode → drag the zip (or Load unpacked on the extracted dir). |
-| Firefox | `grammarforge-browser-<version>-firefox.zip` | `about:debugging#/runtime/this-firefox` → Load Temporary Add-on → select the zip. Unsigned; permanent install requires AMO signing (not yet set up). |
+| Chrome | `grammarforge-browser-<version>-chrome.zip` | Unzip the file. In `chrome://extensions`, enable Developer mode. Select `Load unpacked` and select the extension directory. |
+| Firefox | `grammarforge-browser-<version>-firefox.zip` | In `about:debugging#/runtime/this-firefox`, select **Load Temporary Add-on**. Select the ZIP. |
 
 ### Vencord (Discord / Vesktop)
 
 Requires a from-source Vencord install ([docs](https://docs.vencord.dev/installing/custom-plugins/)).
 
 ```bash
-# Download grammarforge-vencord-<version>.zip from the latest release
-unzip grammarforge-vencord-<version>.zip -d Vencord/src/userplugins/grammarForge/
+# Replace VERSION with the downloaded release version.
+unzip grammarforge-vencord-VERSION.zip -d Vencord/src/userplugins/
 cd Vencord && pnpm build
 # Restart Discord/Vesktop, enable in Settings → Plugins → GrammarForge
 ```
 
+The ZIP contains the `grammarForge` directory.
+
 ### OpenCode
 
-Ships in-tree (`clients/opencode/`). Requires a patched OpenCode core (upstream PR pending). See [clients/opencode/README.md](clients/opencode/README.md).
+Install the dependencies in `clients/opencode`. Run `pnpm build` there. Use `clients/opencode/dist` as the plugin directory. See the [OpenCode installation instructions](clients/opencode/README.md).
+
+The plugin has live tests on OpenCode 2.3.2 and 2.4.2. Other versions show a warning. No host patch is necessary.
 
 ## Documentation
 
-The eval harness — a 125-case golden set, CoNLL-14 / BEA-19 / JFLEG benchmarks, and a clean-text false-positive gate — lives in [eval/](eval/README.md). Every change to the correction pipeline gates on it. Client-specific docs sit in each client directory.
+For correction pipeline changes, report the full cold golden and clean-text false-positive results. Include a control run from the base branch on the same backend at the same time. These results are for review, not merge checks. See the [eval instructions](eval/README.md) for the procedure and other benchmarks.
 
 ## Status
 
-Running in production on our hardware, checking real Discord messages and browser text daily; the OpenCode client is built and tested but waits on an upstream TUI hook to go live. Single-user and English-only by design — no auth, no i18n, no cloud sync, and none planned. Young project, single maintainer; interfaces may shift.
+GrammarForge is a self-hosted tool for one user. It checks English text. It has no authentication or cloud sync.
 
 ## License
 

@@ -15,8 +15,9 @@ Self-hosted grammar checking in Discord's message composer, backed by a
    ```
 
 3. In the Vencord checkout: `pnpm build`, then fully restart Discord.
-4. Enable **GrammarForge** in Settings → Plugins. Works in Equicord too
-   (same plugin system).
+4. Enable **GrammarForge** in Settings → Plugins.
+
+For a release ZIP, unzip it into `Vencord/src/userplugins/` as an alternative to step 2. The ZIP contains the `grammarForge` directory. Then do steps 3 and 4.
 
 ## Settings
 
@@ -26,8 +27,8 @@ Self-hosted grammar checking in Discord's message composer, backed by a
 | Allow remote bridge | off                     | Privacy guard — your message drafts are sent to the bridge URL.                                                                                                         |
 | Idle delay          | 500 ms                  | Debounce before checking.                                                                                                                                               |
 | Accept hotkey       | `ctrl+.`                | Applies the first suggestion. Tab is deliberately not used (Discord autocomplete).                                                                                      |
-| Rephrase hotkey     | `ctrl+/`                | Rephrases the focused composer's selection, or the whole composer if nothing is selected.                                                                               |
-| Check pasted text   | off                     | When off, pasted text is never checked (typed input only).                                                                                                              |
+| Rephrase hotkey     | `Ctrl+Shift+Slash`      | Rephrases the selection or, if there is no selection, the full composer text. |
+| `Check pasted text` | off                     | When off, a paste does not start a check. The next edit or manual check can check the current composer text. |
 
 ## Chat-bar button
 
@@ -58,7 +59,7 @@ shows an Undo toast that re-enables them.
 2. Click an underline → popover with word-diff; **Apply** fixes in place.
 3. Press `ctrl+.` with an error present → first suggestion applies.
 4. **Ignore once** → underline disappears, text unchanged.
-5. Paste an error-laden paragraph (Check pasted text off) → no underlines until you type.
+5. With `Check pasted text` off, paste a paragraph with errors. Make sure the paste does not start a check.
 6. Discord search box stays underline-free (composer gate).
 7. Inline message edit (`e` on your own message) → checking works there.
 8. Disable plugin in settings → overlays vanish; re-enable → works without restart.
@@ -74,6 +75,6 @@ shows an Undo toast that re-enables them.
 
 ## Development
 
-Source of truth is this directory — the synced copy in
-`src/userplugins/grammarForge/` is a generated bundle; never edit it there.
-Gates: `pnpm fmt && pnpm lint && pnpm typecheck && pnpm test && pnpm build`.
+Edit the source in this directory, not the bundle in `src/userplugins/grammarForge/`.
+Install the dependencies in `clients/browser` before you run the development checks.
+Run `pnpm fmt && pnpm lint && pnpm typecheck && pnpm test && pnpm build`.
