@@ -58,6 +58,7 @@ If a hotkey uses an OpenCode default key, GrammarForge uses its own default key.
 
 - If the composer or its text changes after a check, GrammarForge does not apply the suggestions from that check. It starts a new check.
 - The plugin stops if it cannot use the composer API. It also stops if a proxy can send the request to the bridge.
+- Use Bun `1.4.3` or a subsequent version.
 - To bypass the proxy, add the bridge host to `NO_PROXY`. If the environment has `no_proxy`, add the host to `no_proxy`.
 - The plugin sends no text if a private key has no end marker. When you add the end marker, the plugin masks the key before it sends the text.
 - The plugin also masks compact paste marks and known secret patterns. It cannot find all secrets. OpenCode uses plain text for a small paste, and the plugin can check that text.

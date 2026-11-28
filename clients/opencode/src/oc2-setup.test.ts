@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as setupModule from "./oc2-setup";
 import { createDetailsPanelController } from "./details-panel-view";
 import * as statusModule from "./oc2-status";
@@ -28,12 +28,28 @@ function host(version = "2.3.2", options: unknown = {}, renderer: object = Objec
     return { app: { version }, options, renderer, ui: { toast: { show }, slot }, keymap: { layer } };
 }
 
+const originalBunVersion = Object.getOwnPropertyDescriptor(process.versions, "bun");
+beforeEach(() => {
+    Object.defineProperty(process.versions, "bun", { value: "1.4.4", configurable: true });
+});
+
 afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
+    if (originalBunVersion) Object.defineProperty(process.versions, "bun", originalBunVersion);
+    else Reflect.deleteProperty(process.versions, "bun");
 });
 
 describe("OpenCode 2 setup", () => {
+    it("refuses Bun releases without the direct fetch option", () => {
+        Object.defineProperty(process.versions, "bun", { value: "1.3.14", configurable: true });
+        const context = host();
+        expect(setupModule.setupOc2(context)).toBeUndefined();
+        expect(context.ui.toast.show).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+            message: expect.stringContaining("require Bun 1.4.3"),
+        }));
+        expect(context.ui.slot).not.toHaveBeenCalled();
+    });
     it.each([
         ["hTtP_pRoXy", "unrelated.test", undefined, false],
         ["HTTPS_PROXY", "127.0.0.1", "unrelated.test", false],

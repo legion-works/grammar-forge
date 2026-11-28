@@ -40,6 +40,13 @@ const newestTestedVersion = "2.4.2";
 const defaultBridge = "http://127.0.0.1:8000";
 const hotkeyFields = Object.keys(composerHotkeyDefaults);
 
+function supportsDirectFetch(): boolean {
+    const version = process.versions.bun?.match(/^(\d+)\.(\d+)\.(\d+)$/);
+    if (!version) return false;
+    const [, major = 0, minor = 0, patch = 0] = version.map(Number);
+    return major > 1 || major === 1 && (minor > 4 || minor === 4 && patch >= 3);
+}
+
 function normalizeKeybind(binding: string): string {
     const parts = binding.split("+");
     const key = parts.pop();
@@ -130,6 +137,10 @@ export function setupOc2(context: Oc2Context): (() => void) | undefined {
             stopWithToast("the bridge URL must be loopback unless allowRemoteBridge is true");
             return;
         }
+        if (!supportsDirectFetch()) {
+            stopWithToast("direct bridge requests require Bun 1.4.3 or later");
+            return;
+        }
         const endpoint = new URL(settings.bridgeUrl);
         const proxyWarning = `add ${endpoint.hostname} to NO_PROXY (or no_proxy if set) to bypass the proxy`;
         if (!proxyBypassesBridge(endpoint)) {
@@ -193,7 +204,8 @@ export function setupOc2(context: Oc2Context): (() => void) | undefined {
                     stopWithToast(proxyWarning);
                     throw new Error("Bridge request blocked by proxy settings");
                 }
-                return fetch(url, { ...init, redirect: "error" });
+                const direct: RequestInit & { proxy: false } = { ...init, redirect: "error", proxy: false };
+                return fetch(url, direct);
             },
         }));
         const onStatusError = () => queueMicrotask(() => stopWithToast("the status slot failed"));
