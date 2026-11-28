@@ -1166,6 +1166,55 @@ func TestFinalizeDropsInvalidSpanAndLogsValidSibling(t *testing.T) {
 	require.Equal(t, "café with lait", store.lastEvent.Suggestion)
 }
 
+func TestEmptyGrammarLLMOutputSuggestsNoDeletion(t *testing.T) {
+	const original = "I bought café."
+	t.Run("escalation keeps the fast path", func(t *testing.T) {
+		llm := &scriptedLLM{grammarOut: "", styleOut: original}
+		harper := fakeCorrector{name: "harper"}
+		service := NewService(pickyPB{}, []Corrector{harper}, llm, &fakeStore{}, "m", fastPolicy())
+		got, err := service.Correct(t.Context(), Request{Text: original, Picky: true})
+		require.NoError(t, err)
+		require.Equal(t, 1, llm.grammarN)
+		require.Empty(t, got.Suggestions)
+	})
+	t.Run("LLM-only returns an error", func(t *testing.T) {
+		llm := &scriptedLLM{grammarOut: "", styleOut: original}
+		service := NewService(pickyPB{}, nil, llm, &fakeStore{}, "m", fastPolicy())
+		got, err := service.Correct(t.Context(), Request{Text: original, Picky: true})
+		require.Error(t, err)
+		require.Empty(t, got.Suggestions)
+	})
+}
+
+func TestFinalizeInvalidSpanCannotHideValidInsertion(t *testing.T) {
+	store := &fakeStore{}
+	service := NewService(fakePB{}, nil, nil, store, "m", fastPolicy())
+	got, err := service.finalize(t.Context(), Request{Text: "café"}, []Suggestion{
+		{Span: Span{Start: 4, End: 5}, Replacement: "x"}, // Starts inside é.
+		{Span: Span{Start: 5, End: 5}, Replacement: "!"}, // Valid EOF insertion.
+	})
+	require.NoError(t, err)
+	require.Len(t, got.Suggestions, 1)
+	require.Equal(t, int64(101), got.Suggestions[0].ID)
+	require.Equal(t, "café!", store.lastEvent.Suggestion)
+}
+
+func TestCorrectInvalidGrammarSpanCannotHideValidStyleInsertion(t *testing.T) {
+	const original = "I bought café."
+	invalid := Suggestion{Span: Span{Start: 0, End: len(original) + 1}, Replacement: "x", Confidence: 1}
+	store := &fakeStore{}
+	// The grammar LLM finds no error, so the only correct suggestion is the
+	// style insertion.
+	llm := &scriptedLLM{grammarOut: original, styleOut: "I bought fresh café."}
+	service := NewService(pickyPB{}, []Corrector{fakeCorrector{name: "harper", sugs: []Suggestion{invalid}}}, llm, store, "m", fastPolicy())
+	got, err := service.Correct(t.Context(), Request{Text: original, Picky: true})
+	require.NoError(t, err)
+	require.Len(t, got.Suggestions, 1)
+	require.Equal(t, CategoryStyle, got.Suggestions[0].Category)
+	require.Equal(t, int64(101), got.Suggestions[0].ID)
+	require.Equal(t, "I bought fresh café.", store.lastEvent.Suggestion)
+}
+
 func TestFinalizeKeepsGrammarInsertionAtStyleReplacementStart(t *testing.T) {
 	store := &fakeStore{}
 	service := NewService(fakePB{}, nil, nil, store, "m", fastPolicy())

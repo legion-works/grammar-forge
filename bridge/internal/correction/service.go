@@ -864,7 +864,15 @@ const minOriginalLenForTruncationGuard = 200
 // behind the transport-level finish_reason/stop_reason checks (verified
 // data-loss bug 2026-06-10: a truncated completion diffed into a 3,591-byte
 // deletion suggestion).
+//
+// Empty output for text that is not empty is always a failed generation,
+// at all lengths. A reasoning model that puts all of its output in the
+// reasoning channel gives empty content with finish_reason "stop". A diff
+// of that empty content is one suggestion that deletes all of the text.
 func suspiciouslyTruncated(original, corrected string) bool {
+	if strings.TrimSpace(corrected) == "" && strings.TrimSpace(original) != "" {
+		return true
+	}
 	return len(original) >= minOriginalLenForTruncationGuard && len(corrected) < len(original)/2
 }
 
@@ -1031,6 +1039,12 @@ func (s *Service) tryNBestLLMOnly(ctx context.Context, req Request) ([]Suggestio
 // finalize logs the combined correction (best-effort) and tags every
 // returned suggestion with the logged id.
 func (s *Service) finalize(ctx context.Context, req Request, all []Suggestion) (Correction, error) {
+	// The store refuses all of the event when one edit span is out of range
+	// or divides a UTF-8 rune. Remove these suggestions first: a bad span
+	// must not win a conflict in the dedup step below, because then the
+	// correct suggestion that it replaced is also lost. The correct
+	// suggestions keep the feedback IDs that the store gives.
+	all = s.dropInvalidSpans(req.Text, all)
 	// Drop single-word edits whose span text is in the user-dictionary
 	// allowlist. The allowlist guards against the LLM re-flagging a word
 	// the user has explicitly added (the LLM was not given the dictionary
@@ -1068,11 +1082,6 @@ func (s *Service) finalize(ctx context.Context, req Request, all []Suggestion) (
 		return all[i].Span.Start < all[j].Span.Start
 	})
 	all = deduplicateFinalizeSuggestions(all)
-	// The store refuses all of the event when one edit span is out of range
-	// or divides a UTF-8 rune. Remove these suggestions here, and the correct
-	// suggestions keep the feedback IDs that the store gives.
-	// A client cannot apply a suggestion that has a bad span.
-	all = s.dropInvalidSpans(req.Text, all)
 	result := Correction{Original: req.Text, Suggestions: all, Score: score(req.Text, all)}
 	if len(all) == 0 {
 		return result, nil
@@ -1268,7 +1277,9 @@ func (s *Service) runFastConcurrent(ctx context.Context, req Request, repair fun
 					s.log.Warn("fast corrector failed", "model", c.Name(), "err", err)
 					return
 				}
-				results[i] = repair(c, sugs)
+				// Remove bad spans before the merge. Otherwise a bad span can
+				// win a merge or style conflict against a correct suggestion.
+				results[i] = repair(c, s.dropInvalidSpans(req.Text, sugs))
 			}()
 		}(i, c)
 	}
