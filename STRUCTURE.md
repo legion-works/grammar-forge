@@ -15,7 +15,7 @@ grammar-forge/
 ├── scripts/                # e2e.sh + fetch-models.sh
 ├── adapters/               # Phase-3 LoRA adapters (gitignored)
 ├── data/                   # corrections.db + user-dict.txt (gitignored, user text)
-├── models/                 # GECToR ONNX + LLM GGUF + MiniLM semantic-verifier model (gitignored, never committed)
+├── models/llm/             # LLM GGUF weights (gitignored)
 ├── ngrams/                 # Optional LT n-gram dataset (gitignored, ~16 GB)
 ├── .opencode/              # Maintainer design docs (specs/, plans/, skills/, agents/, notes/) — gitignored
 ├── .github/workflows/      # CI: dorny/paths-filter → per-service matrix + ci-complete + gitleaks always-on
@@ -29,28 +29,34 @@ grammar-forge/
 ├── .editorconfig           # Tabs for Go, 2-sp YAML/JSON, 4-sp Python/TS
 ├── .yamllint               # YAML lint config
 ├── .dclintrc               # docker-compose lint config
-├── lefthook.yml            # Pre-commit: gitleaks + golangci-lint + yamllint + hadolint + buf + ruff + oxlint + commitlint
+├── lefthook.yml            # Pre-commit: gitleaks on staged changes only
 └── GrammarForge.zip        # Pre-built browser extension zip (release artefact)
 ```
 
 ## Directory Purposes
 
 **`bridge/`:**
-- Purpose: Go bridge — the core of the system. REST server (port 8000) + LT-compatible `/v2/check` + gRPC RemoteRule (port 8082). Native Harper + GECToR run in-process; LLM is escalation-only. Optional MiniLM semantic verifier gates LLM rewrites before diffing; optional reject suppressor drops finalized suggestions matching the user's rejected pair list; optional VarCon-derived dialect-spelling guard reverts LLM Americanization of British input.
-- Contains: Go source under `cmd/` + `internal/`; native libs under `native/` (gitignored, vendored at build); models under `models/` (gitignored — GECToR, LLM GGUF, MiniLM); proto schema under `proto/`; per-service `Taskfile.yml`; `Dockerfile`; `buf.gen.yaml` + `buf.yaml` for gRPC codegen; `cover.out` (test coverage); `go.mod` + `go.sum`.
-- Key files: `cmd/grammarforge/main.go`, `cmd/semverify-probe/main.go`, `internal/correction/service.go`, `internal/correction/complete.go`, `internal/correction/complete_cache.go`, `internal/correction/cache_metrics.go`, `internal/correction/routing.go`, `internal/correction/dialect_lexicon.go`, `internal/correction/dialect_repair.go`, `internal/correction/suppression.go`, `internal/semverify/semverify.go`, `internal/semverify/cosine.go`, `internal/restserver/server.go`, `internal/restserver/handlers.go`, `internal/ltcompat/handler.go`, `internal/ltgrpc/server.go`, `internal/config/config.go`, `internal/store/sqlite.go`, `internal/prompt/builder.go`, `internal/personalization/cache.go`, `internal/harperffi/harper.go`, `internal/gector/gector.go`, `internal/llm/client.go`, `internal/llm/anthropic.go`, `internal/llm/resilience.go`, `internal/dictionary/dictionary.go`, `internal/thesaurus/thesaurus.go`, `proto/ml_server.proto`.
+- The REST listener uses port 8000 for `/v2/check` and other routes. The LanguageTool `RemoteRule` uses gRPC on port 8082. Harper and GECToR run in the bridge. See [Architecture](ARCHITECTURE.md) for model settings and pipeline steps.
+- Source: `cmd/` and `internal/`. Native libraries: `native/`. Model assets: `bridge/models/gector/` and `bridge/models/minilm/`. The release workflow builds images for `linux/amd64` and `linux/arm64`.
+- Build and schema files: `Taskfile.yml`, `Dockerfile`, `go.mod`, `go.sum`, `proto/`, `buf.gen.yaml`, and `buf.yaml`.
+- Key directories: `cmd/grammarforge`, `cmd/semverify-probe`, `cmd/overedit-fired`, `internal/correction`, `internal/restserver`, `internal/ltcompat`, `internal/ltgrpc`, and `proto`. See [Key File Locations](#key-file-locations) for individual files.
 
 **`bridge/internal/correction/`:**
 - Purpose: Transport-agnostic correction core (the single source of truth for the pipeline).
-- Contains: `service.go` (orchestrator + singleflight dedup at sentence + whole-text levels + concurrent-corrector `runFast`), `routing.go` (escalation policy + dedup, incl. trusted-category exemption), `interfaces.go` + `types.go` (domain types incl. `Prompt.Temperature`, `Source`, and `IsTrustableCategory`), `segment.go` (sentence segmentation), `diff.go` (LLM output → suggestions), `sentence_cache.go` + `tone_cache.go` + `complete_cache.go` (LRUs + `stats()` hit/miss counters), `complete.go` (LLM-only completion entry point), `cache_metrics.go` (`CacheMetrics` + `CacheStat` + `Service.CacheMetrics()` — aggregated concurrency/resilience block surfaced into `/stats`), `overedit.go` + `article.go` + `irregular_plural.go` + `capitalization.go` + `dialect_repair.go` (text-level repair chains), `dialect_lexicon.go` + embedded `dialect_lexicon_british.txt` (lazily-parsed VarCon-derived British lexicon, parsed via `sync.Once`), `suppression.go` (`RejectSuppressor` TTL-cached stale-while-revalidate over the personalization reject pairs), `rephrase.go` + `tone.go` + `tone_parse.go` (LLM-only endpoints). Each non-trivial file has a co-located `*_test.go` (e.g. `article_test.go`, `capitalization_test.go`, `complete_cache_test.go`, `diff_test.go`, `dialect_lexicon_test.go`, `dialect_repair_test.go`, `irregular_plural_test.go`, `overedit_test.go`, `routing_test.go`, `segment_test.go`, `sentence_cache_test.go`, `service_test.go`, `suppression_test.go`, `tone_cache_test.go`, `tone_parse_test.go`, `tone_test.go`, `types_test.go`).
+- `service.go` runs the fast-path engines in parallel. It shares work between concurrent requests and has two N-best paths. `routing.go` contains the trusted-category and calibrated routing logic. `interfaces.go` contains `NBestLLMClient`.
+- `overedit.go` contains the named repair rules. `cache_metrics.go` reports rule counts and cache metrics. `calibration.go` contains the shared calibrator. `nbest.go` merges edits by strict majority.
 
 **`bridge/cmd/grammarforge/`:**
 - Purpose: Binary entry + fast-path build-tag split.
-- Contains: `main.go` (wire everything — also translates `GF_LLM_RETRY_*` / `GF_LLM_BREAKER_*` into the SAME retry + breaker policy for the default + rephrase/tone override LLM clients), `fastpath_ort.go` (`//go:build cgo && ORT` → constructs Harper + GECToR AND the MiniLM semantic verifier via `buildSemanticVerifier`), `fastpath_stub.go` (`//go:build !cgo || !ORT` → returns no fast path and no verifier for CI/lite builds; logs Warn when `GF_SEMANTIC_VERIFIER=true` is set on a stub binary so the misconfiguration surfaces).
+- `main.go` sets context, confidence calibration, N-best sampling, retries, and circuit breakers. `fastpath_ort.go` makes the native engines and calls `SetPasses`. It also makes the optional verifier. `fastpath_stub.go` has no native engines or verifier.
 
 **`bridge/cmd/semverify-probe/`:**
 - Purpose: Standalone probe binary (`//go:build cgo && ORT`) that runs the in-process MiniLM verifier against fixture + golden pairs and emits `id<TAB>cosine` TSV. Used by `eval/verifier_equivalence_check.py` to validate Python (`sentence-transformers`) ↔ Go (`hugot` ONNX backend) agreement within ~0.02 per pair.
 - Contains: `main.go` (entry, pair loader, TSV emitter), `doc.go` (usage).
+
+**`bridge/cmd/overedit-fired/`:**
+- This pure-Go probe has no build tags. It tests each golden case against `DefaultNamedOverEditRules` in registry order. The threshold study uses its `caseID<TAB>ruleID` records as negatives.
+- Contains: `main.go` (entry, golden loader, emitter).
 
 **`bridge/proto/`:**
 - Purpose: Source `.proto` for the gRPC `MLServer` (LanguageTool's `RemoteRule`).
@@ -65,13 +71,14 @@ grammar-forge/
 
 **`clients/browser/`:**
 - Purpose: WXT MV3 browser extension. Single content-script orchestrator (`src/entrypoints/content/index.ts`) wires `input → api → overlay → signal`.
-- Contains: `src/entrypoints/` (background `background.ts`, content — multiple content scripts co-located under `src/entrypoints/content/` including the main orchestrator plus `apply-agent.content.ts` (MAIN-world cross-world apply installer, Chromium-only — guarded by `defineContentScript({ world: 'MAIN' })`), options, popup, settings — each a WXT entry), `src/api/` (REST + SSE client + URL helpers + `category.ts` consuming `lib/legion-tokens`), `src/overlay/` (popover, panel, highlight, rephrase-card, rephrase-button, status-button, goals, stats-view, synonyms, toast, tooltip, shadow-host, native-highlight, scanline, dismiss, diff-view, popover-helpers, light-dismiss, rect, styles), `src/input/` (observer, paste-guard, text, attachment, debounce, detector, undo-redo, caret-offset, rich-editor-apply, main-world-apply), `src/lib/` (pipeline, view-model, undo, word-diff, scoped-clear, check-seq, debug-backends, debug-log, `legion-tokens.ts` — single source of truth for `CATEGORY_COLOR`, `BAND_COLOR`, `CONF_COLOR` and the Legion accent palette; every other TS consumer imports its constants from here), `src/hotkeys/` (accept, rephrase-target, keydown-rephrase), `src/messaging/schema.ts`, `src/signal/queue.ts`, `src/storage/settings.ts` + `settings-core.ts` (cross-client-safe module that the shared `tsconfig.json` `@/*` alias exposes to Vencord/OpenCode; `storage/settings.ts` itself is extension-API-coupled and is deliberately omitted from the alias). `wxt.config.ts`, `vitest.config.ts`, `tsconfig.json`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `public/`, `README.md`, `LICENSE`, `THIRD_PARTY_NOTICES.md`. Co-located `*.test.ts` next to every non-trivial source file (`wxt-config-permissions.test.ts` pins `optional_host_permissions`, `popup-css-palette-sync.test.ts` guards the popup CSS palette against `lib/legion-tokens` drift). The `overlay/synonyms` module exposes an optional `clearRect` to the host so callers (Vencord) can pass the composer/toolbar rect the popover must clear. Fonts are bundled via `@fontsource` (Space Grotesk, JetBrains Mono, Geist Sans) — no external CDN references survive `wxt build`.
-- Key files: `src/entrypoints/content/index.ts`, `src/api/client.ts`, `src/overlay/popover.ts`, `src/overlay/panel.ts`, `src/overlay/rephrase-card.ts`, `src/overlay/synonyms.ts`, `src/input/observer.ts`, `src/input/paste-guard.ts`, `src/lib/pipeline.ts`, `src/signal/queue.ts`, `src/storage/settings.ts`.
+- `src/entrypoints/` contains the WXT entry points. `src/background/` receives messages and sends bridge requests. `src/messaging/schema.ts` contains message shapes.
+- `src/lib/legion-tokens.ts` contains shared color constants. `src/storage/settings-core.ts` has shared settings without extension APIs. The synonym overlay accepts `clearRect` so Vencord can keep the composer toolbar clear.
+- Key files: `src/entrypoints/content/index.ts`, `src/entrypoints/background.ts`, `src/background/bridge-relay.ts`, `src/background/bridge-transport.ts`, `src/background/message-listener.ts`, `src/api/client.ts`, `src/overlay/popover.ts`, `src/overlay/panel.ts`, `src/overlay/rephrase-card.ts`, `src/overlay/synonyms.ts`, `src/input/observer.ts`, `src/input/paste-guard.ts`, `src/lib/pipeline.ts`, `src/signal/queue.ts`, `src/storage/settings.ts`.
 
 **`clients/opencode/`:**
-- Purpose: OpenCode TUI plugin (loaded via the host's `tui()` slot; `@opentui/solid` JSX rendered by the host's scheduler). Renders a floating review card, a status-line under the prompt, and (when enabled) an inline Copilot-style completion ghost.
-- Contains: `src/tui-entry.tsx` (host entry, slot registration, JSX render for `PanelComponent` + `GhostComponent`), `src/orchestrator.ts` (controller: grammar check, rephrase, completion trigger/accept/dismiss), `src/details-panel.ts` + `src/details-panel-view.ts` + `src/details-state.ts`, `src/card-spec.ts` (card builder for suggestion + rephrase variants, sized via `computeCardWidth` with explicit degenerate-dimension fallback), `src/category-palette.ts` + `src/category-palette-sync.ts`, `src/hit-test.ts`, `src/display-width.ts` (bun-segment terminal column width), `src/overlay-anchor.ts` (`clampAnchor` for the floating card, `ghostAnchor` for the inline ghost — degenerate-dimension safe), `src/ghost-overlay.ts` (Path A self-render ghost bridge: `lineLooksUnfinished` heuristic + `joinContinuation` + ghost subscriber fanout), `src/status-line.ts` (terse single-line state machine), `src/paste-mask.ts` (+ `paste-mask-failclosed` test proves the privacy-leak is closed on every error path), `src/part-filter.ts`, `src/feature-detect.ts`, `src/mouse-dispatch.ts` (pure mouse click/scroll dispatch matrix lifted out of `tui-entry.tsx`'s inline JSX closures into testable functions), `src/terminal-theme.ts` (best-effort dark/light detection via `theme.background`/`COLORFGBG` fallback for the status line + ghost text, which render with no card behind them), `src/opencode-types.ts`, `src/debug.ts`. `scripts/build.mjs`, `scripts/smoke-panel-render.ts` + `scripts/smoke-slot-render.ts` (both mount through a real renderer at degenerate sizes). `HARNESS.md` is the live-verification runbook (deferred until the patched `feat/tui-prompt-facade` core is live-tested). `package.json`, `tsconfig.json`, `vitest.config.ts`, `README.md`.
-- Key files: `src/tui-entry.tsx`, `src/orchestrator.ts`, `src/details-panel-view.ts`, `src/card-spec.ts`, `src/ghost-overlay.ts`, `src/status-line.ts`, `src/overlay-anchor.ts`, `src/display-width.ts`, `HARNESS.md`.
+- The OpenCode 2 plugin shows composer underlines and a suggestion footer. No host patch is necessary.
+- Key files: `src/oc2-entry.ts`, `src/oc2-setup.ts`, `src/composer-adapter.ts`, `src/oc2-status.ts`, `src/orchestrator.ts`, and `src/paste-mask.ts`.
+- `scripts/build.mjs` writes the installable plugin to `dist/`.
 
 **`clients/vencord/`:**
 - Purpose: Vencord userplugin targeting Discord composer. Built and synced to a local Vencord checkout.
@@ -83,8 +90,12 @@ grammar-forge/
 - Contains: `server.properties` (LT server config — only consumed by the optional real-LT compose profile), `remote-rules.json` (the `remoteRulesFile` JSON that points the optional LT container at the bridge's gRPC `RemoteRule`).
 
 **`eval/`:**
-- Purpose: Python benchmark harness. Gates every change that touches the correction pipeline.
-- Contains: `run_eval.py` (driver; supports `--require-exact` to exit 1 unless every case passed; `--runs` variance for clean/jfleg; ERRANT per-type P/R/F0.5 via `lib_errant_types`; latency percentiles via `lib_latency` plumbed into every bridge-calling script), `golden.jsonl` (the in-house 125-case cold golden set), `jfleg_dev.jsonl`, `benchmarks/` (downloaded by `get_benchmarks.sh`; CoNLL-14 + BEA-19 raw + m2scorer; BEA-19 gold re-annotated through the same ERRANT version as hypotheses, with the original cross-version 14.53 preserved behind `bea19_eval.py --legacy-gold`), `bea19_eval.py`, `conll14_eval.py`, `jfleg_eval.py` (result persistence to `jfleg_results.json`), `errant_score.py` (ERRANT scoring), `lib_m2.py` (M² scorer), `lib_errant_types.py` (per-type P/R/F0.5), `lib_latency.py` (p50/p95/p99 across every bridge call). Confidence-calibration chain: `calibration_eval.py` (ECE on `/correct` confidence values + per-bin counts → `calibration_results.json`). Dialect matrix runner: `dialect_matrix.py` (per-dialect accuracy sweep). Turnkey protocol: `run_all.sh` (golden + CoNLL-14 + BEA-19 + JFLEG + clean-FP + calibration + latency in one invocation; emits `run_all_summary.json`). Clean-text FP chain: `clean_corpus.jsonl` (155 known-clean sentences across `golden`/`casual`/`technical`/`british` registers, regenerated by `build_clean_corpus.py`), `clean_eval.py` (per-request error handling, per-model/per-category attribution, `--max-fp-rate` gate), `clean_baseline.json` (Phase-A baseline FP rate — gate PRs at `baseline + 2pp`), `build_clean_corpus.py` + `test_build_clean_corpus.py` + `test_clean_eval.py`. Semantic-verifier calibration chain: `verifier_calibration.py` (Python reference via `sentence-transformers/all-MiniLM-L6-v2`), `overedit_fixtures.jsonl` (34 pairs extracted from `overedit_test.go`), `verifier_calibration_scores.json` + `semverify_probe_scores.tsv` (Go reference from `semverify-probe`), `verifier_equivalence_check.py` + `verifier_equivalence_diff.json` (cross-check + Go-only threshold re-study + verdict). `test_bea19_eval.py`, `test_conll14_eval.py`, `test_lib_m2.py`. `results.json`, `README.md`, `.venv/` (local venv, gitignored).
+- The Python harness measures correction results. Report full cold golden and clean-text results with a same-time base-branch control on the same backend. These results are for review, not merge checks.
+- `run_eval.py` uses `golden.jsonl` and accepts `--require-exact`. `clean_eval.py` uses `clean_corpus.jsonl` and accepts `--max-fp-rate`. `clean_eval.py` and `jfleg_eval.py` accept `--runs`.
+- `get_benchmarks.sh` downloads CoNLL and BEA data. `lib_summary.py` collects results from `run_all.sh`. Set `GF_GATE=1` to apply local thresholds.
+- `calibration_eval.py` writes a source-relative path in `calibration_results.json`. `lib_edit_match.py` compares edit shapes.
+- `verifier_calibration.py` and `verifier_equivalence_check.py` compare MiniLM scores. `overedit_rule_study.py` compares positive fixture scores with negatives from `overedit_fired.tsv`. See [Architecture](ARCHITECTURE.md#layers) for the threshold formula.
+- See [the eval instructions](eval/README.md) for commands and result files.
 
 **`tests/perf/`:**
 - Purpose: Browser-side performance harness (NOT unit tests — vitest unit tests are co-located with source).
@@ -92,7 +103,7 @@ grammar-forge/
 
 **`scripts/`:**
 - Purpose: Repo-root helper scripts.
-- Contains: `e2e.sh` (full end-to-end smoke against a live GPU host), `fetch-models.sh` (downloads GECToR + LLM GGUF + MiniLM semantic-verifier model + tokenizer into `bridge/models/`).
+- `e2e.sh` checks the stack on a GPU host. `fetch-models.sh` puts GECToR and MiniLM assets in `bridge/models/` and LLM weights in `models/llm/`.
 
 **`.opencode/`:**
 - Purpose: Maintainer design docs, plans, skills, agents, notes. Gitignored — local to each maintainer checkout; never committed.
@@ -100,37 +111,41 @@ grammar-forge/
 
 **`.github/workflows/`:**
 - Purpose: CI configuration.
-- Contains: `ci.yml` — `dorny/paths-filter` → per-service matrix → synthetic `ci-complete` required check; gitleaks always-on (even docs-only PRs).
+- `ci.yml` runs gitleaks for all pull requests. It selects other checks by changed path and combines the results in `ci-complete`.
 
 ## Key File Locations
 
 **Entry Points:**
 - `bridge/cmd/grammarforge/main.go`: Bridge binary — load config, wire dependencies, start gRPC + REST.
 - `bridge/cmd/semverify-probe/main.go`: MiniLM probe binary — runs the in-process verifier against fixture + golden pairs and emits TSV for Python↔Go equivalence checking.
+- `bridge/cmd/overedit-fired/main.go`: Tag-FREE per-rule firing binary — enumerates `DefaultNamedOverEditRules()` against `golden.jsonl` and emits `caseID<TAB>ruleID` TSV for `eval/overedit_rule_study.py`.
 - `clients/browser/src/entrypoints/content/index.ts`: Browser content-script orchestrator (wiring only; logic lives in lower layers).
+- `clients/browser/src/entrypoints/background.ts`: Browser background service worker (explicit message router and bridge request relay).
 - `clients/vencord/src/index.ts`: Vencord plugin entry + settings.
-- `clients/opencode/src/tui-entry.tsx`: OpenCode TUI host entry + slot registration.
+- `clients/opencode/src/oc2-entry.ts`: OpenCode 2 plugin entry. `oc2-setup.ts` registers the footer slot.
 
 **Configuration:**
 - `bridge/internal/config/config.go`: Bridge env loader (`FromOS`).
-- `.env.example`: Placeholder env (no secrets) — copy to `.env` and fill in.
+- Use `services.bridge.environment` in a Compose override to change the bridge settings.
 - `config/server.properties`: LT server config (optional real-LT compose profile only).
 - `config/remote-rules.json`: `remoteRulesFile` JSON (optional real-LT compose profile only).
 - `clients/browser/wxt.config.ts`: WXT config (build sha + iso time injected as `__GF_BUILD_SHA__` / `__GF_BUILD_TIME__`).
 - `docker-compose.yml`: Bridge + llama.cpp (+ optional `languagetool` profile).
 
 **Core Logic:**
-- `bridge/internal/correction/service.go`: Pipeline orchestrator (fast path → escalation → finalize); wires `Complete` / `Rephrase` / `AnalyzeTone` setter API, plus `SetSemanticVerifier` / `SetRejectSuppressor` / `SetOverEditRules` for the optional gates.
-- `bridge/internal/correction/routing.go`: `EscalationPolicy` (incl. `TrustedCategories` set + legacy `SkipLLMForSpellingOnly`) + `mergeSuggestions` + `effectiveTrustedCategories` / `everyCategoryTrusted` defensive guards.
-- `bridge/internal/correction/types.go`: Domain types (`Suggestion`, `Prompt`, `Span`, `Event`, `EditRecord`); `IsTrustableCategory` is the single source of truth for `GF_ESCALATION_TRUSTED_CATEGORIES` validity (Grammar is never trustable).
-- `bridge/internal/correction/segment.go`: Punkt sentence segmentation.
+- `bridge/internal/correction/service.go`: Runs the pipeline and shares work at sentence and whole-text levels. Contains `tryNBestEscalation`, `tryNBestLLMOnly`, and the settings methods.
+- `bridge/internal/correction/routing.go`: Contains `EscalationPolicy`, trusted-category and calibrated routing, and `mergeSuggestions`.
+- `bridge/internal/correction/types.go`: Contains domain types and `IsTrustableCategory`. Grammar is not a trusted category. `interfaces.go` contains `NBestLLMClient`.
+- `bridge/internal/correction/segment.go`: Finds sentence boundaries. `neighborContext` supplies adjacent text when `GF_LLM_SENTENCE_CONTEXT` is on.
 - `bridge/internal/correction/diff.go`: LLM output → `Suggestion`s.
-- `bridge/internal/correction/overedit.go`: LLM over-edit repair chain (`GF_OVEREDIT_FILTER`).
+- `bridge/internal/correction/overedit.go`: `DefaultNamedOverEditRules` lists six rules with stable IDs. `SetOverEditRules` creates a counter for each rule position.
 - `bridge/internal/correction/article.go`: Deterministic a/an article fix (`GF_ARTICLE_FIX`).
 - `bridge/internal/correction/irregular_plural.go`: Harper irregular-plural possessive misfire repair (`GF_IRREGULAR_PLURAL_FIX`).
 - `bridge/internal/correction/capitalization.go`: Harper mid-sentence capitalization misfire filter (`GF_CAPITALIZATION_FIX`).
 - `bridge/internal/correction/dialect_lexicon.go`: Embedded VarCon-derived British lexicon (`dialect_lexicon_british.txt`, 12,888 pairs, lazily parsed via `sync.Once`); constructor is `BritishLexicon() map[string]string`.
 - `bridge/internal/correction/dialect_repair.go`: `NewDialectSpellingRepair(lexicon)` — appendable `OverEditRule` reverting LLM Americanization of British input (`GF_DIALECT_SPELLING_GUARD`, British-only).
+- `bridge/internal/correction/calibration.go`: `ConfidenceCalibrator` caches Laplace-smoothed acceptance rates. `SetConfidenceCalibrator` and `SetEscalationCalibrator` can use the same instance.
+- `bridge/internal/correction/nbest.go`: `MajorityEdits` uses a strict majority and sets `Confidence = votes/n`. It sorts by `(Span.Start, Span.End, Replacement)`.
 - `bridge/internal/correction/suppression.go`: `RejectSuppressor` — TTL-cached, stale-while-revalidate snapshot of the user's rejected `EditPair`s; `Service.dropRejected` widens suggestion spans to word boundaries before lookup.
 - `bridge/internal/semverify/semverify.go`: MiniLM semantic verifier (`//go:build cgo && ORT`) — `Similarity(ctx, original, corrected) (float64, error)` over one `hugot` session.
 - `bridge/internal/semverify/cosine.go`: Tag-free pure-math cosine similarity (always compiles).
@@ -139,12 +154,13 @@ grammar-forge/
 - `bridge/internal/correction/complete.go`: LLM-only `/complete` entry point — caches via `complete_cache.go`, threads per-request temperature, scoped by `Source`.
 - `bridge/internal/correction/complete_cache.go`: Per-(source+text) LRU for completion (`GF_COMPLETE_CACHE_SIZE`); sha256(`source`+NUL+`text`) key; only LLM-call elision on `/complete` (no fast path).
 - `bridge/internal/correction/rephrase.go`, `tone.go`, `tone_parse.go`: LLM-only endpoint types + parsers.
+- `bridge/internal/gector/gector.go`: `SetPasses` sets the limit for iterative decoding. A pass without edits ends the loop. The engine remaps spans before `mergePasses` resolves conflicts in `remap.go`.
 
 **Tests:**
-- Bridge: co-located `*_test.go` next to every non-trivial file in `bridge/internal/`. Run via `task bridge:test` (real binary, `-tags ORT -race -cover`) or `task bridge:test-ci` (CI, non-CGo packages only).
-- Browser: co-located `*.test.ts` next to every non-trivial file. Run via `pnpm test` (`vitest`) in `clients/browser/`.
+- Bridge test examples: `nbest_test.go`, `nbest_service_test.go`, and `calibration_test.go`. Run `task bridge:test` for native tests with race and coverage checks. Run `task bridge:test-ci` for the non-CGo tests.
+- Browser tests use `*.test.ts`. Run `pnpm run test:run` in `clients/browser`.
 - Vencord + OpenCode: co-located `*.test.ts`. Run via `pnpm test` in each.
-- Eval: `eval/test_*.py` (synthetic — `test_bea19_eval.py`, `test_build_clean_corpus.py`, `test_calibration_eval.py`, `test_clean_eval.py`, `test_conll14_eval.py`, `test_dialect_matrix.py`, `test_jfleg_eval.py`, `test_lib_errant_types.py`, `test_lib_latency.py`, `test_lib_m2.py`). Run via `pytest` in `eval/`.
+- Eval test examples: `test_lib_edit_match.py`, `test_overedit_rule_study.py`, `test_run_all_summary.py`, and `test_run_eval.py`. Run `pytest` in `eval/`.
 - Perf: `tests/perf/harness-wired.test.ts` (browser-side performance capture).
 
 ## Naming Conventions
@@ -164,11 +180,11 @@ grammar-forge/
 
 **New fast-path corrector:** Create `bridge/internal/<name>/` with a type implementing `correction.Corrector` (`Name() Model`, `Correct(ctx, req) ([]Suggestion, error)`). Add `Model` + any new `Category*` constants in `bridge/internal/correction/types.go`. Wire it in `bridge/cmd/grammarforge/main.go` (`buildFastPath` under the `cgo && ORT` build tag) and add a stub for `!cgo || !ORT` builds. Mirror the existing `harperffi`/`gector` build-tag split.
 
-**New text-level repair chain:** Add a function (or `OverEditRule` if it belongs in the LLM-output chain) to `bridge/internal/correction/` and call it from `bridge/internal/correction/service.go` (`correctOnce` or `repairOverEdits`). Gate on a new `GF_*` flag in `bridge/internal/config/config.go`; add a `Set*` setter on `correction.Service` and wire the flag in `main.go`. Every new repair rule MUST pass the full cold golden eval (`eval/run_eval.py --require-exact`, 125/125) AND the clean-text FP eval at-or-below `eval/clean_baseline.json` + 2pp before merge. The dialect-spelling guard (`NewDialectSpellingRepair` over the embedded lexicon) is the canonical appendable rule — see `bridge/internal/correction/dialect_repair.go` for the shape and `bridge/cmd/grammarforge/main.go` for the `(DialectSpellingGuard && HarperDialect == "british")` wiring.
+**New text-level repair chain:** Add the rule to `bridge/internal/correction`. See `NewDialectSpellingRepair` and its startup configuration in `main.go` for an example. Report the full cold golden and clean-text results with a same-time base-branch control on the same backend. These results are for review, not merge checks.
 
 **New semantic-verifier gate rule:** The MiniLM cosine gate is universal (one threshold covers every LLM rewrite class). A calibration study (golden + over-edit fixtures → cosine distribution) is REQUIRED before any operator enable — the Phase-C study in `eval/README.md` §5 found **NO SAFE THRESHOLD** (separation inverted: many over-edits score higher than the lowest golden corrections). The `correction.SemanticVerifier` interface, wiring, probe binary, and Python↔Go equivalence harness remain in the tree (gated to `cgo && ORT`, off by default); operator enablement is blocked until either a per-rule threshold or a paired-feature classifier replaces the universal gate. Reproducing the study uses `eval/verifier_calibration.py` + the `bridge/cmd/semverify-probe` binary + `eval/verifier_equivalence_check.py`.
 
-**New trusted-category escalation exemption:** Add the new category to `correction.IsTrustableCategory` in `bridge/internal/correction/types.go` (Grammar — the empty string — is never trustable; that invariant is load-bearing). Wire the env CSV at `bridge/internal/config/config.go` (`ParseTrustedCategories`, which rejects empty tokens, the literal `"grammar"`, and unknown names by ignoring the WHOLE variable — a typo'd CSV must not silently produce a partial-subset foot-gun). Default `""` preserves legacy `SkipLLMForSpellingOnly` semantics; enablement is an eval-gated operator action — BOTH `eval/run_eval.py --require-exact` (125/125) AND `eval/clean_eval.py` at-or-below `baseline + 2pp` must pass on `gf-bridge-eval` before any candidate set goes live on a real deploy (recipe in `eval/README.md` §6).
+**New trusted-category escalation exemption:** Add an eligible category to `correction.IsTrustableCategory`. Grammar is not eligible. `ParseTrustedCategories` rejects the full setting if it finds an invalid token. Use [the eval instructions](eval/README.md) to measure candidate settings.
 
 **New REST route:** Add a `mux.HandleFunc` line in `bridge/internal/restserver/server.go` (`Handler()`). Implement `handle*` in `bridge/internal/restserver/handlers.go` and decode via the existing strict-decode helper. Extend `CorrectionService` in `server.go` with the smallest interface slice the new handler needs.
 
@@ -184,10 +200,12 @@ grammar-forge/
 
 **New Vencord feature module:** Add `clients/vencord/src/<name>.ts` + `<name>.test.ts`. Import from `clients/vencord/src/orchestrator.ts` or `clients/vencord/src/index.ts`. Run `pnpm sync` after edits.
 
-**New OpenCode TUI view:** Add a new view to `clients/opencode/src/details-panel-view.ts` + state to `clients/opencode/src/details-state.ts` + card spec in `clients/opencode/src/card-spec.ts`. Mount the switch from `clients/opencode/src/tui-entry.tsx` (host entry).
+**OpenCode 2 footer:** See `clients/opencode/src/oc2-status.ts` for the footer and `clients/opencode/src/oc2-setup.ts` for slot registration.
 
-**New eval benchmark:** Add a Python module under `eval/` (`<benchmark>_eval.py` + co-located `test_<benchmark>_eval.py`). Add a driver block in `eval/run_eval.py` and an entry in `eval/README.md`.
+**New eval benchmark:** Add `<benchmark>_eval.py` and `test_<benchmark>_eval.py` in `eval/`. Add the benchmark to `eval/run_all.sh` and `eval/README.md`.
 
-**New repair rule, new spike, new model default:** ALWAYS gate on the full cold golden eval (`eval/run_eval.py` against `eval/golden.jsonl`, 125 cases) AND, if the change touches the LLM or escalation path, the CoNLL-14 / BEA-19 / JFLEG benchmark ladder. Record the verdict in the relevant `.opencode/specs/<YYYY-MM-DD>-*.md` writeup.
+**New model default or escalation change:** Add CoNLL-14, BEA-19, and JFLEG results when they help show the effect of the change. Report the full cold golden and clean-text results with a same-time base-branch control.
 
-**Shared utilities:** Anything shared across Go services lives in `bridge/internal/correction/` (transport-agnostic types) or a sibling `bridge/internal/<util>/` package. Anything shared across the browser client lives in `clients/browser/src/lib/` (e.g. `pipeline.ts`, `view-model.ts`, `undo.ts`). `clients/browser/src/` is the canonical home of these shared modules — Vencord and OpenCode do NOT fork or reimplement them. Instead `clients/vencord/tsconfig.json` and `clients/opencode/tsconfig.json` both alias `"@/*"` to `../browser/src/*` and directly import from `api/`, `lib/`, `signal/`, and (Vencord only) `overlay/`, `hotkeys/`, `input/` — real type-checked, source-level reuse, not a build-time bundle dependency. Each `tsconfig.json`'s `include` list is the actual coupling contract: it deliberately omits extension-API-coupled files (e.g. `storage/settings.ts`, which depends on `browser.storage`), pulling in `storage/settings-core.ts` instead so Vencord/OpenCode can typecheck and build without a WebExtension host.
+**Shared utilities:** Put transport-independent Go types in `bridge/internal/correction/`. Use a package in `bridge/internal/` for other shared bridge code.
+
+Vencord and OpenCode import shared TypeScript modules from `clients/browser/src/` through `@/*`. Do not copy those modules. Use `storage/settings-core.ts` if the shared code does not run in the extension host. `storage/settings.ts` uses extension APIs.

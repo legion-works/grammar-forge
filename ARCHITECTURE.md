@@ -2,14 +2,16 @@
 
 ## Pattern Overview
 
-**Overall:** Layered, transport-agnostic core with thin adapter transports, in-process fast-path models, and a sentence-segmented escalation pipeline backed by a per-sentence LRU cache, with optional post-LLM semantic verification and personalization-driven reject suppression at the finalize stage.
+The correction core runs Harper and GECToR in process and caches sentence results. It can add sentence context before inference and use N-best sampling during escalation. Semantic verification runs before the single-output diff or after the N-best merge. Finalization can suppress rejected edits and calibrate display confidence.
 
 **Key Characteristics:**
-- Transport-agnostic core (`internal/correction`) is never imported by HTTP/gRPC/DB code paths; adapters depend inward via the `correction.Service` interface only.
-- Fast path runs in-process (`Harper` CGo + `GECToR` ONNX via `hugot`); LLM is escalation-only, called on the ORIGINAL text (not the fast-path-corrected text) so the LLM can override confident-wrong fast edits.
-- Sentence-segmented pipeline: input is split into sentences via a punkt tokenizer; each sentence is checked independently and memoized in a per-sentence LRU cache; per-sentence spans are shifted back to whole-text offsets before being returned.
-- Deterministic text-level repair chains run on the LLM output BEFORE diffing (over-edit repair, a/an article fix, optional dialect-spelling revert), because the diff fuses wanted and unwanted edits into single suggestions.
-- Optional MiniLM semantic-verifier gate (`GF_SEMANTIC_VERIFIER`, OFF by default) discards LLM rewrites whose cosine similarity to the original falls below the threshold; the gate fails OPEN on every error condition and on a nil verifier, so it can never produce a false-positive on its own.
+- HTTP, gRPC, and storage adapters import core contracts from `internal/correction`. The core does not import the adapters.
+- GECToR can use iterative decoding (`GF_GECTOR_PASSES`, default 1, range 1–3). The LLM reviews the input text and can override fast-path edits. `/rephrase`, `/tone`, and `/complete` have no fast path.
+- The bridge checks each sentence and maps suggestion spans back to whole-text offsets. For multi-sentence text, `GF_LLM_SENTENCE_CONTEXT` adds the adjacent sentences as context.
+- The bridge repairs LLM text before it makes a diff. Without these repairs, the diff can put wanted and unwanted edits in the same suggestion. `/stats` reports counts by `NamedOverEditRule.ID`.
+- For N-best sampling, set `GF_LLM_NBEST` to 2 or more. Use a client that implements `NBestLLMClient`. The bridge repairs each candidate before a strict majority vote on its edits. `GF_LLM_NBEST_TEMPERATURE` sets the sampling temperature. `GF_LLM_NBEST_WIRE` selects the request strategy.
+- The optional MiniLM verifier (`GF_SEMANTIC_VERIFIER`) rejects rewrites below the similarity threshold. If the verifier is unavailable or gives an error, the service keeps the rewrite.
+- One calibrator has two uses. For groups with sufficient signals, `GF_CONFIDENCE_CALIBRATION` changes display confidence. After the length check, `GF_ESCALATION_CALIBRATED` can skip escalation for eligible non-grammar edits.
 - Optional reject suppression (`GF_REJECT_SUPPRESSION`, OFF by default) drops at finalize the suggestions whose (word-original, word-suggestion) pair matches the user's rejected personalization list, hardening the prompt-level "Do NOT change" lines against LLM non-compliance.
 - Bridge suggests, never mutates: clients apply suggestions locally via overlay/popover with a configurable accept hotkey.
 
@@ -18,9 +20,12 @@
 **Correction core (transport-agnostic):**
 - Purpose: Domain types and the orchestration pipeline (fast path → escalation → finalize), plus LLM-only endpoints (rephrase, tone, completion). NEVER imports a transport, DB, or model backend directly.
 - Location: `bridge/internal/correction/`
-- Contains: `service.go` (orchestrator + singleflight dedup at both sentence and whole-text level + concurrent-correctors `runFast`), `routing.go` (escalation policy + merge, incl. trusted-category exemption), `interfaces.go`/`types.go` (domain types incl. `Prompt.Temperature`, `Source`, and `IsTrustableCategory`), `segment.go` (sentence segmentation), `diff.go` (LLM output → suggestions), `sentence_cache.go` (per-sentence LRU + `stats()` hit/miss counters), `complete.go` (LLM-only completion entry point, sources the per-source+text cache), `complete_cache.go` (per-source+text LRU + `stats()` — only LLM-call elision on /complete since there is no fast path), `cache_metrics.go` (`CacheMetrics` + `CacheStat` + local `breakerStater` interface for opportunistic LLM-breaker introspection — aggregated sentence/tone/complete hit/miss + singleflight dedup count + LLM breaker state, surfaced via `Service.CacheMetrics()` and inlined into `/stats`), `tone_cache.go` (per-text tone LRU + `stats()`), `overedit.go`/`article.go`/`irregular_plural.go`/`capitalization.go`/`dialect_repair.go` (text-level repair chains; `dialect_repair.go` is appended when `GF_DIALECT_SPELLING_GUARD` is on and `HarperDialect == "british"`), `dialect_lexicon.go` + embedded `dialect_lexicon_british.txt` (lazily-parsed VarCon-derived lexicon parsed via `sync.Once`), `suppression.go` (TTL-cached `RejectSuppressor` over the personalization reject pairs), `rephrase.go`/`tone.go`/`tone_parse.go` (LLM-only endpoints). Each non-trivial file has a co-located `*_test.go`.
-- Depends on: nothing outside `correction` and standard library.
-- Used by: `bridge/internal/restserver/`, `bridge/internal/ltcompat/`, `bridge/internal/ltgrpc/` (all via the `correction.Service` interface).
+- Pipeline: `service.go` runs engines in parallel. It shares work for concurrent requests and contains `tryNBestEscalation` and `tryNBestLLMOnly`. `routing.go` controls escalation and fast-edit merging. `interfaces.go` contains `NBestLLMClient`.
+- Edits: `segment.go` finds sentence boundaries. `diff.go` makes suggestions from LLM text. `overedit.go` contains the named repair registry. `nbest.go` contains `MajorityEdits`.
+- State: `sentence_cache.go`, `tone_cache.go`, and `complete_cache.go` contain the LRU caches.
+- Metrics: `cache_metrics.go` reports cache counters, shared work, breaker state, and repair counts.
+- Feedback: `suppression.go` caches rejected pairs. `calibration.go` caches acceptance rates from `Store.SignalRates`.
+- Users: `bridge/internal/restserver`, `bridge/internal/ltcompat`, and `bridge/internal/ltgrpc` use narrow interfaces to call `correction.Service`.
 
 **LLM transport:**
 - Purpose: Render prebuilt `Prompt` values to OpenAI-compatible or Anthropic wire endpoints.
@@ -51,9 +56,9 @@
 - Used by: `bridge/cmd/grammarforge/main.go`, `personalization`.
 
 **Fast-path correctors:**
-- Purpose: Two in-process engines. `Harper` (Rust `harper-core` via `hippietrail/harper-c` CGo, ~10ms warm) for spelling/style/punctuation; `GECToR` (RoBERTa-large ONNX via `hugot`, INT8 ~25ms CPU) for structural grammar.
+- Harper checks spelling, style, and punctuation. GECToR checks structural grammar. Additional GECToR passes use the previous corrected text. The loop stops when a pass finds no edits. GECToR maps spans to the input text before `mergePasses` resolves conflicts.
 - Location: `bridge/internal/harperffi/` and `bridge/internal/gector/`
-- Contains: `harperffi/harper.go` (`//go:build cgo`, wraps `libharper_c.so`), `gector/gector.go` (`//go:build cgo && ORT`, wraps ONNX Runtime). Build with `-tags ORT` for the real binary; a stub (`bridge/cmd/grammarforge/fastpath_stub.go`, `//go:build !cgo || !ORT`) returns no fast path for CI builds so the service falls back to LLM-only.
+- `harperffi/harper.go` uses CGo and `libharper_c.so`. `gector/gector.go` uses ONNX Runtime, CGo, and `-tags ORT`. The bridge uses `fastpath_stub.go` if CGo or `-tags ORT` are off.
 - Depends on: `correction` (implements `correction.Corrector`).
 - Used by: `bridge/cmd/grammarforge/main.go` via `buildFastPath(cfg)`.
 
@@ -105,10 +110,10 @@
 - Used by: `bridge/cmd/grammarforge/main.go` (`config.FromOS`).
 
 **Browser client (WXT MV3 extension):**
-- Purpose: In-page overlay + hotkey surface for any rich-text input on any site. Single content-script orchestrator wires `input → api → overlay → signal`; per-feature modules in `src/overlay/`, `src/input/`, `src/lib/`, `src/hotkeys/`, `src/storage/`, `src/signal/`.
+- The content script connects input, bridge requests, overlays, and signals in supported editors. See `src/overlay`, `src/input`, `src/lib`, `src/hotkeys`, `src/storage`, `src/signal`, and `src/background`.
 - Location: `clients/browser/`
-- Contains: `src/entrypoints/{background,content,options,popup,settings}/`, `src/api/` (`client.ts`, `sse.ts`, `types.ts`, `offset.ts`, `category.ts`, `url.ts`), `src/overlay/` (popover, panel, highlight, rephrase-card, status-button, goals, stats-view, synonyms, toast, tooltip, shadow-host, native-highlight, scanline), `src/input/` (observer, paste-guard, text, attachment, debounce, detector, undo-redo, caret-offset, rich-editor-apply, main-world-apply), `src/lib/` (pipeline, view-model, undo, word-diff, scoped-clear, check-seq, debug-backends, debug-log), `src/hotkeys/`, `src/messaging/`, `src/signal/queue.ts`, `src/storage/settings.ts`.
-- Depends on: `BridgeClient` (`src/api/client.ts`) over `fetch`.
+- Entry points: `src/entrypoints/background.ts` and the content, options, popup, and settings entry points. The relay and router are in `src/background`.
+- The content script gives `BridgeClient` the background transport. The background relay makes the HTTP request.
 - Used by: end users (MV3 install on Chrome/Firefox).
 
 **Vencord client:**
@@ -119,18 +124,19 @@
 - Used by: Discord users running Vesktop/Vencord with the local plugin sync.
 
 **OpenCode client:**
-- Purpose: TUI plugin for the OpenCode CLI. Renders a floating review card, a status-line under the prompt, and (when enabled) an inline Copilot-style completion ghost, all via the host's `solid-js` scheduler. Lives entirely under a single `tui()` registration.
+- The OpenCode 2 plugin shows composer underlines and a suggestion footer. No host patch is necessary. Rephrase and ghost text are not available.
 - Location: `clients/opencode/`
-- Contains: `src/tui-entry.tsx` (host entry, slot registration, JSX render for `PanelComponent` + `GhostComponent`), `src/orchestrator.ts` (controller: grammar check, rephrase, completion trigger / accept / dismiss), `src/details-panel.ts` + `src/details-panel-view.ts` + `src/details-state.ts` (panel state + view), `src/card-spec.ts` (card builder for suggestion + rephrase variants), `src/category-palette.ts` + `src/category-palette-sync.ts`, `src/hit-test.ts`, `src/display-width.ts` (bun-segment-based terminal column width), `src/overlay-anchor.ts` (`clampAnchor` for the floating card, `ghostAnchor` for the inline ghost — distinct: ghost pins to the caret's exact row, card flips above/below), `src/ghost-overlay.ts` (Path A self-render ghost bridge: `lineLooksUnfinished` heuristic + `joinContinuation` + ghost subscriber fanout), `src/status-line.ts` (terse single-line state machine: flagged / pinned / rephrase-loading / rephrase-result / completion / clear), `src/paste-mask.ts`, `src/part-filter.ts`, `src/feature-detect.ts`, `src/opencode-types.ts`, `src/debug.ts`, `scripts/build.mjs`, `scripts/smoke-panel-render.ts`, `scripts/smoke-slot-render.ts`. `HARNESS.md` is the live-verification runbook (deferred until the patched `feat/tui-prompt-facade` core is live-tested).
-- Depends on: `@opentui/core`, `@opentui/solid`, `solid-js`, `@opencode-ai/plugin` (peer).
-- Used by: OpenCode TUI users via the host's `tui()` plugin loader.
+- Current entry: `src/oc2-entry.ts`. `src/oc2-setup.ts` connects the composer adapter, the host keymap, and `prompt.footer.status` to the orchestrator.
+- The host supplies OpenTUI and Solid. The build writes `dist/tui.ts` for the OpenCode 2 plugin loader.
 
 **Eval harness:**
-- Purpose: Run the cold golden eval (`golden.jsonl`) plus the CoNLL-14, BEA-19, JFLEG benchmarks via ERRANT scoring, plus the clean-text false-positive eval against a known-clean corpus, plus the MiniLM semantic-verifier calibration + Python↔Go equivalence probe. Gates every change that touches the correction pipeline.
+- The harness measures cold golden and clean-text results. It also runs CoNLL-14 (M²), BEA-19 (ERRANT), and JFLEG (GLEU). It includes MiniLM calibration, a Python and Go comparison, and the per-rule over-edit study.
 - Location: `eval/`
-- Contains: `run_eval.py` (driver; supports `--require-exact` to exit 1 unless every case passed; `--runs` variance for clean/jfleg; ERRANT per-type P/R/F0.5 via `lib_errant_types`; latency percentiles via `lib_latency` plumbed into every bridge-calling script), `golden.jsonl`, `jfleg_dev.jsonl`, `benchmarks/` (downloaded by `get_benchmarks.sh`), `bea19_eval.py` (BEA-19 gold re-annotated through the same ERRANT version as hypotheses; old cross-version 14.53 kept behind `--legacy-gold`), `conll14_eval.py`, `jfleg_eval.py` (result persistence to `jfleg_results.json`), `errant_score.py`, `lib_m2.py`. Confidence-calibration chain: `calibration_eval.py` (ECE on `/correct` confidence values; per-bin counts + per-bin accuracy → `calibration_results.json`); dialect matrix runner: `dialect_matrix.py` (per-dialect accuracy sweep on the golden set); turnkey protocol: `run_all.sh` (golden + CoNLL-14 + BEA-19 + JFLEG + clean-FP + calibration + latency in one invocation; emits `run_all_summary.json`). Clean-text FP chain: `clean_corpus.jsonl` (155 known-clean sentences across `golden`/`casual`/`technical`/`british` registers, regenerated by `build_clean_corpus.py`), `clean_eval.py` (per-request error handling, per-model/per-category attribution, `--max-fp-rate` gate, exit 0 when below), `clean_baseline.json` (Phase-A baseline FP rate — gate PRs at `baseline + 2pp`), `build_clean_corpus.py` + `test_build_clean_corpus.py` + `test_clean_eval.py`. Semantic-verifier calibration chain: `verifier_calibration.py` (Python reference via `sentence-transformers/all-MiniLM-L6-v2`), `overedit_fixtures.jsonl` (34 pairs extracted from `overedit_test.go`), `verifier_calibration_scores.json` + `semverify_probe_scores.tsv` (Go reference from `semverify-probe`), `verifier_equivalence_check.py` + `verifier_equivalence_diff.json` (cross-check + Go-only threshold re-study + verdict). Each Python module has a co-located `test_*.py`.
+- `run_eval.py` accepts `--require-exact`. `clean_eval.py` and `jfleg_eval.py` accept `--runs`. `clean_eval.py` also accepts `--max-fp-rate`. `run_all.sh` supplies the thresholds. Set `GF_GATE=1` to apply them locally.
+- `calibration_eval.py` reports confidence calibration. `dialect_matrix.py` compares dialect settings. `verifier_calibration.py` and `verifier_equivalence_check.py` compare the MiniLM Python and Go scores.
+- `overedit_rule_study.py` uses `overedit_fired.tsv` as its negative set. Eligible positive scores must exceed the maximum negative by at least 0.05 after rounding the difference to six decimals. If at least 70% of positives qualify, the threshold is the smallest eligible positive. The script writes `overedit_rule_thresholds.json`.
 - Depends on: ERRANT (`pip`/`uv`), `sentence-transformers` (for the Python calibration reference; caches under `eval/.huggingface_cache/`).
-- Used by: maintainer before touching the fast path, the LLM default, the escalation chain, any of the repair chains, the verifier wiring, or the reject-suppression wiring. Each new repair rule MUST pass the full cold golden eval (`eval/run_eval.py --require-exact`) AND the clean-text FP eval at-or-below baseline before merge.
+- For correction pipeline changes, report full cold golden and clean-text results with a same-time base-branch control on the same backend. The results are for review, not merge checks. See [the eval instructions](eval/README.md).
 
 **Tests:**
 - Purpose: Browser-side performance harness (NOT unit tests — vitest runs unit tests co-located with source).
@@ -142,15 +148,17 @@
 **Grammar correction (`POST /correct`):**
 
 1. REST handler decodes JSON, enforces `maxRequestBodyBytes` (256 KiB) — `bridge/internal/restserver/handlers.go` (`handleCorrect`).
-2. `Service.Correct` segments text via punkt — `bridge/internal/correction/service.go` (`Correct`, `SegmentSentences` in `segment.go`).
+2. `Service.Correct` uses `SegmentSentences`. When `GF_LLM_SENTENCE_CONTEXT` is on, `neighborContext` supplies adjacent sentences. The whole-text fallback does not add neighbor context.
 3. For each sentence, look up in `sentenceCache`; on miss, run `correctOnce`. Concurrent identical-key correctOnce calls collapse onto ONE execution via a `singleflight.Group` (`s.sf`); on a piggybacked hit the caller's `sfDedupCount` is incremented atomically — the dedup is invisible to the caller because the per-correction logging must still run, but it spares the LLM/credit cost when racing debounces fire on the same sentence — `bridge/internal/correction/service.go` (`sf` field doc, `correctOnce`). On the caller side, concurrent whole-text `Correct` calls with the same `(request-shape, text)` key dedupe at the WHOLE-text level too via the same `s.sf` group, applied just below the per-sentence boundary (`service.go` line ~485, `sf.Do`).
-   1. `runFast` invokes every corrector CONCURRENTLY (one goroutine per configured corrector via `runFastConcurrent`) — byte-identical merge order to the serial loop because the per-corrector results are collected in ascending corrector-index order — then applies `repairIrregularPluralPossessive` and `dropMidSentenceCapitalization` per corrector and `mergeSuggestions` (greedy confidence-DESC dedup) — `bridge/internal/correction/service.go` (`runFast`, `runFastConcurrent`), `routing.go` (`mergeSuggestions`).
-   2. `EscalationPolicy.ShouldEscalate` decides whether to call the LLM — `bridge/internal/correction/routing.go`. When `EscalateOnFastEdit` is on AND every fast suggestion's category is in `EscalationPolicy.TrustedCategories` (the union with the legacy `SkipLLMForSpellingOnly` → `[CategorySpelling]`), the LLM is skipped and the fast path is served directly (Grammar is never trustable; the routing check enforces the invariant defensively, the config parser enforces it at startup).
-   3. On escalation: `llm.Complete(escalationPrompt)` is called against the ORIGINAL text; LLM output is repaired via the over-edit chain (`repairOverEdits` — includes the optional dialect-spelling revert when `GF_DIALECT_SPELLING_GUARD` is on and `HarperDialect == "british"`), then via the a/an article fix (`applyArticleFixes`); when the semantic verifier is configured (`SetSemanticVerifier`), the repaired output is cosine-scored against the original and discarded on a low-similarity result (preserving the fast-path set on the escalation branch; yielding an empty grammar result on the LLM-only branch); surviving output is diffed to suggestions via `diffToSuggestions`; Harper categories are re-attached onto overlapping edits (`propagateFastCategories`) — `bridge/internal/correction/service.go` (`correctOnce`), `overedit.go`, `article.go`, `dialect_repair.go`, `diff.go`, `routing.go`, `semverify/semverify.go`.
+   1. `runFast` calls engines in parallel and collects results in engine order. It applies fast-path repairs, then calls `mergeSuggestions`. GECToR first uses `mergePasses` for its own edits.
+   2. `ShouldEscalate` checks sentence length first. With `EscalateOnFastEdit` on, trusted sets also use the confidence floor. A non-trusted set can skip if calibration is active and each edit is non-grammar with sufficient calibrated confidence.
+   3. `tryNBestEscalation` repairs candidates and calls `MajorityEdits`. Then the verifier checks the merged rewrite. If there are not sufficient usable candidates, the service uses the single-output path. That path repairs and checks the result before it makes the diff. The LLM-only path has no article repair. If the verifier rejects the result, the service keeps the fast edits. If there is no fast path, it gives no edits.
    4. Optional `appendStyleSuggestions` runs when `req.Picky == true`; style suggestions overlap-filtered against grammar edits.
-4. `finalize` drops dictionary-allowlisted single-word edits (`dropAllowlisted`), drops rejected-personalization-pair edits via `RejectSuppressor.Suppressed` when configured (`SetRejectSuppressor`, `GF_REJECT_SUPPRESSION`), sorts suggestions by `Span.Start` ASC (stable), scores them, persists via `store.LogCorrection`, tags each suggestion with its edit row id — `bridge/internal/correction/service.go` (`finalize`).
+4. `finalize` applies the dictionary and optional reject filters. Then it sorts and deduplicates edits. It scores the result and logs raw confidences through `store.LogCorrection`. It adds IDs when the write succeeds. Display calibration then changes eligible response scores. The signal-rate query counts outcomes, not stored confidence.
 5. JSON response: `{original, suggestions[], score}` (correction `Correction` shape).
-6. Clients apply suggestions locally via overlay/popover; an accept/reject/ignore click posts to `POST /signal`, which calls `Service.Signal` → `store.LogSignal` — `bridge/internal/restserver/handlers.go` (`handleSignal`).
+6. Clients apply suggestions locally. They send feedback to `POST /signal`. `Service.Signal` calls `store.LogSignal`.
+
+`Store.SignalRates` counts accepted and rejected edits but not ignored edits.
 
 **LLM wire format selection:**
 - `GF_LLM_FORMAT=grmr_native` → `prompt.Builder` renders the GRMR-V3 native completion format; `llm.Client` posts to `/v1/completions`.
@@ -183,7 +191,7 @@
 2. `Service.Signal` validates `signal ∈ {accepted, rejected, ignored}` and calls `store.LogSignal(correctionID, signal)`.
 
 **Stats (`GET /stats`):**
-1. `restserver.handleStats` returns the combined payload from `Service.CountCorrections`, `Service.CountSignals`, `Service.CountStatsExtended`, and `Service.CacheMetrics` — `bridge/internal/restserver/handlers.go`. `StatsExtended` is `top_issues` (per-category edit histogram) + `streak` (consecutive UTC days) + `words_this_week` (sum of word counts over the inclusive 7-day window). `cache_metrics` (the concurrency/resilience block, always inlined — never gated, mirrors the retention block's contract) is `CacheMetrics{sentence_cache, tone_cache, complete_cache (each `CacheStat{hits, misses}`)} + singleflight_dedup` + `llm_breaker_state` (`"closed"` / `"open"` / `"half_open"` when the configured LLM client implements the local `breakerStater` interface; `""` otherwise). A fresh install reports all-zero counters and empty breaker state — `bridge/internal/correction/cache_metrics.go`, `bridge/internal/llm/resilience.go` (`circuitBreaker.State`).
+1. `restserver.handleStats` returns correction and signal counts, `top_issues`, `streak`, and `words_this_week`. It includes `cache_metrics` and optional `signal_rates`. The breaker can report `closed` before any request. `overedit_firings` omits rules with zero firings.
 
 **Health (`GET /health`):**
 1. `restserver.handleHealth` returns `{status:"ok", premium:true}` — used by bridge-native clients (Vencord, OpenCode, textchecker fork) to gate premium features.
@@ -202,24 +210,28 @@
 **`correction.Service`:**
 - Purpose: Single orchestrator owned by `main` and consumed by every transport. Exposes the LLM-only endpoints (`Rephrase`, `AnalyzeTone`, `Complete`) alongside the correction pipeline.
 - Location: `bridge/internal/correction/service.go` (pipeline), `complete.go` (`Complete`), `tone.go` (`AnalyzeTone`), `rephrase.go` (`Rephrase`).
-- Pattern: Constructor-injection of all dependencies (`PromptBuilder`, `[]Corrector`, `LLMClient`, `Store`, `baseModel`, `EscalationPolicy`); optional post-construction setters for hot-reloadable features (allowlist, repair chains, sentence cache, rephrase factory, thesaurus, tone cache / gate / default backend, completion cache / gate / default temperature). All transports depend on a small `CorrectionService` interface slice (`restserver`, `ltcompat`, `ltgrpc` each declare their own).
+- The constructor uses the prompt builder, correctors, LLM client, store, base model, and escalation policy. Setters apply optional settings at startup. Each transport declares its own narrow service interface.
 
 **`correction.Corrector`:**
 - Purpose: Fast-path engine interface (`Name()`, `Correct(ctx, req) ([]Suggestion, error)`).
 - Location: `bridge/internal/correction/interfaces.go`
-- Pattern: One implementation per backend in its own package (`harperffi`, `gector`); `main` constructs them in `buildFastPath` under build tags.
+- `buildFastPath` makes the engines in their own packages. GECToR uses `SetPasses` to set the inference limit. It remaps edits, then calls `mergePasses`.
 
 **`correction.LLMClient`:**
 - Purpose: Slow-path transport interface (`Complete(ctx, Prompt) (string, error)`).
 - Location: `bridge/internal/correction/interfaces.go`
 - Pattern: Pure transport — renders the prebuilt `Prompt` to wire, returns text. No prompt construction, no domain knowledge.
 
+**`correction.NBestLLMClient` (optional capability):**
+- `CompleteN` gives a maximum of `n` candidates for one prompt. The default `sequential` strategy sends one request for each candidate. Use `n_param` if the backend can supply multiple candidates in one request. A client without `NBestLLMClient` uses the single-output path.
+- Location: `bridge/internal/correction/interfaces.go` and `bridge/internal/llm/client.go`.
+
 **`correction.PromptBuilder`:**
-- Purpose: Translate `Request`/`RephraseRequest`/`ToneRequest`/completion text into a `Prompt` (system + user + stop + template + temperature). Branches on model family; empty `User` on GRMR-native acts as the skip signal so the service can short-circuit style/tone calls. The chat path also threads `GF_HARPER_DIALECT` (a non-American dialect seeds a "use <dialect> English spelling" instruction; American appends NOTHING so the golden-eval baseline stays byte-identical) and the user-dictionary protected-vocabulary sentence + personalisation few-shot block. Completion rendering is source-scoped — `correction.SourceOpenCode` gets a coding-agent-instruction variant; every other source gets standard prose.
+- The builder makes prompts for correction, rephrase, tone, and completion. An empty GRMR-native `User` prompt is a skip signal for style and tone. The correction chat prompt includes optional dialect instructions, dictionary vocabulary, feedback examples, and adjacent sentences for reference. The completion prompt depends on the client source.
 - Location: `bridge/internal/correction/interfaces.go` (interface), `bridge/internal/prompt/builder.go` (impl).
 
 **`correction.Store`:**
-- Purpose: Persist correction events, per-edit rows, signals, tone events. Returns aggregated snapshots for `/stats` and personalisation.
+- The store records corrections, edit rows, signals, and tone events. `SignalRates` queries `edits` for accepted and rejected totals by model and category.
 - Location: `bridge/internal/correction/interfaces.go` (interface), `bridge/internal/store/sqlite.go` (impl, `modernc.org/sqlite`).
 
 **`correction.Suggestion`:**
@@ -228,8 +240,16 @@
 - Pattern: `Apply` is total and clamps on invalid spans; suggestions are always returned sorted by `Span.Start` ASC so `applyAll` can iterate last-to-first and keep earlier offsets valid.
 
 **`EscalationPolicy`:**
-- Purpose: Decide when the fast path is insufficient and the LLM should run. Encodes all measured spikes (`EscalateOnFastEdit`, `SkipLLMForSpellingOnly`, `MinWordsForEscalation`, `MinConfidence`, `MaxSentenceLen`) plus the Phase-B `TrustedCategories` set. When `EscalateOnFastEdit` is on AND every fast suggestion's category is in `TrustedCategories` (unioned with `[CategorySpelling]` when `SkipLLMForSpellingOnly` is on), the LLM is skipped and the fast path is served directly; Grammar (the empty string) is never trustable — enforced by `correction.IsTrustableCategory`, `config.ParseTrustedCategories`, and the routing-layer defensive guard (`everyCategoryTrusted` → `isCategoryTrusted`).
+- `ShouldEscalate` decides when to call the LLM. `SkipLLMForSpellingOnly` adds spelling to the trusted set. Trusted categories still use the normal confidence floor. The optional calibrated lookup applies only to the non-trusted `EscalateOnFastEdit` branch. Neither exception treats grammar as trusted.
 - Location: `bridge/internal/correction/routing.go`
+
+**`ConfidenceCalibrator`:**
+- `ConfidenceCalibrator` returns a Laplace-smoothed acceptance rate by model and category. It measures observed feedback, not objective correctness. On a cold cache or with too few signals, display keeps the raw score. The cache can serve its previous snapshot during one background refresh.
+- Location: `bridge/internal/correction/calibration.go` (types + `ConfidenceCalibrator.Calibrated`), `bridge/internal/correction/service.go` (`SetConfidenceCalibrator` / `SetEscalationCalibrator`).
+
+**`MajorityEdits` (N-best merge):**
+- `MajorityEdits` compares each candidate with the original and counts votes by `(Span.Start, Span.End, Replacement)`. Quorum is `n/2 + 1`, with integer division. Kept edits have `Confidence = votes/n` and `Model = ModelLLM`. The function sorts edits by the vote key.
+- Location: `bridge/internal/correction/nbest.go`.
 
 **`SemanticVerifier`:**
 - Purpose: Post-LLM meaning-similarity gate. `Similarity(ctx, original, corrected) (float64, error)` returns a score in `[0,1]`; the service compares against a configured threshold and discards the rewrite on low similarity. Fails OPEN on every error condition (nil verifier, non-positive threshold, verifier error, identical text); the gate only ever blocks on a confident low-similarity score.
@@ -239,12 +259,13 @@
 - Purpose: Personalization-driven drop filter applied at finalize time. Reports whether a (word-level original, word-level suggestion) pair is on the user's rejected list (built from `Store.PersonalizationExamples.Rejected`, `Count>=3`). TTL-cached with stale-while-revalidate: an expired snapshot is served immediately while ONE background goroutine refreshes it (single-flight, capped at 5s) — the request path never blocks on SQLite. Context-blind at the word-pair level (a rejected pair suppresses that edit in every sentence); off by default.
 - Location: `bridge/internal/correction/suppression.go`; consumed via `Service.SetRejectSuppressor`.
 
-**`OverEditRule` chain (extensible):**
-- Purpose: Pure-string text-level repair rules run on the LLM output BEFORE diffing. Each rule is `func(original, corrected string) string`; rules are pure, no I/O, no errors. `DefaultOverEditRules()` returns the measured baseline (proximity-agreement flip, proper-noun comma restructure); operators append additional rules via `Service.SetOverEditRules` — the dialect-spelling guard (`NewDialectSpellingRepair` over the embedded VarCon-derived lexicon) is the canonical extension, gated on `(DialectSpellingGuard && HarperDialect == "british")`.
+**`NamedOverEditRule` chain (extensible):**
+- `DefaultNamedOverEditRules` contains six repair rules with stable IDs. The study and `/stats` use the same IDs.
+- `SetOverEditRules` allocates the counter slice. When a rule changes text, `repairOverEdits` increases its counter. Startup can append the optional British spelling guard.
 - Location: `bridge/internal/correction/overedit.go` (types + defaults), `bridge/internal/correction/dialect_repair.go` (VarCon-backed dialect rule).
 
 **`CacheMetrics`:**
-- Purpose: Aggregated concurrency/resilience snapshot for `/stats`. `CacheMetrics{sentence_cache: CacheStat, tone_cache: CacheStat, complete_cache: CacheStat, singleflight_dedup: uint64, llm_breaker_state: string}` — every field is nil-safe / best-effort (a never-wired cache reports a zero `CacheStat`; the breaker state is `""` when the configured `LLMClient` doesn't expose `BreakerState()` — a type assertion, not a mandatory interface, so the fakes used in `correction` package tests don't have to wire a breaker). Surfaced via `Service.CacheMetrics()` and inlined into the `/stats` response's `cache_metrics` block — additive, never gated, so a fresh install just reports zeros.
+- `Service.CacheMetrics` reports sentence, tone, and completion cache hits and misses, shared work, breaker state, and repair counts. An absent cache reports zero. `omitempty` removes the repair-count map when no rule has fired. Breaker state uses the optional `BreakerState` method.
 - Location: `bridge/internal/correction/cache_metrics.go` (types + `Service.CacheMetrics`), `bridge/internal/llm/resilience.go` (`circuitBreaker.State` + `*Client.BreakerState` / `*AnthropicClient.BreakerState`).
 
 **LLM retry + circuit breaker (`llm.RetryConfig` / `llm.BreakerConfig`):**
@@ -255,8 +276,9 @@
 
 **Bridge binary:**
 - Location: `bridge/cmd/grammarforge/main.go`
-- Triggers: `task bridge:build` → `docker compose up` (or `./bin/grammarforge`).
-- Responsibilities: Load config from env, open SQLite store, open user dictionary (best-effort, no-op on failure), build the fast-path correctors under the `cgo && ORT` build tag, parse + validate `GF_ESCALATION_TRUSTED_CATEGORIES` (CSV → `[]string` via `config.ParseTrustedCategories`, whole-variable rejected on any invalid token), construct the prompt builder with the personalisation cache + vocabulary source + `cfg.HarperDialect`, build the `correction.Service` with every repair chain wired (over-edit defaults + optional dialect-spelling guard appended when `GF_DIALECT_SPELLING_GUARD` is on and `HarperDialect == "british"`), the completion cache / temperature / gate wired from `GF_COMPLETE_*`, the semantic verifier wired when `GF_SEMANTIC_VERIFIER` is on (load failure logs Warn and degrades to nil — service fails OPEN), the reject suppressor wired when `GF_REJECT_SUPPRESSION` is on; the LLM client (default + rephrase/tone override factories) is given the SAME retry + breaker policy from `GF_LLM_RETRY_*` / `GF_LLM_BREAKER_*` knobs (`SetRetryConfig` / `SetBreakerConfig` in `bridge/internal/llm/client.go` + `anthropic.go` — defaults are retry on (1 retry, 200-500ms jittered backoff) and breaker on (5 consecutive failures, 30s cooldown)), start the gRPC `RemoteRule` server (goroutine), start the REST server (blocking). Pure wiring — no business logic.
+- Run `task bridge:build` for a local binary, or start the Compose stack. The release workflow builds bridge images for `linux/amd64` and `linux/arm64`.
+- `main.go` loads config and opens the store and dictionary. It makes the service and starts the REST and gRPC listeners. `fastpath_ort.go` sets the GECToR pass limit.
+- Startup calls `SetSentenceContext` with the config boolean. The display and routing settings can use one calibrator independently. Startup calls `SetNBest` only with an `NBestLLMClient`. The LLM factories apply the same retry and breaker settings to the default and override clients.
 
 **`semverify-probe` binary:**
 - Location: `bridge/cmd/semverify-probe/main.go` (`//go:build cgo && ORT`)
@@ -274,9 +296,9 @@
 - Responsibilities: Lifecycle (start/stop), settings (`bridgeUrl`, `allowRemoteBridge`, `realtimeDelayMs`, `acceptHotkey`, `rephraseHotkey`, `checkPastedText`), chat-bar button insertion order. All behaviour lives in `orchestrator.ts`.
 
 **OpenCode TUI plugin:**
-- Location: `clients/opencode/src/tui-entry.tsx`
-- Triggers: Loaded by the OpenCode host via the `tui` export; rendered by the host's `solid-js` scheduler. The host invokes the plugin as `tui(api, options, meta)` — `options` is forwarded to the orchestrator so the tui.json settings (`completionEnabled`, `bridgeUrl`, hotkeys) actually reach the plugin.
-- Responsibilities: Slot registration for `home_prompt_right` and `session_prompt_right`; JSX render for `PanelComponent` (floating suggestion / rephrase card) and `GhostComponent` (inline completion ghost). Each mounted component owns its own `createSignal` and subscribes to the controller's `setView` / ghost fanout (so updates ride the host scheduler). The orchestrator owns the controller; the tui() registration does no business logic. `HARNESS.md` is the live-verification runbook.
+- Location: `clients/opencode/src/oc2-entry.ts`.
+- Run `pnpm build` from `clients/opencode`. OpenCode loads the plugin from `clients/opencode/dist`. The plugin has live tests on 2.3.2 and 2.4.2. Other versions show a warning.
+- The setup probes the composer before it starts the orchestrator. It registers the suggestion footer and composer key bindings with the host.
 
 ## Error Handling
 
@@ -305,21 +327,22 @@
 **Logging:** `slog.Default()` with a JSON handler on stdout (`bridge/cmd/grammarforge/main.go`). Level controlled by `GF_LOG_LEVEL` (`debug`/`info`/`warn`/`error`). Secrets (`api_key`, `LLMAPIKey`, `RephraseAPIKey`, `ToneAPIKey`) are NEVER logged — the `correction.Service.Signal` / `Rephrase` / `AnalyzeTone` paths take them as struct fields and never put them in a log record. LLM line output is suppressed (the `*slog.LevelWarn` minimum prevents accidental content leakage from default-info level).
 
 **Caching:**
-- Sentence cache (`bridge/internal/correction/sentence_cache.go`): per-sentence LRU keyed on `(baseModel, Build(req).System, sentence, picky)`. Capacity via `GF_SENTENCE_CACHE_SIZE` (default 0 = disabled). On miss the full `correctOnce` runs.
+- Sentence cache (`bridge/internal/correction/sentence_cache.go`): per-sentence LRU. `GF_SENTENCE_CACHE_SIZE` defaults to 2048 entries. A value of 0 disables it. On a miss, the service runs `correctOnce`.
 - Tone cache (`bridge/internal/correction/tone_cache.go`): per-text-unit LRU keyed on `(modelKey, text)`. Capacity via `GF_TONE_CACHE_SIZE` (default 512).
 - Completion cache (`bridge/internal/correction/complete_cache.go`): per-(source+text) LRU keyed on `sha256(source|0|text)`. Capacity via `GF_COMPLETE_CACHE_SIZE` (default 512, 0 disables). Completion has no fast path, so this cache is the only LLM-call elision on `/complete`. Temperature is NOT part of the key (the fixed `LLMSeed` makes a given input map to one stable continuation). Source is part of the key because the completion prompt is source-scoped (OpenCode coding-agent vs prose). Empty continuations are not cached (transient empty results stay retryable).
 - Personalisation cache (`bridge/internal/personalization/cache.go`): TTL-cached snapshot of the signal log read by the prompt builder; the prompt builder never blocks on a slow store.
 - Reject-suppressor cache (`bridge/internal/correction/suppression.go`): TTL-cached, stale-while-revalidate snapshot of the user's rejected `EditPair`s (Count>=3), keyed with `Count` zeroed so map equality treats `Count>=3` and `Count>=7` as the same key. Capacity is unbounded; freshness is TTL-bounded (`GF_REJECT_SUPPRESSION_TTL_SECONDS`, default 300s). On expiry the prior set is served while ONE background goroutine refreshes (single-flight — N concurrent cold-window calls collapse to one store query). Refresh is detached from any caller context and capped at 5s.
+- Confidence calibration uses one shared snapshot of `Store.SignalRates`. Display and routing can use it independently. `Service.finalize` logs raw confidences before any display change. The routing lookup does not set response confidence.
 - Semantic-verifier session (`bridge/internal/semverify/semverify.go`): one `hugot.Session` + one `FeatureExtractionPipeline` held for the process lifetime (released on shutdown via the `Close()` returned by `buildSemanticVerifier`). The verifier itself is not a cache — every LLM response incurs one ONNX forward pass — but the underlying embeddings are deterministic, so a verification-then-diffusion pipeline is idempotent under the request cache.
 - User dictionary hot-reload (`bridge/internal/harperffi/userdict_watch.go`): mtime-checked on every read so external edits are picked up without a restart.
 - Dialect lexicon (`bridge/internal/correction/dialect_lexicon.go`): the embedded VarCon-derived `dialect_lexicon_british.txt` is parsed lazily into a map on the first `BritishLexicon()` call and cached via `sync.Once`. Construction is on-demand: deploys that never call this (when `GF_DIALECT_SPELLING_GUARD` is off, or when the deploy is American) never pay the parse cost — the embed bytes are not parsed at startup.
 - Singleflight dedup (`bridge/internal/correction/service.go`): `Service.sf` is a `golang.org/x/sync/singleflight.Group` wrapping both the per-sentence `correctOnce` AND the whole-text `Correct` path. Concurrent identical-key requests race onto ONE real execution; piggybacked callers atomically increment `sfDedupCount` (recovered by `Service.CacheMetrics()` as `singleflight_dedup`). The downstream logging (`finalize` → `store.LogCorrection`) still runs once per request — the goal is to avoid double-paying the LLM/CPU cost, not to silently merge audit rows.
 - LLM retry + circuit breaker (`bridge/internal/llm/resilience.go`): one `circuitBreaker` per `*Client` / `*AnthropicClient` instance (the default backend and each rephrase/tone override each get their own — a dead override backend must not trip the default's breaker). The breaker's metrics-friendly state string is exposed via `BreakerState()` and consumed opportunistically by `Service.CacheMetrics()` through the local `breakerStater` interface — so `/stats` shows `"closed"` / `"open"` / `"half_open"` whenever an `llm.Client` (or Anthropic client) is wired, and silently omits the field for the fakes used in `correction` package tests. Retries (bounded, default 1 retry) and the breaker (default 5-consecutive-failure threshold, 30s cooldown) are off by default at the package layer but on by default at the binary — `main.go` wires `GF_LLM_RETRY_*` / `GF_LLM_BREAKER_*` knobs into every `New` / `NewAnthropic` call.
-- LLM-idle behaviour is BACKEND-SPECIFIC, not owned by the bridge: llama.cpp keeps one small model resident; vLLM uses `/sleep`+`/wake_up` (requires `--enable-sleep-mode`); Ollama uses `keep_alive`. All are expected, none is a bug.
+- The default Compose service sets llama.cpp to release the model from memory after 300 seconds without requests. The bridge does not control that timer.
 
 **Storage:**
-- Correction events + edit-level signals: SQLite via pure-Go `modernc.org/sqlite` (NO CGo) at `GF_DB_PATH` (default `/data/corrections.db`). Schema: `corrections(id, ts, source, original, suggestion, model, rule_id, context, base_model, adapter)` and `edits(id, correction_id, span_start, span_end, original, replacement, model, category, rule_id, confidence, signal, signaled_at)` (one row per edit so `/signal` attributes to ONE edit). Indices: `idx_ts`, `idx_correction`, `idx_signal`. `store.PruneOlderThan(retentionDays)` runs on startup.
-- User dictionary: one line per word at `GF_HARPER_USER_DICT_PATH` (default `/data/user-dict.txt`). Atomic writes (temp file + fsync + rename).
+- SQLite uses the pure-Go `modernc.org/sqlite` driver. `GF_DB_PATH` defaults to `/data/corrections.db`. The `edits` table stores one row per edit with `signal` and `signal_ts`. The store calculates signal rates from that table on request.
+- User dictionary: one word per line at `GF_HARPER_USER_DICT` (default `/data/user-dict.txt`).
 - Moby thesaurus: one-time load from `GF_THESAURUS_PATH`; in-memory frozen lookup map.
 - All persistence paths under `data/`, `models/`, `adapters/`, `ngrams/` are gitignored. `models/` + `ngrams/` never committed.
 
@@ -332,10 +355,10 @@
 - Real binary: `-tags ORT` with `CGO_ENABLED=1`, native libs in `bridge/native/`. `bridge/cmd/grammarforge/fastpath_ort.go` (build tag `cgo && ORT`) constructs Harper + GECToR AND the MiniLM semantic verifier (mirrors the corrector build pattern: load failure logs Warn and returns `(nil, no-op)`).
 - CI / lite build: `bridge/cmd/grammarforge/fastpath_stub.go` (build tag `!cgo || !ORT`) returns no fast-path correctors and no verifier — service runs LLM-only. When `GF_SEMANTIC_VERIFIER=true` is set on a stub binary, the stub logs Warn so the misconfiguration surfaces in the boot log. Keeps `go build` green in environments without `libharper_c.so` or `libonnxruntime.so`.
 - `semverify/cosine.go` is tag-free pure math so the package always compiles; the ONNX-backed `Verifier` lives in `semverify/semverify.go` behind `cgo && ORT` (same as GECToR).
-- `cmd/semverify-probe/main.go` is built only with `-tags ORT` (same build-tag split as the bridge binary).
+- `cmd/semverify-probe/main.go` requires CGo and `-tags ORT`. `cmd/overedit-fired/main.go` needs neither. For each golden case, `overedit-fired` tests rules in registry order and writes `caseID<TAB>ruleID` for each firing. The per-rule study reads this as its negative set.
 
 **Format conventions:**
 - Bridge spans are BYTE offsets into UTF-8 text (load-bearing for `applyAll`).
 - LT-compat adapter converts to UTF-16 code units (Java `String` semantics) — the single most important detail of `ltcompat`.
 - `replacements` on a suggestion is always non-empty when there is an edit; clients render the first as "Apply" and the rest via a "Show N more" expander.
-- Wire JSON shape is additive: `correction.Suggestion` omits `Category` when it is the empty string `CategoryGrammar` (back-compat for grammar suggestions); non-empty categories surface only on picky-mode style edits and the Harper-only spelling/punctuation/typography tags.
+- `correction.Suggestion` does not include `category` in JSON when the value is `CategoryGrammar` (the empty string).
