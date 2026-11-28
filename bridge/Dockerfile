@@ -61,7 +61,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM golang:1.26.11-bookworm AS bridge
 WORKDIR /src
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        binutils gcc libc6-dev curl ca-certificates \
+        binutils gcc libc6-dev curl ca-certificates unzip \
     && rm -rf /var/lib/apt/lists/*
 # Pull the freshly-built harper .so + header from the harper stage.
 COPY --from=harper /out/harper-native/ /src/native/
@@ -69,18 +69,19 @@ COPY --from=harper /out/harper-native/ /src/native/
 COPY --from=tokenizers-arm64 /out/libtokenizers.a /src/native/libtokenizers-arm64.a
 # ONNX Runtime + tokenizers: branch on TARGETARCH.
 #   amd64: download ORT + tokenizers from the hugot v0.7.5 release (prebuilt).
-#   arm64: ORT from Microsoft's official release (hugot ships only x86_64 .so);
-#          tokenizers from the locally-built arm64 artifact above.
+#   arm64: The release tarball is unavailable. Use Microsoft's CPU NuGet package
+#          and the tokenizers built above.
 # ORT version 1.26.0 — matches onnxruntime_go v1.31.0's ORT_API_VERSION 26
 # and hugot's docker-bake.hcl ONNXRUNTIME_VERSION.
 ARG TARGETARCH
 RUN cd /src/native \
     && if [ "$TARGETARCH" = "arm64" ]; then \
          echo "-- arm64: using MS ONNX Runtime 1.26.0 + source-built tokenizers" \
-         && curl -fsSL -o ort.tgz https://github.com/microsoft/onnxruntime/releases/download/v1.26.0/onnxruntime-linux-aarch64-1.26.0.tgz \
-         && tar xzf ort.tgz --strip-components=2 onnxruntime-linux-aarch64-1.26.0/lib/libonnxruntime.so.1.26.0 \
-         && mv libonnxruntime.so.1.26.0 libonnxruntime.so \
-         && rm ort.tgz \
+         && curl -fsSL -o ort.nupkg https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.26.0/microsoft.ml.onnxruntime.1.26.0.nupkg \
+         && echo '50cc3772668f04b8373ad65a36793f94699bc4e818f6e691fc68f1578c38ce42  ort.nupkg' > ort.sha256 \
+         && sha256sum -c ort.sha256 \
+         && unzip -p ort.nupkg runtimes/linux-arm64/native/libonnxruntime.so > libonnxruntime.so \
+         && rm ort.nupkg ort.sha256 \
          && mv libtokenizers-arm64.a libtokenizers.a; \
        else \
          echo "-- amd64: using hugot v0.7.5 prebuilt libs" \
