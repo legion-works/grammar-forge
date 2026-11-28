@@ -57,7 +57,6 @@ func main() {
 
 	pairs := loadPairs(fixturesPath, goldenPath)
 	out := bufio.NewWriter(os.Stdout)
-	defer out.Flush()
 
 	ctx := context.Background()
 	for _, p := range pairs {
@@ -68,6 +67,9 @@ func main() {
 		if _, err := fmt.Fprintf(out, "%s\t%.6f\n", p.ID, sim); err != nil {
 			log.Fatalf("write: %v", err)
 		}
+	}
+	if err := out.Flush(); err != nil {
+		log.Fatalf("flush: %v", err)
 	}
 }
 

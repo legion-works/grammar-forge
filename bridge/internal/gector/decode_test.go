@@ -28,11 +28,11 @@ func applyAll(text string, sugs []correction.Suggestion) string {
 	return out
 }
 
-// Bug #1 symptom 1: a sentence-initial edit must NOT get a spurious leading
-// space (tokenizer emits "ĠTeh" [0,3) — Ġ present, Start=0, no real preceding
-// space). Uses a REPLACE because sentence-initial CASE_LOWER is now suppressed.
+// Bug #1 symptom 1: a sentence-initial edit must not add a leading space.
+// The tokenizer adds Ġ to the first token even though its span starts at zero.
+// This test uses REPLACE because CASE_LOWER is disabled at the start of a sentence.
 func TestDecodeSentenceInitialNoSpuriousLeadingSpace(t *testing.T) {
-	const text = "Teh cat sat."
+	const text = "Teh cat sat." //nolint:misspell // intentional fixture
 	ents := []pipelines.Entity{
 		ent("\u0120Teh", "$REPLACE_The", 0, 3, 0.95),
 		ent("\u0120cat", "$KEEP", 3, 7, 0.9),
@@ -178,11 +178,10 @@ func TestDecodeAllKeepNoSuggestions(t *testing.T) {
 // and apply the first subword's tag to the whole word — only standalone
 // punctuation is split off.
 func TestDecodeMergesAlphanumericSubwords(t *testing.T) {
-	// "intelligant" tokenised as "Ġintelli" + "gant" (continuation, no leader),
-	// REPLACE -> "intelligent". The continuation must merge; the trailing "."
-	// is a separate token and must be preserved.
+	// The tokenizer splits the misspelled word into "Ġintelli" and "gant".
+	// The replacement must cover both tokens and keep the period.
 	// bytes: v0 e1 r2 y3 _4 i5 n6 t7 e8 l9 l10 i11 g12 a13 n14 t15 .16  (len 17)
-	const text = "very intelligant."
+	const text = "very intelligant." //nolint:misspell // intentional fixture
 	ents := []pipelines.Entity{
 		ent("\u0120very", "$KEEP", 0, 4, 0.99),
 		ent("\u0120intelli", "$REPLACE_intelligent", 4, 12, 0.95),
