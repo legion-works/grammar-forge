@@ -37,7 +37,7 @@ import {
 } from "./display-width";
 import { collectPartRanges, overlapsAnyRange, type DisplaySpan } from "./part-filter";
 import { maskPasteRanges } from "./paste-mask";
-import { maskSecretShapes } from "./secret-mask";
+import { maskSecretShapes, scanPrivateKeyBlocks } from "./secret-mask";
 import { hitTestEndInclusive } from "./hit-test";
 import { createDetailsState, type DetailsState } from "./details-state";
 import { detectPromptPinSupport } from "./feature-detect";
@@ -527,7 +527,9 @@ export function startOrchestrator(
                 origLen: text.length,
             });
         }
-        const { text: bridgeText, ranges: secretRanges } = maskSecretShapes(pasteMaskedText);
+        const privateKeys = scanPrivateKeyBlocks(text);
+        if (privateKeys.unclosed) return;
+        const { text: bridgeText, ranges: secretRanges } = maskSecretShapes(pasteMaskedText, privateKeys);
         const maskedRanges = [...pasteRanges, ...secretRanges];
         const seq = ++state.checkSeq;
         try {
@@ -616,7 +618,7 @@ export function startOrchestrator(
         if (state.debounceTimer !== null) clearTimeout(state.debounceTimer);
         state.debounceTimer = setTimeout(() => {
             state.debounceTimer = null;
-            void runCheck(ref);
+            void runCheck(ref).catch(() => { logDebug("check failed outside bridge handling"); });
         }, settings.realtimeDelayMs);
     };
 
@@ -751,8 +753,17 @@ export function startOrchestrator(
         }
     };
 
+    const checkedApplyRef = (): PromptRef | undefined => {
+        const ref = api.prompt?.ref();
+        if (ref && ref === trackedRef && ref.text === state.checkedText) return ref;
+        if (ref) onChange();
+        return undefined;
+    };
+
     const applyAll = (): void => {
         if (state.items.length === 0) return;
+        const ref = checkedApplyRef();
+        if (!ref) return;
         // Sort a copy descending by cuStart so higher-offset edits apply
         // first and never shift lower-offset spans.
         const sorted = [...state.items].sort((a, b) => b.cuStart - a.cuStart);
@@ -761,7 +772,7 @@ export function startOrchestrator(
             // Re-read live ref each iteration — replaceRange is synchronous
             // and the text object may be updated in place.
             const live = api.prompt?.ref();
-            if (!live) break;
+            if (live !== ref) break;
             if (!isSpanStillValid(live.text, item)) continue;
             const ds = displaySpanFromCodeUnits(
                 live.text,
@@ -1365,7 +1376,7 @@ export function startOrchestrator(
             logDebug("keymap: applyPinned invoked", {
                 pinnedIndex: detailsState.pinnedIndex(),
             });
-            const ref = api.prompt?.ref();
+            const ref = checkedApplyRef();
             if (!ref) return;
             const pinIndex = detailsState.pinnedIndex();
             if (pinIndex === null) return;

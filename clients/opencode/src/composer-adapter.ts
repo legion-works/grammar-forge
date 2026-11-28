@@ -23,6 +23,7 @@ interface Editor {
     cursorOffset: number;
     getTextRange(start: number, end: number): string;
     setSelection(start: number, end: number): void;
+    clearSelection(): void;
     insertText(text: string): void;
     deleteSelection(): void;
     focus(): void;
@@ -45,12 +46,12 @@ const issueType = "grammarforge-issue";
 const promptPartType = "prompt-part";
 
 function composerCandidate(value: unknown): value is Editor {
-    return typeof value === "object" && value !== null &&
-        Object.hasOwn(value, "getClipboardText") &&
-        typeof (value as { getClipboardText?: unknown }).getClipboardText === "function";
+    return typeof value === "object" && value !== null;
 }
 
 function missingEditorMember(editor: Editor): string | undefined {
+    if (typeof editor.plainText !== "string") return "plainText";
+    if (!Number.isSafeInteger(editor.cursorOffset) || editor.cursorOffset < 0) return "cursorOffset";
     if (typeof editor.editBuffer?.on !== "function") return "editBuffer.on";
     if (typeof editor.extmarks?.registerType !== "function") return "extmarks.registerType";
     if (typeof editor.setSelection !== "function") return "setSelection";
@@ -58,6 +59,16 @@ function missingEditorMember(editor: Editor): string | undefined {
     if (typeof editor.extmarks.getTypeId !== "function") return "extmarks.getTypeId";
     if (typeof editor.editBuffer.off !== "function") return "editBuffer.off";
     if (typeof editor.deleteSelection !== "function") return "deleteSelection";
+    if (typeof editor.clearSelection !== "function") return "clearSelection";
+    if (typeof editor.getTextRange !== "function") return "getTextRange";
+    if (typeof editor.focus !== "function") return "focus";
+    if (typeof editor.extmarks.create !== "function") return "extmarks.create";
+    if (typeof editor.extmarks.delete !== "function") return "extmarks.delete";
+    if (typeof editor.extmarks.getAllForTypeId !== "function") return "extmarks.getAllForTypeId";
+    if (editor.editBuffer.cellOffsetToStringIndex !== undefined &&
+        typeof editor.editBuffer.cellOffsetToStringIndex !== "function") return "editBuffer.cellOffsetToStringIndex";
+    if (editor.syntaxStyle != null && typeof editor.syntaxStyle.registerStyle !== "function") return "syntaxStyle.registerStyle";
+    if (editor.isDestroyed !== undefined && typeof editor.isDestroyed !== "boolean") return "isDestroyed";
     return undefined;
 }
 
@@ -65,9 +76,14 @@ function readPrompt(editor: Editor, partTypeId: number): PromptInfo {
     const input = editor.plainText;
     const parts: PromptPart[] = [];
     for (const mark of editor.extmarks.getAllForTypeId(partTypeId)) {
+        if (typeof mark.virtual !== "boolean" || !Number.isSafeInteger(mark.start) ||
+            !Number.isSafeInteger(mark.end) || mark.start < 0 || mark.end < mark.start) {
+            throw new Error("Invalid prompt-part mark");
+        }
         if (!mark.virtual) continue;
         const value = editor.getTextRange(mark.start, mark.end);
         const prefix = editor.getTextRange(0, mark.start);
+        if (typeof value !== "string" || typeof prefix !== "string") throw new Error("Invalid prompt-part text");
         const nativeStart = editor.editBuffer.cellOffsetToStringIndex?.(mark.start);
         const nativeEnd = editor.editBuffer.cellOffsetToStringIndex?.(mark.end);
         const start = nativeStart === prefix.length ? nativeStart : prefix.length;
@@ -128,10 +144,9 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
         try { return action(); } catch { fail(operation); return fallback; }
     }
 
-    function attach(editor: Editor, partTypeId: number) {
+    function attach(editor: Editor, partTypeId: number, typeId: number) {
         const marks = new Map<number, Decoration>();
         let nextMarkId = 0;
-        let typeId: number | undefined;
         let markedText = editor.plainText;
         let previousStyle = editor.syntaxStyle;
         let queued = false;
@@ -139,11 +154,11 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
         let cursorPending = false;
         const alive = () => attached?.ref === ref && !editor.isDestroyed;
         const focused = () => alive() && renderer.currentFocusedEditor === editor;
-        const ownMarks = () => typeId === undefined ? [] : editor.extmarks.getAllForTypeId(typeId);
+        const ownMarks = () => editor.extmarks.getAllForTypeId(typeId);
 
         const paint = (decoration: Decoration): void => {
             const style = editor.syntaxStyle;
-            if (!style || typeId === undefined) return;
+            if (!style) return;
             const id = decoration.options.styleId;
             let ids = hostStyleIds.get(style);
             if (!ids) hostStyleIds.set(style, ids = new Map());
@@ -222,6 +237,8 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
                     editor.editBuffer.cellOffsetToStringIndex(start) !== before.length) return false;
                 const beforeMarks = editor.extmarks.getAllForTypeId(partTypeId);
                 if (beforeMarks.some((mark) => mark.start < end && mark.end > start)) return false;
+                // Moving the cursor does not clear an active host selection.
+                editor.clearSelection();
                 if (start === end) editor.cursorOffset = start;
                 else editor.setSelection(start, end);
                 if (replacement) editor.insertText(replacement);
@@ -238,13 +255,9 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
             }),
             focus: () => guarded("focus composer", undefined, () => { if (alive()) editor.focus(); }),
             extmarks: {
-                registerType: () => guarded("register issue mark type", -1, () => {
-                    if (!alive()) return -1;
-                    typeId ??= editor.extmarks.getTypeId(issueType) ?? editor.extmarks.registerType(issueType);
-                    return typeId;
-                }),
+                registerType: () => guarded("read issue mark type", -1, () => alive() ? typeId : -1),
                 create: (options) => guarded("create issue mark", -1, () => {
-                    if (!alive() || typeId === undefined || options.typeId !== typeId) return -1;
+                    if (!alive() || options.typeId !== typeId) return -1;
                     markedText = editor.plainText;
                     const id = ++nextMarkId;
                     const decoration = { options };
@@ -288,21 +301,32 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
         if (stopped) return;
         if (attached?.editor.isDestroyed) detach();
         const candidate = renderer.currentFocusedEditor;
-        if (!composerCandidate(candidate) || candidate.isDestroyed) return;
+        if (!composerCandidate(candidate) || candidate.isDestroyed === true) return;
+        const clipboard = Object.getOwnPropertyDescriptor(candidate, "getClipboardText");
+        if (!clipboard) {
+            if (typeof candidate.extmarks?.getTypeId === "function" && candidate.extmarks.getTypeId(promptPartType) != null) {
+                fail("missing getClipboardText");
+            }
+            return;
+        }
+        if (typeof clipboard.value !== "function") return fail("missing getClipboardText");
         const missing = missingEditorMember(candidate);
         if (missing) return fail(`missing ${missing}`);
         const partTypeId = candidate.extmarks.getTypeId(promptPartType);
         if (partTypeId == null) return;
         // Probe the return shapes too: an untested host can keep a method name
         // and change what it returns.
-        if (!Number.isInteger(partTypeId) || partTypeId < 0) return fail(`extmarks.getTypeId returned ${String(partTypeId)}`);
+        if (!Number.isSafeInteger(partTypeId) || partTypeId < 0) return fail("extmarks.getTypeId returned an invalid ID");
         if (candidate !== attached?.editor) {
+            if (candidate.getTextRange(0, 0) !== "") return fail("getTextRange returned an invalid range");
+            if (!Array.isArray(candidate.extmarks.getAllForTypeId(partTypeId))) return fail("extmarks.getAllForTypeId returned an invalid list");
+            readPrompt(candidate, partTypeId);
             const issueTypeId = candidate.extmarks.getTypeId(issueType) ?? candidate.extmarks.registerType(issueType);
-            if (!Number.isInteger(issueTypeId) || issueTypeId < 0) {
-                return fail(`extmarks.registerType returned ${String(issueTypeId)}`);
+            if (!Number.isSafeInteger(issueTypeId) || issueTypeId < 0) {
+                return fail("extmarks.registerType returned an invalid ID");
             }
             detach();
-            attached = attach(candidate, partTypeId);
+            attached = attach(candidate, partTypeId, issueTypeId);
             attached.listen();
             logDebug("OC2 composer attached");
         }

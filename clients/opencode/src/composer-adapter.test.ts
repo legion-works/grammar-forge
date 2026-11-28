@@ -45,6 +45,7 @@ export function fakeEditor(plainText = "He go", composer = true) {
             return this.plainText.slice(start, end);
         },
         setSelection: vi.fn((start: number, end: number) => { selection = [start, end]; }),
+        clearSelection: vi.fn(() => { selection = undefined; }),
         insertText(text: string) {
             const [start, end] = selection ?? [this.cursorOffset, this.cursorOffset];
             this.plainText = this.plainText.slice(0, start) + text + this.plainText.slice(end);
@@ -78,6 +79,104 @@ function mount(renderer: FakeRenderer) {
 }
 
 describe("OC2 composer adapter", () => {
+    it("inserts at the issue without replacing an unrelated host selection", () => {
+        const editor = fakeEditor("abc def ghi");
+        editor.setSelection(0, 3);
+        const adapter = mount(new FakeRenderer(editor));
+        try {
+            expect(adapter.prompt.ref()?.replaceRange(7, 7, "!", "")).toBe(true);
+            expect(editor.plainText).toBe("abc def! ghi");
+        } finally {
+            adapter.dispose();
+        }
+    });
+
+    it.each([
+        "getClipboardText", "plainText", "cursorOffset", "getTextRange", "setSelection", "clearSelection",
+        "insertText", "deleteSelection", "focus", "extmarks", "extmarks.getTypeId", "extmarks.registerType",
+        "extmarks.create", "extmarks.delete", "extmarks.getAllForTypeId", "editBuffer", "editBuffer.on",
+        "editBuffer.off", "syntaxStyle.registerStyle",
+    ])("refuses an editor missing %s before registering marks or listening", async (member) => {
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        try {
+            for (const initiallyFocused of [true, false]) {
+                const editor = fakeEditor();
+                const { registerType } = editor.extmarks;
+                const { editBuffer } = editor;
+                const [owner, key] = member.split(".");
+                Reflect.set(key ? Reflect.get(editor, owner!) : editor, key ?? owner!, undefined);
+                const renderer = new FakeRenderer(initiallyFocused ? editor : null);
+                const failure = vi.fn();
+                const adapter = adapterModule.createComposerAdapter(renderer, failure);
+                try {
+                    if (!initiallyFocused) {
+                        renderer.focus(editor);
+                        await Promise.resolve();
+                    }
+                    expect(failure).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(member));
+                    expect(adapter.prompt.ref()).toBeUndefined();
+                    expect(registerType).not.toHaveBeenCalled();
+                    expect(editBuffer.eventNames()).toEqual([]);
+                } finally {
+                    adapter.dispose();
+                }
+            }
+        } finally {
+            vi.restoreAllMocks();
+        }
+    });
+
+    it("emits cursor changes from the current composer only, including after remount", async () => {
+        const first = fakeEditor();
+        const renderer = new FakeRenderer(first);
+        const adapter = mount(renderer);
+        const cursor = vi.fn(() => adapter.prompt.ref()?.cursorOffset);
+        const unsubscribe = adapter.prompt.onCursorChange!(cursor);
+        try {
+            await Promise.resolve();
+            cursor.mockClear();
+            first.cursorOffset = 3;
+            first.editBuffer.emit("cursor-changed");
+            await Promise.resolve();
+            expect(cursor).toHaveBeenCalledTimes(1);
+            expect(cursor).toHaveReturnedWith(3);
+
+            first.isDestroyed = true;
+            await renderer.frame();
+            expect(first.editBuffer.eventNames()).toEqual([]);
+            const second = fakeEditor();
+            renderer.focus(second);
+            await Promise.resolve();
+            await Promise.resolve();
+            cursor.mockClear();
+            second.cursorOffset = 5;
+            first.editBuffer.emit("cursor-changed");
+            second.editBuffer.emit("cursor-changed");
+            await Promise.resolve();
+            expect(cursor).toHaveBeenCalledTimes(1);
+            expect(cursor).toHaveReturnedWith(5);
+        } finally {
+            unsubscribe();
+            adapter.dispose();
+        }
+    });
+
+    it("does not attach a widget with a clipboard method inherited from its prototype", () => {
+        class Palette {
+            getClipboardText() { return "search"; }
+        }
+        const editor = Object.assign(new Palette(), fakeEditor());
+        Reflect.deleteProperty(editor, "getClipboardText");
+        Reflect.set(editor.extmarks, "getTypeId", () => null);
+        const adapter = mount(new FakeRenderer(editor));
+        try {
+            expect(adapter.prompt.ref()).toBeUndefined();
+            expect(editor.extmarks.registerType).not.toHaveBeenCalled();
+        } finally {
+            adapter.dispose();
+        }
+    });
+
     it("keeps the composer attached through a palette, then attaches to a different widget", async () => {
         const first = fakeEditor();
         const renderer = new FakeRenderer(first);
@@ -163,13 +262,34 @@ describe("OC2 composer adapter", () => {
 
     it("synthesizes a UTF-16 paste mask from a display-cell mark after CJK text", () => {
         const editor = fakeEditor("去 [Pasted ~1 lines] he go");
-        editor.getTextRange = (start, end) => editor.plainText.slice(Math.max(0, start - 1), end - 1);
+        editor.getTextRange = (start, end) => editor.plainText.slice(Math.max(0, start - 1), Math.max(0, end - 1));
         editor.extmarks.create({ start: 3, end: 20, typeId: 1, virtual: true });
         const adapter = mount(new FakeRenderer(editor));
         const { input, parts } = adapter.prompt.ref()!.current;
         expect(maskPastePlaceholders(input, parts)).toBe(`去 ${" ".repeat(17)} he go`);
         adapter.dispose();
     });
+
+    it.each([[0, 2, "He", "We"], [4, 6, "go", "do"]] as const)(
+        "edits [%i, %i) next to a prompt part without clearing host marks or replacing the buffer",
+        (start, end, expected, replacement) => {
+            const editor = Object.assign(fakeEditor("He◆ go"), { setText: vi.fn(), replaceText: vi.fn() });
+            const clear = vi.fn();
+            Object.assign(editor.extmarks, { clear });
+            const chip = editor.extmarks.create({ start: 2, end: 4, typeId: 1, virtual: true });
+            const adapter = mount(new FakeRenderer(editor));
+            try {
+                expect(adapter.prompt.ref()?.replaceRange(start, end, replacement, expected)).toBe(true);
+                expect(editor.plainText.slice(start, end)).toBe(replacement);
+                expect(editor.marks.get(chip)).toMatchObject({ start: 2, end: 4, typeId: 1 });
+                expect(editor.setText).not.toHaveBeenCalled();
+                expect(editor.replaceText).not.toHaveBeenCalled();
+                expect(clear).not.toHaveBeenCalled();
+            } finally {
+                adapter.dispose();
+            }
+        },
+    );
 
     it("isolates a listener error, then detaches without observing later edits", async () => {
         const editor = fakeEditor();

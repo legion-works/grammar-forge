@@ -6,6 +6,7 @@ interface SecretRange {
 
 // At equal offsets, use the shape with a `label` first.
 const secretShapes: ReadonlyArray<{ shape: string; pattern: RegExp; accept?: (value: string) => boolean }> = [
+    { shape: "bearer", pattern: /\bAuthorization[ \t]*:[ \t]*Bearer[ \t]+(?<value>[A-Za-z0-9._~+/-]+=*)/dgi },
     {
         shape: "bearer",
         pattern: /\bBearer[ \t]+(?<value>[A-Za-z0-9._~+/-]{16,}=*)/dg,
@@ -18,13 +19,13 @@ const secretShapes: ReadonlyArray<{ shape: string; pattern: RegExp; accept?: (va
     },
     {
         shape: "password",
+        pattern: /(?<![\w-])(?:--password(?:=|[ \t]+)|password[ \t]*[:=][ \t]*)(?<value>"(?:\\.|[^"\\\r\n])*"?|'[^'\r\n]*'?)/dgi,
+    },
+    {
+        shape: "password",
         pattern: /(?<![\w-])(?:--password(?:=|[ \t]+)|password=)(?<value>\S+)/dgi,
     },
     { shape: "url-password", pattern: /\b[a-z][a-z\d+.-]*:\/\/[^:/?#@\s]*:(?<value>[^/?#@\s]+)@/dgi },
-    {
-        shape: "pem",
-        pattern: /-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY)-----[ \t]*\r?\n[\s\S]*?^[ \t]*-----END \1-----[ \t]*(?=\r?$)/dgm,
-    },
     { shape: "stripe", pattern: /\b(?:(?:sk|rk)_(?:live|test)_|whsec_)[A-Za-z0-9]{16,}/dg },
     { shape: "provider", pattern: /\bsk-[A-Za-z0-9_-]{8,}/dg },
     { shape: "github", pattern: /\b(?:gh[opsu]_|github_pat_)[A-Za-z0-9_]{12,}/dg },
@@ -36,6 +37,16 @@ const secretShapes: ReadonlyArray<{ shape: string; pattern: RegExp; accept?: (va
 
 const uuidPattern = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const gitShaPattern = /^[a-f\d]{40}$/i;
+
+const pemOpen = /-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY)-----/g;
+const pemClosed = /-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY)-----[ \t]*\r?\n[\s\S]*?^[ \t]*-----END \1-----[ \t]*(?=\r?$)/gm;
+
+export function scanPrivateKeyBlocks(text: string): { ranges: SecretRange[]; unclosed: boolean } {
+    const ranges = [...text.matchAll(pemClosed)].map(({ index, 0: block }) => ({ start: index, end: index + block.length, shape: "pem" }));
+    const starts = new Set(ranges.map(({ start }) => start));
+    const unclosed = [...text.matchAll(pemOpen)].some(({ index }) => !starts.has(index));
+    return { ranges, unclosed };
+}
 
 function collectEntropyRanges(text: string, offset: number, matches: SecretRange[]): void {
     for (const match of text.matchAll(/[A-Za-z0-9+/_=-]{32,}/g)) {
@@ -58,8 +69,9 @@ function collectEntropyRanges(text: string, offset: number, matches: SecretRange
 }
 
 /** Replace secret-shaped text with spaces. Range limits are UTF-16 code units, [start, end). */
-export function maskSecretShapes(text: string): { text: string; ranges: ReadonlyArray<SecretRange> } {
-    const matches: SecretRange[] = [];
+export function maskSecretShapes(text: string, privateKeys = scanPrivateKeyBlocks(text)): { text: string; ranges: ReadonlyArray<SecretRange> } {
+    if (privateKeys.unclosed) return { text: " ".repeat(text.length), ranges: [{ start: 0, end: text.length, shape: "pem" }] };
+    const matches = [...privateKeys.ranges];
     const labels: Array<{ start: number; end: number }> = [];
     for (const { shape, pattern, accept } of secretShapes) {
         for (const match of text.matchAll(pattern)) {

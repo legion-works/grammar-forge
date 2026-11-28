@@ -1498,10 +1498,101 @@ describe("startOrchestrator", () => {
         stop();
     });
 
-    test.each(["secret", "paste part"])("runCheck masks a %s and drops overlapping suggestions at bridge byte offsets", async (kind) => {
-        const before = kind === "secret" ? "😀 漢字 password" + "=" : "😀 漢字 ";
-        const maskedValue = "秘密🔒";
-        const after = " We has an issue";
+    test.each([
+        ["clear", [{ id: 17, signal: "ignored" }, { id: 38, signal: "ignored" }]],
+        ["apply", [{ id: 17, signal: "accepted" }]],
+        ["applyAll", [{ id: 17, signal: "accepted" }, { id: 38, signal: "accepted" }]],
+        ["ignore", [{ id: 17, signal: "ignored" }]],
+        ["staleApply", []],
+        ["staleApplyAll", []],
+        ["swappedApplyAll", []],
+    ] as const)("sends the right correction signals when the user invokes %s", async (action, expected) => {
+        let text = "He go. We has it.";
+        let change = () => {};
+        let moveCursor = () => {};
+        const commands = new Map<string, () => unknown>();
+        const signals: Array<{ id: number; signal: string }> = [];
+        const ref = {
+            get text() { return text; },
+            get current() { return { input: text, parts: [] }; },
+            cursorOffset: 4,
+            extmarks: { registerType: () => 1, create: () => 1, getAllForTypeId: () => [], delete: () => true },
+            getTextRange: (start: number, end: number) => text.slice(start, end),
+            replaceRange(start: number, end: number, replacement: string) {
+                text = text.slice(0, start) + replacement + text.slice(end);
+            },
+            focus: () => undefined,
+        };
+        let activeRef = ref;
+        const api: TuiApi = {
+            prompt: {
+                ref: () => activeRef,
+                onChange: (callback) => { change = callback; return () => undefined; },
+                onCursorChange: (callback) => { moveCursor = callback; return () => undefined; },
+            },
+            keymap: { registerLayer(layer) {
+                for (const { name, run } of layer.commands ?? []) commands.set(name, run);
+                return () => undefined;
+            } },
+            ui: { toast: () => undefined },
+            theme: { syntax: () => ({ registerStyle: () => 1, getStyleId: () => 1 }) },
+            lifecycle: { onDispose: () => () => undefined },
+        };
+        vi.useFakeTimers();
+        const checked: string[] = [];
+        const stop = startOrchestrator(api, { realtimeDelayMs: 5 }, {
+            fetch: async (input, init) => {
+                if (new URL(input.toString()).pathname !== "/signal") return bridgeFixture(input, init);
+                signals.push(JSON.parse(String(init?.body)));
+                return new Response(null, { status: 204 });
+            },
+            correct: async ({ text: original }) => {
+                checked.push(original);
+                return { original, score: 90, suggestions: checked.length === 1 ? [
+                    { id: 17, span: { start: 3, end: 5 }, replacement: "goes", model: "harper" },
+                    { id: 38, span: { start: 10, end: 13 }, replacement: "have", model: "harper" },
+                ] : [] };
+            },
+        });
+        try {
+            await vi.advanceTimersByTimeAsync(5);
+            expect(signals).toEqual([]);
+            if (action === "clear") {
+                text = "";
+                change();
+                change();
+                await vi.advanceTimersByTimeAsync(0);
+            } else {
+                moveCursor();
+                if (action.startsWith("stale")) text = "We go. We has it.";
+                if (action === "swappedApplyAll") activeRef = Object.create(ref);
+                const before = text;
+                const run = commands.get(action.toLowerCase().endsWith("applyall") ? "grammarforge.applyAll"
+                    : action === "staleApply" ? "grammarforge.details.apply" : `grammarforge.details.${action}`);
+                expect(run).toBeDefined();
+                run?.();
+                await vi.advanceTimersByTimeAsync(1000);
+                if (expected.length === 0) {
+                    expect(text).toBe(before);
+                    expect(checked).toEqual(["He go. We has it.", text]);
+                }
+            }
+            expect(signals.sort((left, right) => left.id - right.id)).toEqual(expected);
+        } finally {
+            stop();
+            vi.useRealTimers();
+        }
+    });
+
+    test.each([
+        ["secret", "😀 漢字 password" + "=", "秘密🔒"],
+        ["paste part", "😀 漢字 ", "秘密🔒"],
+        ["lowercase bearer", "Authorization: bearer ", "xY123_+/-" + "abcdefgh="],
+        ["quoted password", "password" + "=", '"three demo words"'],
+        ["quoted CLI password", "--password" + " ", "'three demo words'"],
+        ["closed key block", "Key:\n", ["-----BEGIN", "PRIVATE KEY-----\nFAKE\n-----END", "PRIVATE KEY-----"].join(" ")],
+    ])("runCheck masks a %s and drops overlapping suggestions at bridge byte offsets", async (kind, before, maskedValue) => {
+        const after = "\nWe has an issue";
         const text = before + maskedValue + after;
         const masked = before + " ".repeat(maskedValue.length) + after;
         const maskedByteStart = Buffer.byteLength(before);
@@ -1518,7 +1609,7 @@ describe("startOrchestrator", () => {
         const replaceRange = vi.fn();
         const ref = {
             text,
-            current: { input: text, parts: kind === "secret" ? [] : [{
+            current: { input: text, parts: kind !== "paste part" ? [] : [{
                 type: "text",
                 source: { text: { start: before.length, end: before.length + maskedValue.length, value: maskedValue } },
             }] },
@@ -1557,6 +1648,43 @@ describe("startOrchestrator", () => {
             applyAll?.();
             expect(replaceRange).toHaveBeenCalledTimes(1);
             expect(replaceRange.mock.calls[0]?.[2]).toBe("have");
+        } finally {
+            stop();
+            vi.useRealTimers();
+        }
+    });
+
+    test.each(["incomplete private key", "host read failure"])("checks again after %s without sending the unsafe snapshot", async (scenario) => {
+        const opening = ["-----BEGIN", "PRIVATE KEY-----"].join(" ");
+        const closing = ["-----END", "PRIVATE KEY-----"].join(" ");
+        const partial = `Draft:\n${opening}\nFAKE`;
+        let text = partial;
+        const correct = vi.fn<NonNullable<OrchestratorDeps["correct"]>>(async ({ text }) => ({ original: text, score: 90, suggestions: [] }));
+        const ref = {
+            get text() { return text; },
+            get current() {
+                if (scenario === "host read failure" && text === partial) throw new Error("host read failed");
+                return { input: text, parts: [] };
+            },
+            extmarks: { registerType: () => 1, create: () => 1, getAllForTypeId: () => [], delete: () => true },
+        };
+        let change = () => {};
+        const api = {
+            prompt: { ref: () => ref, onChange: (callback: () => void) => { change = callback; return () => undefined; } },
+            keymap: { registerLayer: () => () => undefined },
+            ui: { toast: () => undefined },
+            theme: { syntax: () => ({ registerStyle: () => 1, getStyleId: () => 1 }) },
+            lifecycle: { onDispose: () => () => undefined },
+        } as unknown as TuiApi;
+        vi.useFakeTimers();
+        const stop = startOrchestrator(api, { realtimeDelayMs: 5 }, { correct });
+        try {
+            await vi.advanceTimersByTimeAsync(5);
+            expect(correct).not.toHaveBeenCalled();
+            text = `${partial}\n${closing}`;
+            change();
+            await vi.advanceTimersByTimeAsync(5);
+            expect(correct).toHaveBeenCalledExactlyOnceWith({ text: "Draft:\n" + " ".repeat(text.length - 7), source: "opencode" });
         } finally {
             stop();
             vi.useRealTimers();
