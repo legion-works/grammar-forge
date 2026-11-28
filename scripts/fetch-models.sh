@@ -25,6 +25,36 @@ GECTOR_REPO="https://huggingface.co/Meyssa/gector-large-2024/resolve/main"
 # exported graph is enough; no quantize step is performed here.
 MINILM_REPO="https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main"
 
+fetch_gector() {
+  mkdir -p "$GECTOR_DIR"
+
+  echo "==> GECToR model.onnx (~345 MB, INT8)"
+  if [ ! -f "$GECTOR_DIR/model.onnx" ]; then
+    curl -fL --retry 5 -C - -o "$GECTOR_DIR/model.onnx.partial" \
+      "$GECTOR_REPO/onnx/model_quantized.onnx"
+    mv "$GECTOR_DIR/model.onnx.partial" "$GECTOR_DIR/model.onnx"
+  fi
+
+  echo "==> GECToR support files"
+  for f in config.json tokenizer.json tokenizer_config.json vocab.json merges.txt special_tokens_map.json; do
+    if [ ! -f "$GECTOR_DIR/$f" ]; then
+      curl -fL --retry 5 -o "$GECTOR_DIR/$f" "$GECTOR_REPO/$f"
+    fi
+  done
+
+  echo "==> GECToR verb-form vocabulary"
+  if [ ! -f "$GECTOR_DIR/verb-form-vocab.txt" ]; then
+    curl -fL --retry 5 -o "$GECTOR_DIR/verb-form-vocab.txt" \
+      "https://raw.githubusercontent.com/grammarly/gector/master/data/verb-form-vocab.txt"
+  fi
+}
+
+case "${1:-}" in
+  --gector-only) fetch_gector; exit ;;
+  '') ;;
+  *) echo "Usage: $0 [--gector-only]" >&2; exit 2 ;;
+esac
+
 mkdir -p "$LLM_DIR" "$NATIVE_DIR" "$GECTOR_DIR" "$MINILM_DIR"
 
 echo "==> [1/7] Slow-path GGUF ($GGUF_FILE, ~4.2 GB)"
@@ -63,34 +93,8 @@ if objdump -h "$NATIVE_DIR/libtokenizers.a" | grep -E '\.llvm(bc|cmd)' >/dev/nul
   mv "$NATIVE_DIR/libtokenizers.a.partial" "$NATIVE_DIR/libtokenizers.a"
 fi
 
-echo "==> [3/7] GECToR model.onnx (~345 MB, INT8, resumable)"
-if [ -f "$GECTOR_DIR/model.onnx" ]; then
-  echo "    present, skipping (delete to re-fetch)"
-else
-  # Source path on HuggingFace is onnx/model_quantized.onnx; save as model.onnx.
-  curl -fL --retry 5 -C - -o "$GECTOR_DIR/model.onnx.partial" \
-    "$GECTOR_REPO/onnx/model_quantized.onnx"
-  mv "$GECTOR_DIR/model.onnx.partial" "$GECTOR_DIR/model.onnx"
-fi
-
-echo "==> [4/7] GECToR support files (tokenizer/config JSONs)"
-for f in config.json tokenizer.json tokenizer_config.json vocab.json merges.txt special_tokens_map.json; do
-  if [ -f "$GECTOR_DIR/$f" ]; then
-    echo "    $f — present, skipping"
-    continue
-  fi
-  echo "    $f"
-  curl -fL --retry 5 -o "$GECTOR_DIR/$f" "$GECTOR_REPO/$f"
-done
-
-echo "==> [5/7] verb-form vocabulary"
-# verb-form-vocab.txt is fetched from grammarly/gector — identical $TRANSFORM_VERB_* tags.
-if [ -f "$GECTOR_DIR/verb-form-vocab.txt" ]; then
-  echo "    present, skipping"
-else
-  curl -fL --retry 5 -o "$GECTOR_DIR/verb-form-vocab.txt" \
-    "https://raw.githubusercontent.com/grammarly/gector/master/data/verb-form-vocab.txt"
-fi
+echo "==> [3–5/7] GECToR assets"
+fetch_gector
 
 echo "==> [6/7] MiniLM model.onnx (~90 MB, FP32, resumable)"
 if [ -f "$MINILM_DIR/model.onnx" ]; then

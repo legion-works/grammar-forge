@@ -60,6 +60,17 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Fetch GECToR model for the Compose mount
+        run: scripts/fetch-models.sh --gector-only
+
+      - name: Test bridge image on the native runner
+        env:
+          IMAGE: ghcr.io/legion-works/grammar-forge-bridge@${{ steps.build.outputs.digest }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          docker pull --platform "$PLATFORM" "$IMAGE"
+          scripts/smoke-bridge-image.sh "$IMAGE"
+
       - name: Export digest
         run: |
           mkdir -p /tmp/digests
