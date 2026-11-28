@@ -58,10 +58,10 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     # to match the filename hugot + Go linker expect (libtokenizers.a).
     && cp /tmp/tokenizers/target/release/libtokenizers_ffi.a /out/libtokenizers.a
 
-FROM golang:1.26-bookworm AS bridge
+FROM golang:1.26.11-bookworm AS bridge
 WORKDIR /src
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        gcc libc6-dev curl ca-certificates \
+        binutils gcc libc6-dev curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 # Pull the freshly-built harper .so + header from the harper stage.
 COPY --from=harper /out/harper-native/ /src/native/
@@ -89,6 +89,9 @@ RUN cd /src/native \
          && curl -fsSL -o libtokenizers.a https://github.com/knights-analytics/hugot/releases/download/v0.7.5/libtokenizers.a \
          && rm -f libtokenizers-arm64.a; \
        fi
+# Go rejects embedded LLVM bitcode in CGo archives. The Rust archive also
+# contains native object code, which is sufficient for the CGo link.
+RUN objcopy --remove-section=.llvmbc --remove-section=.llvmcmd /src/native/libtokenizers.a
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
