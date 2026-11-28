@@ -11,8 +11,8 @@
 // want the debug path to throw into a render fn).
 //
 // The plugin runs on the TUI render thread. A synchronous append stops
-// rendering until the disk stall ends. We measured stalls of more than
-// 1 s on a QLC disk.
+// rendering until a disk stall ends, and a slow disk can stall for more
+// than 1 s.
 //
 // Thus lines go into a queue, and one asynchronous append at a time
 // writes them in order. If the process crashes, the file does not
@@ -22,7 +22,7 @@ import { createFileBackend } from "@/lib/debug-backends";
 // node: builtins resolve in Bun regardless of --conditions (the host
 // launches with --conditions=browser, under which globalThis.require is
 // undefined → the default createFileBackend append silently no-ops and
-// NO debug output is ever written). Import appendFileSync statically and
+// NO debug output is ever written). Import appendFile statically and
 // inject it so GF_TUI_DEBUG actually produces a log under the host runtime.
 import { appendFile } from "node:fs";
 
