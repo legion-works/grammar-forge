@@ -7,6 +7,7 @@ The correction core runs Harper and GECToR in process and caches sentence result
 **Key Characteristics:**
 - HTTP, gRPC, and storage adapters import core contracts from `internal/correction`. The core does not import the adapters.
 - GECToR can use iterative decoding (`GF_GECTOR_PASSES`, default 1, range 1–3). The LLM reviews the input text and can override fast-path edits. `/rephrase`, `/tone`, and `/complete` have no fast path.
+- The [fast-path-only configuration](README.md#cpu-only) uses Harper and GECToR on the CPU. It sets the escalation limits above the request size limit and sets the minimum confidence to 0. The loopback port has no listener.
 - The bridge checks each sentence and maps suggestion spans back to whole-text offsets. For multi-sentence text, `GF_LLM_SENTENCE_CONTEXT` adds the adjacent sentences as context.
 - The bridge repairs LLM text before it makes a diff. Without these repairs, the diff can put wanted and unwanted edits in the same suggestion. `/stats` reports counts by `NamedOverEditRule.ID`.
 - For N-best sampling, set `GF_LLM_NBEST` to 2 or more. Use a client that implements `NBestLLMClient`. The bridge repairs each candidate before a strict majority vote on its edits. `GF_LLM_NBEST_TEMPERATURE` sets the sampling temperature. `GF_LLM_NBEST_WIRE` selects the request strategy.
@@ -127,7 +128,7 @@ The correction core runs Harper and GECToR in process and caches sentence result
 - The OpenCode 2 plugin shows composer underlines and a suggestion footer. No host patch is necessary. Rephrase and ghost text are not available.
 - Location: `clients/opencode/`
 - Current entry: `src/oc2-entry.ts`. `src/oc2-setup.ts` connects the composer adapter, the host keymap, and `prompt.footer.status` to the orchestrator.
-- The host supplies OpenTUI and Solid. The build writes `dist/tui.ts` for the OpenCode 2 plugin loader.
+- The host supplies OpenTUI and Solid. The build writes `dist/tui.ts` for the OpenCode 2 plugin loader. The plugin sends bridge requests without a proxy.
 
 **Eval harness:**
 - The harness measures cold golden and clean-text results. It also runs CoNLL-14 (M²), BEA-19 (ERRANT), and JFLEG (GLEU). It includes MiniLM calibration, a Python and Go comparison, and the per-rule over-edit study.
@@ -297,7 +298,7 @@ The correction core runs Harper and GECToR in process and caches sentence result
 
 **OpenCode TUI plugin:**
 - Location: `clients/opencode/src/oc2-entry.ts`.
-- Run `pnpm build` from `clients/opencode`. OpenCode loads the plugin from `clients/opencode/dist`. The plugin has live tests on 2.3.2 and 2.4.2. Other versions show a warning.
+- Run `pnpm build` from `clients/opencode`. OpenCode loads the plugin from `clients/opencode/dist`. See the [plugin requirements](clients/opencode/README.md#install).
 - The setup probes the composer before it starts the orchestrator. It registers the suggestion footer and composer key bindings with the host.
 
 ## Error Handling
@@ -341,7 +342,7 @@ The correction core runs Harper and GECToR in process and caches sentence result
 - The default Compose service sets llama.cpp to release the model from memory after 300 seconds without requests. The bridge does not control that timer.
 
 **Storage:**
-- SQLite uses the pure-Go `modernc.org/sqlite` driver. `GF_DB_PATH` defaults to `/data/corrections.db`. The `edits` table stores one row per edit with `signal` and `signal_ts`. The store calculates signal rates from that table on request.
+- SQLite uses the pure-Go `modernc.org/sqlite` v1.63.0 driver. `GF_DB_PATH` defaults to `/data/corrections.db`. The `edits` table stores one row for each edit with `signal` and `signal_ts`. The store calculates signal rates from that table on request.
 - User dictionary: one word per line at `GF_HARPER_USER_DICT` (default `/data/user-dict.txt`).
 - Moby thesaurus: one-time load from `GF_THESAURUS_PATH`; in-memory frozen lookup map.
 - All persistence paths under `data/`, `models/`, `adapters/`, `ngrams/` are gitignored. `models/` + `ngrams/` never committed.

@@ -12,7 +12,7 @@ grammar-forge/
 ├── config/                 # server.properties + remote-rules.json
 ├── eval/                   # Python golden + CoNLL-14 + BEA-19 + JFLEG benchmark harness
 ├── tests/perf/             # Browser-side performance harness
-├── scripts/                # e2e.sh + fetch-models.sh
+├── scripts/                # e2e.sh + fetch-models.sh + smoke-bridge-image.sh
 ├── adapters/               # Phase-3 LoRA adapters (gitignored)
 ├── data/                   # corrections.db + user-dict.txt (gitignored, user text)
 ├── models/llm/             # LLM GGUF weights (gitignored)
@@ -104,6 +104,8 @@ grammar-forge/
 **`scripts/`:**
 - Purpose: Repo-root helper scripts.
 - `e2e.sh` checks the stack on a GPU host. `fetch-models.sh` puts GECToR and MiniLM assets in `bridge/models/` and LLM weights in `models/llm/`.
+- `fetch-models.sh --gector-only` downloads only the GECToR bundle. The full fetch removes LLVM bitcode sections from `libtokenizers.a` only if the archive contains them. Go 1.26.11 rejects these sections in CGo archives.
+- `smoke-bridge-image.sh` starts the bridge without an LLM. It checks `/health` and looks for a GECToR suggestion in the `/correct` response.
 
 **`.opencode/`:**
 - Purpose: Maintainer design docs, plans, skills, agents, notes. Gitignored — local to each maintainer checkout; never committed.
@@ -112,6 +114,7 @@ grammar-forge/
 **`.github/workflows/`:**
 - Purpose: CI configuration.
 - `ci.yml` runs gitleaks for all pull requests. It selects other checks by changed path and combines the results in `ci-complete`.
+- `release-artifacts.yml` runs the smoke test for each bridge image on its native runner. The workflow makes the multi-architecture manifest only after the two native runners report success.
 
 ## Key File Locations
 

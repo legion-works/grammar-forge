@@ -23,7 +23,10 @@ GrammarForge underlines issues in the OpenCode composer. It changes text only wh
 ```
 
 Use the directory path, not a file path. OpenCode loads `tui.ts` and supplies OpenTUI and Solid.
-The plugin has live tests on OpenCode 2.3.2 and 2.4.2. A host patch is not necessary. On a different version, the plugin shows one warning and continues. If the composer API changed, the plugin stops and shows the cause.
+
+Use Bun `1.4.3` or a subsequent version. The Bun version in OpenCode 2.4.2 is compatible. A host patch is not necessary.
+
+The plugin shows a warning on OpenCode versions without live tests. If the composer API changed, the plugin stops and shows the cause.
 
 ## Options
 
@@ -57,12 +60,13 @@ If a hotkey uses an OpenCode default key, GrammarForge uses its own default key.
 ## Safety checks
 
 - If the composer or its text changes after a check, GrammarForge does not apply the suggestions from that check. It starts a new check.
-- The plugin stops if it cannot use the composer API. It also stops if a proxy can send the request to the bridge.
-- Use Bun `1.4.3` or a subsequent version.
-- To bypass the proxy, add the bridge host to `NO_PROXY`. If the environment has `no_proxy`, add the host to `no_proxy`.
+- The plugin sends bridge requests without a proxy. It stops if the proxy settings apply to the bridge.
+- If the proxy settings apply to the bridge, add the bridge host to `NO_PROXY`. If the environment has `no_proxy`, add the host to `no_proxy`.
 - The plugin sends no text if a private key has no end marker. When you add the end marker, the plugin masks the key before it sends the text.
 - The plugin also masks compact paste marks and known secret patterns. It cannot find all secrets. OpenCode uses plain text for a small paste, and the plugin can check that text.
 
 ## Development
 
 Run `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` from `clients/opencode`.
+
+Set `GF_TUI_DEBUG=1` before you start OpenCode to enable the debug log. Set `GF_TUI_DEBUG_PATH` to change the log path. The default path is `/tmp/grammarforge-tui-debug.log`. The plugin writes the debug log asynchronously so disk writes do not stop the TUI.

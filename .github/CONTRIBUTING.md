@@ -4,9 +4,10 @@
 
 ### Bridge (Go)
 
-- **Go 1.26+** required.
+- Use the **Go 1.26.11** toolchain from `bridge/go.mod`.
 - Install the native libraries before you run `task bridge:build`. See `bridge/Dockerfile` for the Harper build.
 - Run `scripts/fetch-models.sh` for model and ONNX runtime assets. It does not build Harper.
+- If the bridge image has the native libraries, run `scripts/fetch-models.sh --gector-only` to get the GECToR assets.
 - CI builds without CGo do not include the fast-path correctors.
 
 ### Clients (TypeScript)

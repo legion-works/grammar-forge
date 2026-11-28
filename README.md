@@ -49,7 +49,7 @@ The bridge also has rephrase alternatives, offline synonyms (Moby Thesaurus), a 
 
 ## Quickstart
 
-Docker and an NVIDIA GPU are necessary for the default stack. See the CPU-only instructions for systems without a GPU.
+Docker and an NVIDIA GPU are necessary for the default stack. See [CPU-only](#cpu-only) to run with or without an LLM on a system without a GPU.
 
 ```bash
 # 0. Provision model assets (~4.2 GB GGUF, GECToR INT8 ONNX, MiniLM ONNX,
@@ -112,7 +112,52 @@ docker compose -f docker-compose.yml -f docker-compose.override.yml up -d
 
 To run without a GPU, use one of these options:
 
-**Option A: CPU llama.cpp.** Save this as `docker-compose.override.yml`. Use Docker Compose 2.24.4 or newer. The `!reset` tag removes the GPU reservation from the base file.
+**Option A: fast path only.** Harper and GECToR run on the CPU. No LLM or GPU is necessary.
+
+Download the GECToR bundle:
+
+```bash
+./scripts/fetch-models.sh --gector-only
+```
+
+Save this as `docker-compose.override.yml`:
+
+```yaml
+services:
+  llamacpp:
+    profiles: ["disabled"]
+  bridge:
+    environment:
+      GF_LLM_BASE_URL: "http://<loopback-address>:9/v1"
+      GF_LLM_RETRY_ENABLED: "false"
+      GF_ESCALATE_ON_FAST_EDIT: "false"
+      GF_ESCALATE_MIN_CONFIDENCE: "0"
+      GF_ESCALATE_MAX_SENTENCE_LEN: "1000000"
+      GF_ESCALATE_MIN_WORDS: "1000000"
+```
+
+Replace `<loopback-address>` with the IPv4 loopback address. Make sure no service listens on that port in the bridge container.
+Do not set `GF_REPHRASE_*`, `GF_TONE_*`, or `GF_COMPLETE_ENABLED`. Do not use a rephrase backend override or enable picky mode in a client.
+The bridge gives a connection error for `/rephrase` without a retry. The `/tone` and `/complete` routes stay off.
+
+If the default stack is active, stop it first. Do not use `--profile disabled` or set `COMPOSE_PROFILES=disabled`.
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.override.yml up -d bridge
+```
+
+The fast-path-only results use bridge image 0.2.2. The full pipeline results are from the July baseline with an LLM.
+
+| Metric | Fast path only | Full pipeline (July) |
+|---|---:|---:|
+| CoNLL-14 F0.5 | 58.98 | 60.53 |
+| BEA-2019 dev F0.5 | 45.21 | 42.29 |
+| JFLEG dev GLEU | 0.4091 | 0.4109 |
+| Clean-text false-positive rate | 20.0% (31/155) | 11.6% (18/155) |
+
+Correction quality on these tests is almost the same. The fast path suggests more edits to correct text. Its median latency was about 36 to 51 ms across the tests. On the clean-text and JFLEG tests, this was roughly one third of the July median latency. No GPU is necessary.
+
+**Option B: CPU llama.cpp.** Save this as `docker-compose.override.yml`. Use Docker Compose 2.24.4 or newer. The `!reset` tag removes the GPU reservation from the base file.
 
 ```yaml
 # docker-compose.override.yml
@@ -124,7 +169,7 @@ services:
 
 Start the stack with `docker compose -f docker-compose.yml -f docker-compose.override.yml up -d`.
 
-**Option B: a different OpenAI-compatible endpoint.** Use the host-backend override above. Set the URL, model name, and request format for your server.
+**Option C: a different OpenAI-compatible endpoint.** Use the host-backend override above. Set the URL, model name, and request format for your server.
 
 ### Ports
 
@@ -173,7 +218,7 @@ The ZIP contains the `grammarForge` directory.
 
 Install the dependencies in `clients/opencode`. Run `pnpm build` there. Use `clients/opencode/dist` as the plugin directory. See the [OpenCode installation instructions](clients/opencode/README.md).
 
-The plugin has live tests on OpenCode 2.3.2 and 2.4.2. Other versions show a warning. No host patch is necessary.
+See the [runtime requirements](clients/opencode/README.md#install). No host patch is necessary.
 
 ## Documentation
 
