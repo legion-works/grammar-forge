@@ -43,6 +43,57 @@ describe("debug log", () => {
         expect(secondWrite.indexOf("|second|")).toBeLessThan(secondWrite.indexOf("|third|"));
     });
 
+    it("recovers when the first append throws synchronously", async () => {
+        appendFile.mockImplementationOnce(() => { throw new Error("write failed"); });
+        const { logDebug } = await loadDebug();
+        expect(() => logDebug("discarded")).not.toThrow();
+        logDebug("recovered");
+        expect(appendFile).toHaveBeenCalledTimes(2);
+        expect(appendFile.mock.calls[1]?.[1]).toContain("|recovered|");
+        expect(appendFile.mock.calls[1]?.[1]).not.toContain("|discarded|");
+    });
+
+    it("contains a synchronous append failure while draining the queue", async () => {
+        const { logDebug } = await loadDebug();
+        logDebug("first");
+        logDebug("discarded");
+        appendFile.mockImplementationOnce(() => { throw new Error("write failed"); });
+        expect(appendFile.mock.calls[0]![3]).not.toThrow();
+        logDebug("recovered");
+        expect(appendFile).toHaveBeenCalledTimes(3);
+        expect(appendFile.mock.calls[2]?.[1]).toContain("|recovered|");
+        expect(appendFile.mock.calls[2]?.[1]).not.toContain("|discarded|");
+    });
+
+    it("limits waiting lines by UTF-8 bytes and resets the byte count on drain", async () => {
+        const { logDebug } = await loadDebug();
+        const payload = "é".repeat(300_000);
+        logDebug("first");
+        logDebug("kept", payload);
+        logDebug("overflow", payload);
+        logDebug("small");
+        expect(appendFile).toHaveBeenCalledTimes(1);
+        appendFile.mock.calls[0]![3]();
+        expect(appendFile).toHaveBeenCalledTimes(2);
+        const batch = appendFile.mock.calls[1]![1];
+        expect(batch).toContain("|kept|");
+        expect(batch).toContain("|small|");
+        expect(batch).not.toContain("|overflow|");
+        logDebug("next batch", payload);
+        appendFile.mock.calls[1]![3]();
+        expect(appendFile).toHaveBeenCalledTimes(3);
+        expect(appendFile.mock.calls[2]?.[1]).toContain("|next batch|");
+    });
+
+    it("drops an oversized line even when the queue is idle", async () => {
+        const { logDebug } = await loadDebug();
+        logDebug("oversized", "é".repeat(600_000));
+        expect(appendFile).not.toHaveBeenCalled();
+        logDebug("small");
+        expect(appendFile).toHaveBeenCalledOnce();
+        expect(appendFile.mock.calls[0]?.[1]).toContain("|small|");
+    });
+
     it("writes nothing when debug is off", async () => {
         vi.resetModules();
         vi.stubEnv("GF_TUI_DEBUG", "");

@@ -47,18 +47,27 @@ try {
 // The limit stops the queue from becoming too large while the disk
 // stalls. The log does not keep the lines above the limit.
 const QUEUE_LIMIT = 10_000;
+const QUEUE_BYTE_LIMIT = 1024 * 1024;
 let queue: string[] = [];
+let queuedBytes = 0;
 let writing = false;
 
 function flush(p: string): void {
-    if (writing || queue.length === 0) return;
-    writing = true;
-    const chunk = queue.join("");
-    queue = [];
-    appendFile(p, chunk, "utf8", () => {
-        writing = false;
-        flush(p);
-    });
+    while (!writing && queue.length > 0) {
+        const chunk = queue.join("");
+        queue = [];
+        queuedBytes = 0;
+        writing = true;
+        try {
+            appendFile(p, chunk, "utf8", () => {
+                writing = false;
+                flush(p);
+            });
+            return;
+        } catch {
+            writing = false;
+        }
+    }
 }
 
 const backend = createFileBackend({
@@ -67,7 +76,13 @@ const backend = createFileBackend({
     // Inject a working append — the default path uses globalThis.require,
     // which is undefined under the host's --conditions=browser launch.
     append: (p, line) => {
-        if (queue.length < QUEUE_LIMIT) queue.push(line);
+        if (queue.length < QUEUE_LIMIT) {
+            const lineBytes = Buffer.byteLength(line, "utf8");
+            if (lineBytes <= QUEUE_BYTE_LIMIT - queuedBytes) {
+                queue.push(line);
+                queuedBytes += lineBytes;
+            }
+        }
         flush(p);
     },
 });
