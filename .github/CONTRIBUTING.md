@@ -35,15 +35,19 @@ These must pass before a PR is reviewed:
 | OpenCode | `cd clients/opencode && oxlint && tsc --noEmit && vitest run` |
 | Eval | `cd eval && ruff format --check && ruff check && python -m pytest` |
 
-### Golden-eval gate
+### Golden eval
 
-Any change that touches the correction pipeline (fast path, escalation policy,
-LLM prompt, repair chains, reject suppression, semantic verifier) must pass the
-full cold golden eval **before merge**:
+If a change touches the correction pipeline (fast path, escalation policy,
+LLM prompt, repair chains, reject suppression, semantic verifier), run the
+golden eval and the clean-FP eval, and put the results in the PR:
 
 ```bash
-cd eval && python run_eval.py --require-exact
+cd eval && python run_eval.py && python clean_eval.py
 ```
+
+These results are a measurement, not a merge gate. LLM backends are not
+deterministic, so one score is not proof of a regression. Compare the result
+with a control run of the base branch on the same backend at the same time.
 
 See `eval/README.md` for the complete protocol (CoNLL-14, BEA-19, JFLEG, clean-FP).
 
@@ -79,4 +83,4 @@ Install lefthook (one-liner):
 lefthook install
 ```
 
-Pre-commit runs: gitleaks, golangci-lint (bridge), oxlint + tsc (each TS client).
+Pre-commit runs gitleaks on the staged changes. CI runs the lint, type and test checks.

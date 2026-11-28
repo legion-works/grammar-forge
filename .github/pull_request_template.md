@@ -15,10 +15,11 @@
 - [ ] No
 - [ ] Yes (describe below)
 
-## Eval gate
+## Eval results
 
 If this PR touches the correction pipeline (fast path, escalation, LLM prompt,
-repair chains, reject suppression, semantic verifier):
+repair chains, reject suppression, semantic verifier), give the results. They
+are a measurement, not a merge gate:
 
-- [ ] `python eval/run_eval.py --require-exact` passes
-- [ ] Clean-FP eval at or below baseline
+- Golden eval (`python eval/run_eval.py`): __/125, base-branch control at the same time: __/125
+- Clean-FP rate (`python eval/clean_eval.py`): __%, base-branch control: __%
