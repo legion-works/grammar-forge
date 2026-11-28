@@ -1603,7 +1603,7 @@ describe('Feature 2: split rephrase/synonyms control (vencord parity)', () => {
         const composer = await mountComposer('hello world')
         const bottom = window.innerHeight
         const composerTop = bottom - 68
-        const selection = new DOMRect(80, bottom - 28, 50, 18)
+        const selection = new DOMRect(80, bottom - 58, 50, 18)
         const toolbarTop = composerTop - 56
         vi.spyOn(composer, 'getBoundingClientRect').mockReturnValue(
             new DOMRect(0, composerTop, 800, 68),
@@ -1617,6 +1617,7 @@ describe('Feature 2: split rephrase/synonyms control (vencord parity)', () => {
 
         const root = document.querySelector('[data-grammarforge-overlay]')?.shadowRoot
         const control = root?.querySelector<HTMLElement>('.gf-rephrase-btn')
+        expect(control?.style.top).toBe('auto')
         expect(bottom - Number.parseFloat(control?.style.bottom ?? '')).toBe(toolbarTop - 6)
         const synonymsButton = control?.querySelector<HTMLButtonElement>(
             '.gf-rephrase-btn__synonyms',
@@ -1627,6 +1628,55 @@ describe('Feature 2: split rephrase/synonyms control (vencord parity)', () => {
 
         const popover = root?.querySelector<HTMLElement>('.gf-syn')
         expect(Number.parseFloat(popover?.style.top ?? '') + 140).toBe(toolbarTop - 14)
+    })
+
+    it('places the correction card above the composer toolbar band after a highlight click', async () => {
+        correctStreamMock.mockResolvedValueOnce({
+            original: 'teh quick fox',
+            suggestions: [
+                {
+                    span: { start: 0, end: 3 },
+                    replacement: 'the',
+                    model: 'harper',
+                    category: 'spelling',
+                },
+            ],
+            score: 60,
+        })
+        api = startOrchestrator(
+            () => cfg,
+            () => {},
+        )
+        const composer = await mountComposer('teh quick fox')
+        const bottom = window.innerHeight
+        const composerTop = bottom - 120
+        const highlight = new DOMRect(80, bottom - 68, 50, 18)
+        vi.spyOn(composer, 'getBoundingClientRect').mockReturnValue(
+            new DOMRect(0, composerTop, 800, 120),
+        )
+        Range.prototype.getClientRects = () => [highlight] as unknown as DOMRectList
+        composer.dispatchEvent(
+            new InputEvent('beforeinput', {
+                inputType: 'insertText',
+                bubbles: true,
+                cancelable: true,
+                data: 'h',
+            }),
+        )
+
+        const root = document.querySelector('[data-grammarforge-overlay]')?.shadowRoot
+        await vi.waitFor(() => expect(root?.querySelector('.gf-u')).toBeInstanceOf(HTMLElement))
+        composer.dispatchEvent(
+            new MouseEvent('click', {
+                bubbles: true,
+                clientX: highlight.x + 1,
+                clientY: highlight.y + 1,
+            }),
+        )
+
+        const card = root?.querySelector<HTMLElement>('.gf-card')
+        expect(card?.style.top).toBe('auto')
+        expect(bottom - Number.parseFloat(card?.style.bottom ?? '')).toBe(composerTop - 56 - 8)
     })
 
     it('a dblclick no longer auto-opens the synonyms popover (Feature 2c)', async () => {

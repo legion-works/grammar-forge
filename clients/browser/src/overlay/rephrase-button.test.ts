@@ -162,6 +162,37 @@ describe('showRephraseButton (split control: Rephrase + Synonyms)', () => {
             expect(root.querySelector<HTMLElement>('.gf-rephrase-btn')?.style.top).toBe('106px')
         })
 
+        it('stays below when the mounted control fits but its fallback height would not', () => {
+            const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(
+                function (this: HTMLElement) {
+                    return this.isConnected && this.classList.contains('gf-rephrase-btn') ? 29 : 0
+                },
+            )
+            try {
+                const root = mkRoot()
+                showRephraseButton(root, {
+                    anchorRect: new DOMRect(100, 300, 80, 20),
+                    clearRect: new DOMRect(80, 28, 600, 704),
+                    onClick: vi.fn<() => void>(),
+                })
+                const control = root.querySelector<HTMLElement>('.gf-rephrase-btn')
+                expect(control?.style.top).toBe('738px')
+                expect(control?.style.bottom).toBe('auto')
+            } finally {
+                height.mockRestore()
+            }
+        })
+
+        it('clamps to the bottom gutter when neither side fits and below has more room', () => {
+            const root = mkRoot()
+            showRephraseButton(root, {
+                anchorRect: new DOMRect(100, 300, 80, 20),
+                clearRect: new DOMRect(80, 14, 600, 736),
+                onClick: vi.fn<() => void>(),
+            })
+            expect(root.querySelector<HTMLElement>('.gf-rephrase-btn')?.style.top).toBe('728px')
+        })
+
         it('omitting clearRect positions exactly as before (back-compat — browser client passes none)', () => {
             const anchor = new DOMRect(100, 80, 80, 20)
             const root = mkRoot()

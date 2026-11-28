@@ -271,6 +271,7 @@ import {
     type OutsideDismissHandle,
 } from '@/overlay/dismiss'
 import { debugLog } from '@/lib/debug-log'
+import { positionClearRectSurface } from '@/overlay/clear-rect-placement'
 
 export function showSynonyms(root: ShadowRoot, options: SynonymsOptions): SynonymsHandle {
     destroyExisting(root)
@@ -415,21 +416,29 @@ function positionPopover(pop: HTMLElement, anchor: DOMRect, view: Window, clear?
     const vw = view.innerWidth
     const vh = view.innerHeight
     const width = pop.offsetWidth || POPOVER_WIDTH
-    const height = pop.offsetHeight || POPOVER_HEIGHT_FALLBACK
     // Default: popover sits BELOW the word, centered on the word's
     // horizontal mid-point. Flip above if no room below.
     let left = anchor.left + anchor.width / 2 - width / 2
     if (left < VIEWPORT_GUTTER) left = VIEWPORT_GUTTER
     if (left + width > vw - VIEWPORT_GUTTER) left = vw - width - VIEWPORT_GUTTER
-    // Below-placement clears the BOTTOM of the clear rect (host chrome)
-    // when supplied; flip-above clears its TOP. The word rect alone is
-    // not enough: in Discord the word sits inside the composer, so a
-    // popover that clears the word still overlaps the composer chrome.
-    const belowEdge = clear ? Math.max(anchor.bottom, clear.bottom) : anchor.bottom
-    const aboveEdge = clear ? Math.min(anchor.top, clear.top) : anchor.top
-    let top = belowEdge + POPOVER_GAP_BELOW
-    if (top + height > vh - VIEWPORT_GUTTER) top = aboveEdge - height - POPOVER_GAP_ABOVE
-    if (top < VIEWPORT_GUTTER) top = VIEWPORT_GUTTER
+    let height: number
+    let top: number
+    if (clear) {
+        const placement = positionClearRectSurface(pop, anchor, clear, vh, {
+            fallbackHeight: POPOVER_HEIGHT_FALLBACK,
+            gapAbove: POPOVER_GAP_ABOVE,
+            gapBelow: POPOVER_GAP_BELOW,
+            gutter: VIEWPORT_GUTTER,
+            aboveInset: 'top',
+        })
+        height = placement.height
+        top = placement.top
+    } else {
+        height = pop.offsetHeight || POPOVER_HEIGHT_FALLBACK
+        top = anchor.bottom + POPOVER_GAP_BELOW
+        if (top + height > vh - VIEWPORT_GUTTER) top = anchor.top - height - POPOVER_GAP_ABOVE
+        if (top < VIEWPORT_GUTTER) top = VIEWPORT_GUTTER
+    }
     debugLog('synonyms', 'position', {
         offsetHeight: pop.offsetHeight,
         usedHeight: height,
@@ -439,7 +448,7 @@ function positionPopover(pop: HTMLElement, anchor: DOMRect, view: Window, clear?
         left,
     })
     pop.style.left = `${String(left)}px`
-    pop.style.top = `${String(top)}px`
+    if (!clear) pop.style.top = `${String(top)}px`
 }
 
 function el(parent: Node, tag: string, className?: string): HTMLElement {

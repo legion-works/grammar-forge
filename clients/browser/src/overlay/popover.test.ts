@@ -217,6 +217,56 @@ describe('showPopover (W1-3: correction card)', () => {
         expect(card?.style.bottom).toBe('328px')
     })
 
+    it('flips above when the mounted card is taller than the room below', () => {
+        const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(
+            function (this: HTMLElement) {
+                return this.isConnected && this.querySelector('.gf-card__msg') ? 260 : 0
+            },
+        )
+        try {
+            showPopover(
+                root,
+                mkOptions({
+                    anchorRect: new DOMRect(100, 350, 80, 20),
+                    clearRect: new DOMRect(80, 330, 600, 210),
+                }),
+            )
+            const card = root.querySelector<HTMLElement>('.gf-card')
+            expect(card?.style.top).toBe('auto')
+            expect(card?.style.bottom).toBe('446px')
+        } finally {
+            height.mockRestore()
+        }
+    })
+
+    it('clamps to the top gutter when neither side fits and above has more room', () => {
+        showPopover(
+            root,
+            mkOptions({
+                anchorRect: new DOMRect(100, 350, 80, 20),
+                clearRect: new DOMRect(80, 180, 600, 470),
+            }),
+        )
+        const card = root.querySelector<HTMLElement>('.gf-card')
+        expect(card?.style.bottom).toBe('538px')
+    })
+
+    it('lets a card taller than the viewport scroll between the gutters', () => {
+        const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(800)
+        try {
+            showPopover(
+                root,
+                mkOptions({ clearRect: new DOMRect(80, 0, 600, 768) }),
+            )
+            const card = root.querySelector<HTMLElement>('.gf-card')
+            expect(card?.style.top).toBe('10px')
+            expect(card?.style.maxHeight).toBe('748px')
+            expect(card?.style.overflowY).toBe('auto')
+        } finally {
+            height.mockRestore()
+        }
+    })
+
     it('clamps horizontally to the viewport gutter when the anchor is near the right edge', () => {
         // anchor.left=900; left + PANEL_WIDTH(300) = 1200 > vw(1024) → clamp
         // to vw - PANEL_WIDTH - VIEWPORT_GUTTER = 1024 - 300 - 10 = 714.

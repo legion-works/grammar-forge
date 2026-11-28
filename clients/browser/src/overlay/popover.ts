@@ -10,6 +10,7 @@
 // on document and inspects composedPath() (shadow-DOM aware). The previous
 // card is always torn down before a new one mounts.
 import { CATEGORY_META } from '@/api/category'
+import { positionClearRectSurface } from '@/overlay/clear-rect-placement'
 import { installOutsideDismiss, type OutsideDismissHandle } from '@/overlay/dismiss'
 import { diffInnerHTML } from '@/overlay/diff-view'
 import {
@@ -24,6 +25,7 @@ import type { BridgeSuggestion, Category } from '@/api/types'
 const PANEL_HEIGHT_ESTIMATE = 220
 const PANEL_WIDTH = 300
 const VIEWPORT_GUTTER = 10
+const ANCHOR_GAP = 8
 
 export interface PopoverOptions {
     /** Viewport rect of the highlight the card is anchored to. Measure
@@ -175,7 +177,7 @@ export function showPopover(root: ShadowRoot, options: PopoverOptions): PopoverH
         panel.setAttribute('popover', 'manual')
     }
 
-    positionPanel(panel, options.anchorRect, view, options.clearRect)
+    positionPanel(panel, options.anchorRect, view)
 
     const meta = CATEGORY_META[options.category]
     panel.innerHTML = renderInnerHTML(meta.label, meta.badge, options)
@@ -239,6 +241,16 @@ export function showPopover(root: ShadowRoot, options: PopoverOptions): PopoverH
         }
     }
 
+    if (options.clearRect) {
+        positionClearRectSurface(panel, options.anchorRect, options.clearRect, view.innerHeight, {
+            fallbackHeight: PANEL_HEIGHT_ESTIMATE,
+            gapAbove: ANCHOR_GAP,
+            gapBelow: ANCHOR_GAP,
+            gutter: VIEWPORT_GUTTER,
+            aboveInset: 'bottom',
+        })
+    }
+
     // Move focus to the primary action so keyboard users can apply with Enter
     // / Space without tabbing in from the field.
     panel.querySelector<HTMLButtonElement>('.gf-btn-primary')?.focus()
@@ -286,11 +298,10 @@ export function showPopover(root: ShadowRoot, options: PopoverOptions): PopoverH
     return handle
 }
 
-function positionPanel(panel: HTMLElement, anchor: DOMRect, view: Window, clear?: DOMRect): void {
+function positionPanel(panel: HTMLElement, anchor: DOMRect, view: Window): void {
     const vw = view.innerWidth
     const vh = view.innerHeight
-    const belowEdge = clear ? Math.max(anchor.bottom, clear.bottom) : anchor.bottom
-    const spaceBelow = vh - belowEdge
+    const spaceBelow = vh - anchor.bottom
     const showAbove = spaceBelow < PANEL_HEIGHT_ESTIMATE
     let left = anchor.left
     if (left + PANEL_WIDTH > vw)
@@ -298,11 +309,10 @@ function positionPanel(panel: HTMLElement, anchor: DOMRect, view: Window, clear?
     if (left < VIEWPORT_GUTTER) left = VIEWPORT_GUTTER
     panel.style.left = `${left}px`
     if (showAbove) {
-        const aboveEdge = clear ? Math.min(anchor.top, clear.top) : anchor.top
-        panel.style.bottom = `${vh - aboveEdge + 8}px`
+        panel.style.bottom = `${vh - anchor.top + ANCHOR_GAP}px`
         panel.style.top = 'auto'
     } else {
-        panel.style.top = `${belowEdge + 8}px`
+        panel.style.top = `${anchor.bottom + ANCHOR_GAP}px`
         panel.style.bottom = 'auto'
     }
 }

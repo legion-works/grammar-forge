@@ -536,6 +536,22 @@ describe('showSynonyms (DOM mount)', () => {
         expect(top).toBeGreaterThanOrEqual(100 + POPOVER_GAP_BELOW)
     })
 
+    it('clamps to the bottom gutter when neither side fits and below has more room', () => {
+        const root = mkRoot()
+        const handle = showSynonyms(
+            root,
+            mkOptions({
+                anchorRect: new DOMRect(80, 500, 50, 18),
+                clearRect: new DOMRect(0, 50, 800, 630),
+            }),
+        )
+        try {
+            expect(root.querySelector<HTMLElement>('.gf-syn')?.style.top).toBe('620px')
+        } finally {
+            handle.destroy()
+        }
+    })
+
     it('keeps composer clearance when the measured height makes the popover flip', async () => {
         const root = mkRoot()
         const handle = showSynonyms(

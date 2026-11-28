@@ -13,6 +13,8 @@
 // auto-open trigger is REMOVED (Feature 2c) — Synonyms is now reached only
 // via this control's secondary segment, gated on the selection being a
 // single "clean" word (@/overlay/synonyms's `isSingleCleanWordSelection`).
+import { positionClearRectSurface } from '@/overlay/clear-rect-placement'
+
 const REPHRASE_BUTTON_WIDTH_FALLBACK = 168
 const REPHRASE_BUTTON_HEIGHT_FALLBACK = 32
 const VIEWPORT_GUTTER = 8
@@ -119,8 +121,17 @@ export function showRephraseButton(
     }
     container.appendChild(synonyms)
 
-    positionRephraseButton(container, options.anchorRect, view, options.clearRect)
+    positionRephraseButton(container, options.anchorRect, view)
     root.appendChild(container)
+    if (options.clearRect) {
+        positionClearRectSurface(container, options.anchorRect, options.clearRect, view.innerHeight, {
+            fallbackHeight: REPHRASE_BUTTON_HEIGHT_FALLBACK,
+            gapAbove: ANCHOR_GAP,
+            gapBelow: ANCHOR_GAP,
+            gutter: VIEWPORT_GUTTER,
+            aboveInset: 'bottom',
+        })
+    }
 
     return {
         hide: () => {
@@ -136,22 +147,11 @@ export function dismissRephraseButtonsIn(root: ShadowRoot): void {
     root.querySelectorAll('.gf-rephrase-btn').forEach((el) => el.remove())
 }
 
-function positionRephraseButton(
-    container: HTMLElement,
-    anchor: DOMRect,
-    view: Window,
-    clear?: DOMRect,
-): void {
+function positionRephraseButton(container: HTMLElement, anchor: DOMRect, view: Window): void {
     const vw = view.innerWidth
     const vh = view.innerHeight
     const width = container.offsetWidth || REPHRASE_BUTTON_WIDTH_FALLBACK
-    // Default anchor: just below-left of the selection. Flip above if there
-    // is no room below (mirrors tooltip's showAbove heuristic). Measure the
-    // room below from the edge that the control actually uses. With `clear`,
-    // that edge can be lower than the selection, and the control then goes
-    // off-screen.
-    const belowEdge = clear ? Math.max(anchor.bottom, clear.bottom) : anchor.bottom
-    const spaceBelow = vh - belowEdge
+    const spaceBelow = vh - anchor.bottom
     const showAbove = spaceBelow < REPHRASE_BUTTON_HEIGHT_FALLBACK + ANCHOR_GAP
     let left = anchor.left
     if (left + width > vw - VIEWPORT_GUTTER) {
@@ -159,18 +159,11 @@ function positionRephraseButton(
     }
     if (left < VIEWPORT_GUTTER) left = VIEWPORT_GUTTER
     container.style.left = `${left}px`
-    // Placement audit: when `clear` (host chrome, e.g. Discord's composer +
-    // its floating selection-formatting toolbar) is supplied, widen the
-    // edge the control clears past just the selection — mirrors
-    // synonyms.ts's positionPopover. The selection alone is not enough in
-    // Discord: the selection sits INSIDE the composer, so clearing only the
-    // selection still let the control overlap the composer chrome.
     if (showAbove) {
-        const aboveEdge = clear ? Math.min(anchor.top, clear.top) : anchor.top
-        container.style.bottom = `${vh - aboveEdge + ANCHOR_GAP}px`
+        container.style.bottom = `${vh - anchor.top + ANCHOR_GAP}px`
         container.style.top = 'auto'
     } else {
-        container.style.top = `${belowEdge + ANCHOR_GAP}px`
+        container.style.top = `${anchor.bottom + ANCHOR_GAP}px`
         container.style.bottom = 'auto'
     }
 }
