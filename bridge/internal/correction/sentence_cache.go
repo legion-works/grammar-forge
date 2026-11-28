@@ -16,7 +16,7 @@ import (
 // TTL/invalidation machinery. A clean sentence caches an empty slice — the
 // dominant steady-state hit while typing.
 type sentenceCache struct {
-	lru *lru.Cache[string, []Suggestion]
+	lru *lru.Cache[string, correctionCandidates]
 	// hits/misses are atomic counters surfaced via Stats() for the /stats
 	// cache_metrics block (see CacheMetrics in service.go). Plain uint64
 	// fields incremented with sync/atomic rather than a mutex: get() is on
@@ -31,7 +31,7 @@ func newSentenceCache(size int) *sentenceCache {
 	if size <= 0 {
 		return nil
 	}
-	c, err := lru.New[string, []Suggestion](size)
+	c, err := lru.New[string, correctionCandidates](size)
 	if err != nil {
 		return nil
 	}
@@ -68,28 +68,24 @@ func sentenceCacheKey(baseModel, system, sentence, context string, picky bool) s
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func (c *sentenceCache) get(key string) ([]Suggestion, bool) {
+func (c *sentenceCache) get(key string) (correctionCandidates, bool) {
 	if c == nil {
-		return nil, false
+		return correctionCandidates{}, false
 	}
 	v, ok := c.lru.Get(key)
 	if !ok {
 		atomic.AddUint64(&c.misses, 1)
-		return nil, false
+		return correctionCandidates{}, false
 	}
 	atomic.AddUint64(&c.hits, 1)
-	out := make([]Suggestion, len(v))
-	copy(out, v) // shallow copy: Replacements backing arrays are read-only
-	return out, true
+	return v.clone(), true
 }
 
-func (c *sentenceCache) add(key string, sugs []Suggestion) {
+func (c *sentenceCache) add(key string, candidates correctionCandidates) {
 	if c == nil {
 		return
 	}
-	stored := make([]Suggestion, len(sugs))
-	copy(stored, sugs)
-	c.lru.Add(key, stored)
+	c.lru.Add(key, candidates.clone())
 }
 
 // stats reports the cumulative hit/miss counts (nil-safe: a disabled cache

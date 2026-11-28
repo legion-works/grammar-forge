@@ -214,6 +214,7 @@ func main() {
 	// GF_CAPITALIZATION_FIX=false disables.
 	svc.SetCapitalizationFix(cfg.CapitalizationFixEnabled)
 	svc.SetFastPathChatFilters(cfg.FastPathChatFilters)
+	svc.SetFastPathPairedCapitalization(cfg.FastPathPairedCapitalization, cfg.FastPathPairedCapitalizationMinConfidence)
 	// Merge-not-replace escalation composition (experimental spike; default
 	// "" keeps the measured replace semantics). See correction.MergeFastEdits*.
 	if cfg.MergeFastEditsMode != "" {

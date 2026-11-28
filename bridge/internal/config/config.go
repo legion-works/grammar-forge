@@ -221,8 +221,10 @@ type Config struct {
 	// positions. Proper nouns (taipei→Taipei), "i"→"I", and true
 	// sentence-start capitalizations are always preserved. Default true;
 	// opt out with GF_CAPITALIZATION_FIX=false.
-	CapitalizationFixEnabled bool
-	FastPathChatFilters      bool
+	CapitalizationFixEnabled                  bool
+	FastPathChatFilters                       bool
+	FastPathPairedCapitalization              bool
+	FastPathPairedCapitalizationMinConfidence float64
 
 	// Phase-2 P4 prompt-cache personalisation. On by default. The cache is
 	// TTL-bounded (no background goroutine) and the snapshot is read
@@ -412,6 +414,11 @@ func Load(getenv Getenv) Config {
 		}
 		return def
 	}
+	const pairedCapitalizationDefaultConfidence = 0.85
+	pairedCapitalizationConfidence := getFloat("GF_FASTPATH_PAIRED_CAPITALIZATION_MIN_CONFIDENCE", pairedCapitalizationDefaultConfidence)
+	if !(pairedCapitalizationConfidence >= 0 && pairedCapitalizationConfidence <= 1) {
+		pairedCapitalizationConfidence = pairedCapitalizationDefaultConfidence
+	}
 	getInt := func(k string, def int) int {
 		if v, ok := getenv(k); ok {
 			if n, err := strconv.Atoi(v); err == nil {
@@ -476,29 +483,31 @@ func Load(getenv Getenv) Config {
 		CompleteTemperature: getFloat("GF_COMPLETE_TEMPERATURE", 0.4),
 		ToneCacheSize:       getInt("GF_TONE_CACHE_SIZE", 512),
 
-		GECToRModelDir:            get("GF_GECTOR_MODEL_DIR", "/models/gector"),
-		GECToRPasses:              clampGECToRPasses(getInt("GF_GECTOR_PASSES", 1)),
-		HarperEnabled:             getBool("GF_HARPER_ENABLED", true),
-		HarperMarkdown:            getBool("GF_HARPER_MARKDOWN", true),
-		HarperIgnoreLinkTitle:     getBool("GF_HARPER_IGNORE_LINK_TITLE", false),
-		HarperDialect:             get("GF_HARPER_DIALECT", "american"),
-		HarperDisabledRules:       getCSV("GF_HARPER_DISABLED_RULES"),
-		HarperEnabledRules:        getCSV("GF_HARPER_ENABLED_RULES"),
-		HarperMaxInputLen:         getInt("GF_HARPER_MAX_INPUT_LEN", 0),
-		HarperUserDictPath:        get("GF_HARPER_USER_DICT", "/data/user-dict.txt"),
-		EscalateMinConfidence:     getFloat("GF_ESCALATE_MIN_CONFIDENCE", 0.7),
-		EscalateMaxSentenceLen:    getInt("GF_ESCALATE_MAX_SENTENCE_LEN", 200),
-		EscalateMinWords:          getInt("GF_ESCALATE_MIN_WORDS", 3),
-		EscalateOnFastEdit:        getBool("GF_ESCALATE_ON_FAST_EDIT", true),
-		SkipLLMForSpellingOnly:    getBool("GF_SKIP_LLM_FOR_SPELLING_ONLY", false),
-		MergeFastEditsMode:        get("GF_MERGE_FAST_EDITS", ""),
-		OverEditFilterEnabled:     getBool("GF_OVEREDIT_FILTER", true),
-		ArticleFixEnabled:         getBool("GF_ARTICLE_FIX", true),
-		IrregularPluralFixEnabled: getBool("GF_IRREGULAR_PLURAL_FIX", true),
-		CapitalizationFixEnabled:  getBool("GF_CAPITALIZATION_FIX", true),
-		FastPathChatFilters:       getBool("GF_FASTPATH_CHAT_FILTERS", false),
-		FastHintsEnabled:          getBool("GF_FAST_HINTS", false),
-		LLMSentenceContext:        getBool("GF_LLM_SENTENCE_CONTEXT", false),
+		GECToRModelDir:                            get("GF_GECTOR_MODEL_DIR", "/models/gector"),
+		GECToRPasses:                              clampGECToRPasses(getInt("GF_GECTOR_PASSES", 1)),
+		HarperEnabled:                             getBool("GF_HARPER_ENABLED", true),
+		HarperMarkdown:                            getBool("GF_HARPER_MARKDOWN", true),
+		HarperIgnoreLinkTitle:                     getBool("GF_HARPER_IGNORE_LINK_TITLE", false),
+		HarperDialect:                             get("GF_HARPER_DIALECT", "american"),
+		HarperDisabledRules:                       getCSV("GF_HARPER_DISABLED_RULES"),
+		HarperEnabledRules:                        getCSV("GF_HARPER_ENABLED_RULES"),
+		HarperMaxInputLen:                         getInt("GF_HARPER_MAX_INPUT_LEN", 0),
+		HarperUserDictPath:                        get("GF_HARPER_USER_DICT", "/data/user-dict.txt"),
+		EscalateMinConfidence:                     getFloat("GF_ESCALATE_MIN_CONFIDENCE", 0.7),
+		EscalateMaxSentenceLen:                    getInt("GF_ESCALATE_MAX_SENTENCE_LEN", 200),
+		EscalateMinWords:                          getInt("GF_ESCALATE_MIN_WORDS", 3),
+		EscalateOnFastEdit:                        getBool("GF_ESCALATE_ON_FAST_EDIT", true),
+		SkipLLMForSpellingOnly:                    getBool("GF_SKIP_LLM_FOR_SPELLING_ONLY", false),
+		MergeFastEditsMode:                        get("GF_MERGE_FAST_EDITS", ""),
+		OverEditFilterEnabled:                     getBool("GF_OVEREDIT_FILTER", true),
+		ArticleFixEnabled:                         getBool("GF_ARTICLE_FIX", true),
+		IrregularPluralFixEnabled:                 getBool("GF_IRREGULAR_PLURAL_FIX", true),
+		CapitalizationFixEnabled:                  getBool("GF_CAPITALIZATION_FIX", true),
+		FastPathChatFilters:                       getBool("GF_FASTPATH_CHAT_FILTERS", false),
+		FastPathPairedCapitalization:              getBool("GF_FASTPATH_PAIRED_CAPITALIZATION", false),
+		FastPathPairedCapitalizationMinConfidence: pairedCapitalizationConfidence,
+		FastHintsEnabled:                          getBool("GF_FAST_HINTS", false),
+		LLMSentenceContext:                        getBool("GF_LLM_SENTENCE_CONTEXT", false),
 
 		PersonalizationEnabled: getBool("GF_PERSONALIZATION_ENABLED", true),
 		PersonalizationTTL:     getDuration("GF_PERSONALIZATION_TTL", 5*time.Minute),

@@ -170,8 +170,9 @@ type Service struct {
 	// sentence-start capitalizations are always preserved. Default false
 	// (zero value); enabled by SetCapitalizationFix(true) /
 	// GF_CAPITALIZATION_FIX=true (default true in config).
-	capitalizationFix bool
-	chatFilters       *fastPathChatFilters
+	capitalizationFix    bool
+	chatFilters          *fastPathChatFilters
+	pairedCapitalization *pairedCapitalizationConfig
 	// sf collapses concurrent identical-key correctOnce calls onto ONE
 	// execution (singleflight escalation quick-win). Debounce races (a
 	// client re-sending the same keystroke-triggered check before the first
@@ -568,12 +569,10 @@ func (s *Service) Correct(ctx context.Context, req Request) (Correction, error) 
 		if err != nil {
 			return Correction{}, err
 		}
-		all := v.([]Suggestion)
+		all := v.(correctionCandidates)
 		if shared {
 			atomic.AddUint64(&s.sfDedupCount, 1)
-			cp := make([]Suggestion, len(all))
-			copy(cp, all)
-			all = cp
+			all = all.clone()
 		}
 		return s.finalize(ctx, req, all)
 	}
@@ -582,7 +581,7 @@ func (s *Service) Correct(ctx context.Context, req Request) (Correction, error) 
 	// sentences from the cache. Per-sentence errors are best-effort (logged,
 	// sentence skipped) UNLESS every sentence failed — then surface one error
 	// so the LLM-only mode keeps its error contract.
-	var all []Suggestion
+	var all correctionCandidates
 	failures := 0
 	var lastErr error
 	for i, seg := range segs {
@@ -611,20 +610,21 @@ func (s *Service) Correct(ctx context.Context, req Request) (Correction, error) 
 				s.log.Warn("sentence check failed; skipping sentence", "err", err)
 				continue
 			}
-			sugs = v.([]Suggestion)
+			sugs = v.(correctionCandidates)
 			if shared {
 				atomic.AddUint64(&s.sfDedupCount, 1)
-				cp := make([]Suggestion, len(sugs))
-				copy(cp, sugs)
-				sugs = cp
+				sugs = sugs.clone()
 			}
 			s.sentenceCache.add(key, sugs)
 		}
-		for i := range sugs {
-			sugs[i].Span.Start += seg.Start
-			sugs[i].Span.End += seg.Start
+		for _, list := range [][]Suggestion{sugs.suggestions, sugs.capitalizations} {
+			for i := range list {
+				list[i].Span.Start += seg.Start
+				list[i].Span.End += seg.Start
+			}
 		}
-		all = append(all, sugs...)
+		all.suggestions = append(all.suggestions, sugs.suggestions...)
+		all.capitalizations = append(all.capitalizations, sugs.capitalizations...)
 	}
 	if failures == len(segs) && lastErr != nil {
 		return Correction{}, fmt.Errorf("all %d sentences failed: %w", failures, lastErr)
@@ -636,18 +636,19 @@ func (s *Service) Correct(ctx context.Context, req Request) (Correction, error) 
 // the truncation guard, optional picky style pass) for one unit of text and
 // returns raw suggestions. It does NOT log or tag — the caller finalizes
 // exactly once per request (sentence path: once on the COMBINED set).
-func (s *Service) correctOnce(ctx context.Context, req Request) ([]Suggestion, error) {
+func (s *Service) correctOnce(ctx context.Context, req Request) (correctionCandidates, error) {
 	if len(s.fast) == 0 {
 		all, err := s.llmOnlySuggestions(ctx, req)
 		if err != nil {
-			return nil, err
+			return correctionCandidates{}, err
 		}
 		if req.Picky {
 			all = s.appendStyleSuggestions(ctx, req, all)
 		}
-		return all, nil
+		return correctionCandidates{suggestions: all}, nil
 	}
-	fast := s.runFast(ctx, req)
+	fastCandidates := s.runFast(ctx, req)
+	fast := fastCandidates.suggestions
 	all := fast
 
 	var calibrated func(Suggestion) (float64, bool)
@@ -735,7 +736,7 @@ func (s *Service) correctOnce(ctx context.Context, req Request) ([]Suggestion, e
 		all = s.appendStyleSuggestions(ctx, req, all)
 	}
 
-	return all, nil
+	return correctionCandidates{suggestions: all, capitalizations: fastCandidates.capitalizations}, nil
 }
 
 // appendStyleSuggestions runs the best-effort style pass on top of the
@@ -1039,7 +1040,8 @@ func (s *Service) tryNBestLLMOnly(ctx context.Context, req Request) ([]Suggestio
 
 // finalize logs the combined correction (best-effort) and tags every
 // returned suggestion with the logged id.
-func (s *Service) finalize(ctx context.Context, req Request, all []Suggestion) (Correction, error) {
+func (s *Service) finalize(ctx context.Context, req Request, candidates correctionCandidates) (Correction, error) {
+	all := candidates.suggestions
 	// The store refuses all of the event when one edit span is out of range
 	// or divides a UTF-8 rune. Remove these suggestions first: a bad span
 	// must not win a conflict in the dedup step below, because then the
@@ -1083,6 +1085,16 @@ func (s *Service) finalize(ctx context.Context, req Request, all []Suggestion) (
 		return all[i].Span.Start < all[j].Span.Start
 	})
 	all = deduplicateFinalizeSuggestions(all)
+	if len(candidates.capitalizations) > 0 {
+		caps := candidates.capitalizations
+		if s.allowlist != nil {
+			caps = s.dropAllowlisted(req.Text, caps)
+		}
+		if s.rejectSuppressor != nil {
+			caps = s.dropRejected(ctx, req.Text, caps)
+		}
+		all = pairFastPathCapitalizations(req.Text, all, caps, s.chatFilters)
+	}
 	if s.chatFilters != nil {
 		all = filterFastPathChatSuggestions(req.Text, all, s.chatFilters.isPastParticiple)
 	}
@@ -1214,9 +1226,9 @@ func zeroWidthSuggestionsConflict(first, second Span) bool {
 // own internal mutexes (gector.GECToR.mu, harperffi's equivalent) still
 // serialize inference ACROSS requests — this win is purely the two
 // correctors' inference overlapping WITHIN one request.
-func (s *Service) runFast(ctx context.Context, req Request) []Suggestion {
+func (s *Service) runFast(ctx context.Context, req Request) correctionCandidates {
 	if len(s.fast) == 0 {
-		return nil
+		return correctionCandidates{}
 	}
 	repair := func(_ Corrector, sugs []Suggestion) []Suggestion {
 		// Repair Harper's irregular-plural possessive misfires before merging.
@@ -1224,6 +1236,9 @@ func (s *Service) runFast(ctx context.Context, req Request) []Suggestion {
 		// GECToR suggestions are appended (safe: GECToR never emits
 		// CategorySpelling, so the filter is a no-op for GECToR output).
 		sugs = repairIrregularPluralPossessive(s.irregularPluralFix, sugs)
+		if s.capitalizationFix && s.pairedCapitalization != nil {
+			return sugs
+		}
 		// Drop Harper's mid-sentence capitalization misfires (e.g. on→On,
 		// he→He after a comma). Proper nouns (taipei→Taipei), "i"→"I", and
 		// true sentence-start capitalizations are always preserved. Applied
@@ -1232,12 +1247,17 @@ func (s *Service) runFast(ctx context.Context, req Request) []Suggestion {
 		return sugs
 	}
 	results, done := s.runFastConcurrent(ctx, req, repair)
-	var raw []Suggestion
+	var raw, capitalizations []Suggestion
 	for i := range results {
 		<-done[i]
-		raw = append(raw, results[i]...)
+		suggestions := results[i]
+		if s.capitalizationFix && s.pairedCapitalization != nil {
+			capitalizations = append(capitalizations, s.pairedCapitalization.rejectedGECToRCapitalizations(req.Text, suggestions)...)
+			suggestions = dropMidSentenceCapitalization(true, req.Text, suggestions)
+		}
+		raw = append(raw, suggestions...)
 	}
-	return mergeSuggestions(raw)
+	return correctionCandidates{suggestions: mergeSuggestions(raw), capitalizations: capitalizations}
 }
 
 // runFastConcurrent launches one goroutine per configured fast corrector and
@@ -1338,12 +1358,25 @@ func (s *Service) runFastIncremental(ctx context.Context, req Request, onFast fu
 	}
 	results, done := s.runFastConcurrent(ctx, req, repair)
 	var accumulated []Suggestion
+	var capitalizations []Suggestion
 	for i := range results {
 		<-done[i]
-		accumulated = append(accumulated, results[i]...)
+		suggestions := results[i]
+		if s.capitalizationFix && s.pairedCapitalization != nil {
+			capitalizations = append(capitalizations, s.pairedCapitalization.rejectedGECToRCapitalizations(req.Text, suggestions)...)
+			suggestions = dropGECToRCapitalizationMisfires(req.Text, suggestions)
+		}
+		accumulated = append(accumulated, suggestions...)
 		preview := mergeSuggestions(accumulated)
 		if s.allowlist != nil && len(preview) > 0 {
 			preview = s.dropAllowlisted(req.Text, preview)
+		}
+		if len(capitalizations) > 0 {
+			caps := capitalizations
+			if s.allowlist != nil {
+				caps = s.dropAllowlisted(req.Text, caps)
+			}
+			preview = pairFastPathCapitalizations(req.Text, deduplicateFinalizeSuggestions(preview), caps, s.chatFilters)
 		}
 		if s.chatFilters != nil {
 			preview = filterFastPathChatSuggestions(req.Text, preview, s.chatFilters.isPastParticiple)

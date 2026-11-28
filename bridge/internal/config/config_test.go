@@ -7,6 +7,38 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestFastPathPairedCapitalizationConfig(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		flag, confidence string
+		enabled          bool
+		minimum          float64
+	}{
+		{"", "", false, .85},
+		{"false", "0.3", false, .3},
+		{"true", "0", true, 0},
+		{"true", "1", true, 1},
+		{"true", "-0.01", true, .85},
+		{"true", "1.01", true, .85},
+		{"true", "NaN", true, .85},
+		{"true", "+Inf", true, .85},
+		{"true", "garbage", true, .85},
+	} {
+		t.Run(tc.flag+"/"+tc.confidence, func(t *testing.T) {
+			settings := map[string]string{
+				"GF_FASTPATH_PAIRED_CAPITALIZATION":                tc.flag,
+				"GF_FASTPATH_PAIRED_CAPITALIZATION_MIN_CONFIDENCE": tc.confidence,
+			}
+			cfg := Load(func(key string) (string, bool) {
+				value := settings[key]
+				return value, value != ""
+			})
+			require.Equal(t, tc.enabled, cfg.FastPathPairedCapitalization)
+			require.Equal(t, tc.minimum, cfg.FastPathPairedCapitalizationMinConfidence)
+		})
+	}
+}
+
 func TestLoadDefaults(t *testing.T) {
 	c := Load(func(string) (string, bool) { return "", false })
 	if c.RESTAddr != ":8000" {

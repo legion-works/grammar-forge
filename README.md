@@ -176,6 +176,8 @@ Start the stack with `docker compose -f docker-compose.yml -f docker-compose.ove
 | Setting | Default | Effect |
 |---|---|---|
 | `GF_FASTPATH_CHAT_FILTERS` | `false` | Set to `true` to ignore some Harper and GECToR suggestions for chat text and code. |
+| `GF_FASTPATH_PAIRED_CAPITALIZATION` | `false` | Set to `true` to pair a GECToR capitalization with a fast-path edit that adds a sentence boundary. `GF_CAPITALIZATION_FIX` must be `true`. |
+| `GF_FASTPATH_PAIRED_CAPITALIZATION_MIN_CONFIDENCE` | `0.85` | Minimum confidence of the capitalization. If the value is not in `[0,1]`, the bridge uses the default. |
 
 ### Ports
 

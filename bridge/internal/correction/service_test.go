@@ -1122,10 +1122,10 @@ func TestFinalizeDropsConflictingZeroWidthReplacementsAtSamePosition(t *testing.
 	st := &fakeStore{}
 	svc := NewService(fakePB{}, nil, nil, st, "m", fastPolicy())
 
-	got, err := svc.finalize(context.Background(), Request{Text: "The fox jump"}, []Suggestion{
+	got, err := svc.finalize(context.Background(), Request{Text: "The fox jump"}, correctionCandidates{suggestions: []Suggestion{
 		{Span: Span{Start: 12, End: 12}, Replacement: "ed", Category: CategoryGrammar},
 		{Span: Span{Start: 12, End: 12}, Replacement: "s", Category: CategoryStyle},
-	})
+	}})
 
 	require.NoError(t, err)
 	require.Len(t, got.Suggestions, 1)
@@ -1140,7 +1140,7 @@ func TestFinalizeLogsExactReplacementOnce(t *testing.T) {
 	duplicate := first
 	duplicate.Model = ModelLLM
 
-	got, err := service.finalize(t.Context(), Request{Text: "We went"}, []Suggestion{first, duplicate})
+	got, err := service.finalize(t.Context(), Request{Text: "We went"}, correctionCandidates{suggestions: []Suggestion{first, duplicate}})
 
 	require.NoError(t, err)
 	require.Len(t, got.Suggestions, 1)
@@ -1157,7 +1157,7 @@ func TestFinalizeDropsInvalidSpanAndLogsValidSibling(t *testing.T) {
 	outOfBounds := Suggestion{Span: Span{Start: 10, End: 40}, Replacement: "x"}
 	valid := Suggestion{Span: Span{Start: 6, End: 8}, Replacement: "with"}
 
-	got, err := service.finalize(t.Context(), Request{Text: text}, []Suggestion{splitsRune, outOfBounds, valid})
+	got, err := service.finalize(t.Context(), Request{Text: text}, correctionCandidates{suggestions: []Suggestion{splitsRune, outOfBounds, valid}})
 
 	require.NoError(t, err)
 	require.Len(t, got.Suggestions, 1)
@@ -1189,10 +1189,10 @@ func TestEmptyGrammarLLMOutputSuggestsNoDeletion(t *testing.T) {
 func TestFinalizeInvalidSpanCannotHideValidInsertion(t *testing.T) {
 	store := &fakeStore{}
 	service := NewService(fakePB{}, nil, nil, store, "m", fastPolicy())
-	got, err := service.finalize(t.Context(), Request{Text: "café"}, []Suggestion{
+	got, err := service.finalize(t.Context(), Request{Text: "café"}, correctionCandidates{suggestions: []Suggestion{
 		{Span: Span{Start: 4, End: 5}, Replacement: "x"}, // Starts inside é.
 		{Span: Span{Start: 5, End: 5}, Replacement: "!"}, // Valid EOF insertion.
-	})
+	}})
 	require.NoError(t, err)
 	require.Len(t, got.Suggestions, 1)
 	require.Equal(t, int64(101), got.Suggestions[0].ID)
@@ -1221,7 +1221,7 @@ func TestFinalizeKeepsGrammarInsertionAtStyleReplacementStart(t *testing.T) {
 	grammar := Suggestion{Span: Span{Start: 0, End: 0}, Replacement: "The "}
 	style := Suggestion{Span: Span{Start: 0, End: 4}, Replacement: "Hounds", Category: CategoryStyle}
 
-	got, err := service.finalize(t.Context(), Request{Text: "Dogs bark."}, []Suggestion{grammar, style})
+	got, err := service.finalize(t.Context(), Request{Text: "Dogs bark."}, correctionCandidates{suggestions: []Suggestion{grammar, style}})
 
 	require.NoError(t, err)
 	require.Len(t, got.Suggestions, 1)
@@ -1242,10 +1242,10 @@ func TestFinalizeDropsInsertionTouchingReplacementBoundary(t *testing.T) {
 	st := &fakeStore{}
 	svc := NewService(fakePB{}, nil, nil, st, "m", fastPolicy())
 
-	got, err := svc.finalize(context.Background(), Request{Text: "The fox jump"}, []Suggestion{
+	got, err := svc.finalize(context.Background(), Request{Text: "The fox jump"}, correctionCandidates{suggestions: []Suggestion{
 		{Span: Span{Start: 8, End: 12}, Replacement: "walked", Category: CategoryGrammar},
 		{Span: Span{Start: 12, End: 12}, Replacement: "ed", Category: CategoryStyle},
-	})
+	}})
 
 	require.NoError(t, err)
 	require.Len(t, got.Suggestions, 1)
@@ -2702,7 +2702,7 @@ func TestRunFastConcurrentIsDeterministic(t *testing.T) {
 	svc := NewService(fakePB{}, []Corrector{harper, gector}, fakeLLM{err: errAlways}, &fakeStore{}, "m", fastPolicy())
 	req := Request{Text: "xxx yyy"}
 
-	got := svc.runFast(context.Background(), req)
+	got := svc.runFast(context.Background(), req).suggestions
 
 	// Serial baseline: literally the pre-concurrency loop body, computed
 	// synchronously in s.fast's configured order.
@@ -2739,7 +2739,7 @@ func TestRunFastRecoversPanickingCorrector(t *testing.T) {
 
 	var got []Suggestion
 	require.NotPanics(t, func() {
-		got = svc.runFast(context.Background(), Request{Text: "x"})
+		got = svc.runFast(context.Background(), Request{Text: "x"}).suggestions
 	})
 	require.Len(t, got, 1)
 	require.Equal(t, ModelGECToR, got[0].Model)

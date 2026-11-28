@@ -10,20 +10,25 @@ func TestSentenceCacheRoundTrip(t *testing.T) {
 	c := newSentenceCache(8)
 	sugs := []Suggestion{{Span: Span{2, 5}, Replacement: "have", Model: ModelLLM}}
 	key := sentenceCacheKey("model-a", "sys", "I has a cat.", "", false)
-	c.add(key, sugs)
+	c.add(key, correctionCandidates{suggestions: sugs})
 	got, ok := c.get(key)
 	require.True(t, ok)
-	require.Equal(t, sugs, got)
+	require.Equal(t, sugs, got.suggestions)
 }
 
 func TestSentenceCacheReturnsCopies(t *testing.T) {
 	c := newSentenceCache(8)
 	key := sentenceCacheKey("m", "s", "text", "", false)
-	c.add(key, []Suggestion{{Span: Span{0, 1}, Replacement: "X", Model: ModelLLM}})
+	c.add(key, correctionCandidates{
+		suggestions:     []Suggestion{{Span: Span{0, 1}, Replacement: "X", Model: ModelLLM}},
+		capitalizations: []Suggestion{{Span: Span{2, 6}, Replacement: "They", Model: ModelGECToR}},
+	})
 	a, _ := c.get(key)
-	a[0].ID = 999 // caller mutation (finalize tags IDs)
+	a.suggestions[0].ID = 999 // caller mutation (finalize tags IDs)
+	a.capitalizations[0].Span.Start = 0
 	b, _ := c.get(key)
-	require.Equal(t, int64(0), b[0].ID, "cached entries must not be mutated by callers")
+	require.Equal(t, int64(0), b.suggestions[0].ID, "cached entries must not be mutated by callers")
+	require.Equal(t, 2, b.capitalizations[0].Span.Start)
 }
 
 func TestSentenceCacheKeyVariesOnAllInputs(t *testing.T) {
@@ -60,10 +65,11 @@ func TestSentenceCacheKeyEmptyContextIsStable(t *testing.T) {
 func TestSentenceCacheCachesEmptyResults(t *testing.T) {
 	c := newSentenceCache(8)
 	key := sentenceCacheKey("m", "s", "Clean sentence.", "", false)
-	c.add(key, nil)
+	c.add(key, correctionCandidates{})
 	got, ok := c.get(key)
 	require.True(t, ok, "a clean sentence (no suggestions) is the MOST valuable cache entry")
-	require.Empty(t, got)
+	require.Empty(t, got.suggestions)
+	require.Empty(t, got.capitalizations)
 }
 
 func TestSentenceCacheStatsCountsHitsAndMisses(t *testing.T) {
@@ -79,7 +85,7 @@ func TestSentenceCacheStatsCountsHitsAndMisses(t *testing.T) {
 	require.EqualValues(t, 0, hits)
 	require.EqualValues(t, 1, misses)
 
-	c.add(key, []Suggestion{{Span: Span{0, 1}, Replacement: "X"}})
+	c.add(key, correctionCandidates{suggestions: []Suggestion{{Span: Span{0, 1}, Replacement: "X"}}})
 	_, ok = c.get(key)
 	require.True(t, ok, "sentence cache lookup must hit for a just-added key")
 	_, ok = c.get(key)
