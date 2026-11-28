@@ -181,6 +181,22 @@ describe('tallyByCategory', () => {
 })
 
 describe('buildRenderableItems', () => {
+    it('deduplicates only when both offsets and the primary replacement match', () => {
+        const span = { start: 0, end: 3 }
+        const { items } = buildRenderableItems(
+            'teh',
+            correctResponse([
+                suggestion({ id: 21, span }),
+                suggestion({ id: 22, span, model: 'gector', replacements: ['the', 'ten'] }),
+                suggestion({ id: 23, span: { start: 1, end: 3 } }),
+                suggestion({ id: 24, span: { start: 0, end: 2 } }),
+                suggestion({ id: 25, span, replacements: ['ten'] }),
+            ]),
+        )
+
+        expect(items.map((item) => item.id)).toEqual([21, 23, 24, 25])
+    })
+
     const res = {
         original: 'I has a cat',
         suggestions: [
@@ -291,8 +307,15 @@ describe('buildRenderableItems', () => {
         const { items } = buildRenderableItems(text, res)
         let applied = text
         for (const item of [...items].sort((a, b) => b.cuStart - a.cuStart)) {
-            const widened = widenInsertion(applied, { start: item.cuStart, end: item.cuEnd }, item.replacements[0] ?? '')
-            applied = applied.slice(0, widened.span.start) + widened.replacement + applied.slice(widened.span.end)
+            const widened = widenInsertion(
+                applied,
+                { start: item.cuStart, end: item.cuEnd },
+                item.replacements[0] ?? '',
+            )
+            applied =
+                applied.slice(0, widened.span.start) +
+                widened.replacement +
+                applied.slice(widened.span.end)
         }
 
         expect(items).toHaveLength(1)
@@ -453,6 +476,16 @@ describe('isSpanStillValid', () => {
 
         expect(items[0]?.contextBefore).toBe('one ')
         expect(items[0]?.contextAfter).toBe('two three')
+    })
+
+    it('rejects prefix edits exactly twelve code units before an insertion, but not farther back', () => {
+        const text = 'abcdefghijklmn op'
+        const { items } = buildRenderableItems(
+            text,
+            correctResponse([suggestion({ span: { start: 14, end: 14 }, replacement: ',' })]),
+        )
+        expect(isSpanStillValid('abXdefghijklmn op', items[0]!)).toBe(false)
+        expect(isSpanStillValid('aXcdefghijklmn op', items[0]!)).toBe(true)
     })
 })
 

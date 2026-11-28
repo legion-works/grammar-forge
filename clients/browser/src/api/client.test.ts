@@ -87,6 +87,24 @@ describe('BridgeClient.correct', () => {
         await c.correct({ text: 'teh', source: 'browser' })
         expect((fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBe(1)
     })
+
+    it('keeps concurrent corrections from different sources separate', async () => {
+        const transport = vi
+            .fn<typeof fetch>()
+            .mockImplementation(async () =>
+                Response.json({ original: 'teh', suggestions: [], score: 100 }),
+            )
+        const client = new BridgeClient('http://localhost:8000', false, transport)
+        const browser = { text: 'teh', source: 'browser' }
+        const vencord = { text: 'teh', source: 'vencord' }
+
+        await Promise.all([client.correct(browser), client.correct(vencord)])
+
+        expect(transport.mock.calls.map(([, init]) => init?.body)).toEqual([
+            JSON.stringify(browser),
+            JSON.stringify(vencord),
+        ])
+    })
 })
 
 describe('BridgeClient.signal', () => {

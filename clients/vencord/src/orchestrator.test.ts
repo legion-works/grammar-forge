@@ -1734,19 +1734,20 @@ describe('vencord orchestrator — send-clears-state (Enter send path)', () => {
         wrapper.remove()
     })
 
-    it('does not arm a settle timer on Shift+Enter (newline, not send)', async () => {
+    it.each([
+        ['Shift+Enter', { shiftKey: true }],
+        ['Enter during IME composition', { isComposing: true }],
+    ] as const)('does not arm a send-settle timer on %s', async (_name, modifiers) => {
         const { composer, wrapper } = await mountWithItems()
         const before = api.getSummary().count
 
-        // Shift+Enter inserts a newline; the gate must not match.
         composer.dispatchEvent(
-            new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true }),
+            new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...modifiers }),
         )
         composer.textContent = ''
         await new Promise<void>((r) => setTimeout(r, 200))
         await new Promise<void>((r) => requestAnimationFrame(() => r()))
 
-        // Items should NOT be cleared — no settle timer was armed.
         expect(api.getSummary().count).toBe(before)
 
         composer.remove()

@@ -17,6 +17,7 @@ describe('isLocalBridgeUrl', () => {
         ['http://172.15.0.1', false],
         ['http://172.32.0.1', false],
         ['http://172.16.0.1', true],
+        ['https://172.31.255.255', true],
         ['http://192.168.1.1', true],
         ['http://[::1]:8000', true],
         // invalid octet
@@ -38,6 +39,7 @@ describe('isLocalBridgeUrl', () => {
         ['http://[::1]:8000', true],
         ['http://localhost:8000', true],
         ['https://192.168.1.5', false],
+        ['https://172.31.255.255', false],
         ['https://127.0.0.1.example.test', false],
         ['ftp://localhost', false],
     ] as const)('checks strict loopback scope for %s', (url, expected) => {

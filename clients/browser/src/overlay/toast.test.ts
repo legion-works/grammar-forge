@@ -51,6 +51,21 @@ describe('showToast', () => {
         expect(defaultToast.style.bottom).toBe('')
     })
 
+    it('keeps the toast on screen when there is not enough room above the host', () => {
+        const root = mkRoot()
+        const toastHeight = 48
+        const measure = vi
+            .spyOn(Element.prototype, 'getBoundingClientRect')
+            .mockReturnValue(new DOMRect(0, 0, 100, toastHeight))
+        try {
+            showToast(root, { message: 'Applied', clearRect: new DOMRect(10, 20, 300, 120) })
+        } finally {
+            measure.mockRestore()
+        }
+        const toast = root.querySelector<HTMLElement>('.gf-toast')!
+        expect(toast.style.bottom).toBe(`${window.innerHeight - toastHeight}px`)
+    })
+
     it('makes only the toast action clickable', () => {
         expect(declaredPointerEvents(OVERLAY_CSS, '\\.gf-toast')).toBe('none')
         expect(declaredPointerEvents(OVERLAY_CSS, '\\.gf-toast\\s+\\.gf-btn-soft')).toBe('auto')

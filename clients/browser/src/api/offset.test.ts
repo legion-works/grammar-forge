@@ -13,6 +13,7 @@ describe('byteToCodeUnit', () => {
         ['Hello', 0, 0],
         ['éclair', 0, 0],
         ['éclair', 2, 1],
+        ['\u0080x', 2, 1],
         ['中文', 0, 0],
         ['中文', 3, 1],
         ['😀hi', 0, 0],
@@ -160,6 +161,19 @@ describe('verifyByteSpanWithCache', () => {
         expect(walks).toBeGreaterThan(afterFirst)
         expect(second).not.toEqual(first)
         expect(second).toEqual(verifyByteSpan(text, { start: 8, end: 13 }))
+    })
+
+    it.each([
+        ['start', { start: 4, end: 6 }, { start: 2, end: 4 }],
+        ['end', { start: 2, end: 4 }, { start: 1, end: 2 }],
+    ] as const)('misses when only the span %s changes', (_edge, span, expected) => {
+        const text = 'ééxx'
+        clearVerifyCache()
+        expect(verifyByteSpanWithCache(text, { start: 2, end: 6 }, 7, text)).toEqual({
+            start: 1,
+            end: 4,
+        })
+        expect(verifyByteSpanWithCache(text, span, 7, text)).toEqual(expected)
     })
 
     it('different suggestionIds do not collide (independent cache entries)', () => {
