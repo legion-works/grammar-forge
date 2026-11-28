@@ -1,0 +1,7 @@
+export const LeaderDefault = "ctrl+x"
+export const bindings = {
+  "app.exit": keybind("ctrl+c, Ctrl+D, none", "Exit"),
+  "prompt.paste": keybind({ key: "ctrl+v", preventDefault: true }, "Paste"),
+  "session.jump": keybind("<leader>g, ctrl+d", "Jump"),
+  "leader": keybind(LeaderDefault, "Leader"),
+}
