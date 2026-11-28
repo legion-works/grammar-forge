@@ -47,8 +47,8 @@ If a hotkey uses an OpenCode default key, GrammarForge uses its own default key.
 
 ## Use
 
-- Move the cursor to an underline to open the `suggestion card` adjacent to the composer.
-- The `suggestion card` opens on the home and session screens. It shows the initial text, the replacement, and the rule message if available.
+- Move the cursor to an underline to open the `suggestion card`. It opens at the bottom of the home screen or above the session composer.
+- The `suggestion card` shows the initial text, the replacement, and the rule message if available.
 - Use `Alt+.` to apply the suggestion or `Alt+X` to ignore it. With the `suggestion card` open, use `Alt+N` and `Alt+P` to cycle through suggestions.
 - Move the cursor away from the suggestion to close the `suggestion card`. `Return`, `Escape`, and `x` keep their OpenCode functions.
 - The footer shows the issue count and bridge state. If the bridge is unavailable, type again to retry.

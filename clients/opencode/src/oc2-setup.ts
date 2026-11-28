@@ -11,6 +11,10 @@ import type { TuiApi } from "./opencode-types";
 import { resolveSettings, startOrchestrator } from "./orchestrator";
 
 type ToastVariant = "info" | "success" | "warning" | "error";
+type SlotClaim =
+    | { append: "prompt.footer.status"; render(input: { mode: "normal" | "shell" }): unknown }
+    | { append: "session.composer.top"; render(input: { sessionID: string }): unknown }
+    | { append: "home.footer"; render(input: Readonly<Record<string, never>>): unknown };
 type HostLayer = {
     priority?: number;
     enabled?: () => boolean;
@@ -25,7 +29,7 @@ export interface Oc2Context {
     keymap: { layer(factory: () => HostLayer): void };
     ui: {
         toast: { show(options: { message: string; variant: ToastVariant }): void };
-        slot(claim: { append: "prompt.footer.status" | "prompt.footer"; render(input: { mode: "normal" | "shell" }): unknown }): () => void;
+        slot(claim: SlotClaim): () => void;
     };
 }
 
@@ -202,16 +206,15 @@ export function setupOc2(context: Oc2Context): (() => void) | undefined {
                 ), onStatusError) ?? null;
             },
         }));
-        disposers.add(context.ui.slot({
-            append: "prompt.footer",
-            render: (input) => {
-                if (stopped) return null;
-                return catchError(
-                    () => renderCardSlot(controller, () => input.mode === "normal", () => context.theme),
-                    () => queueMicrotask(() => stopWithToast("the suggestion card failed")),
-                ) ?? null;
-            },
-        }));
+        const renderCard = () => {
+            if (stopped) return null;
+            return catchError(
+                () => renderCardSlot(controller, () => context.theme),
+                () => queueMicrotask(() => stopWithToast("the suggestion card failed")),
+            ) ?? null;
+        };
+        disposers.add(context.ui.slot({ append: "session.composer.top", render: renderCard }));
+        disposers.add(context.ui.slot({ append: "home.footer", render: renderCard }));
         logDebug("OC2 plugin ready", { version: context.app.version });
         return cleanup;
     } catch {

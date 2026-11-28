@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as setupModule from "./oc2-setup";
 import { createDetailsPanelController } from "./details-panel-view";
 import * as statusModule from "./oc2-status";
-import { renderCardSlot } from "./oc2-card";
+import * as cardModule from "./oc2-card";
 
 vi.mock("@opentui/solid", async () => {
     const { createRenderEffect } = await import("solid-js/dist/solid.js") as typeof import("solid-js");
@@ -92,12 +92,14 @@ describe("OpenCode 2 setup", () => {
         }
     });
 
-    it.each(["2.3.2", "2.4.2"])("allows %s and claims both shared composer footer slots", (version) => {
+    it.each(["2.3.2", "2.4.2"])("allows %s and claims full-width card slots instead of the prompt footer row", (version) => {
         const context = host(version);
         expect(setupModule).toHaveProperty("setupOc2");
         const cleanup = setupModule.setupOc2(context);
         expect(context.ui.toast.show).not.toHaveBeenCalled();
-        expect(context.ui.slot.mock.calls.map(([claim]) => claim.append)).toEqual(["prompt.footer.status", "prompt.footer"]);
+        expect(context.ui.slot.mock.calls.map(([claim]) => claim.append)).toEqual([
+            "prompt.footer.status", "session.composer.top", "home.footer",
+        ]);
         cleanup?.();
     });
 
@@ -108,7 +110,7 @@ describe("OpenCode 2 setup", () => {
         expect(context.ui.toast.show).toHaveBeenCalledExactlyOnceWith(
             expect.objectContaining({ message: "GrammarForge: untested OpenCode 2.5.0", variant: "warning" }),
         );
-        expect(context.ui.slot).toHaveBeenCalledTimes(2);
+        expect(context.ui.slot).toHaveBeenCalledTimes(3);
         cleanup?.();
     });
 
@@ -200,7 +202,7 @@ describe("OpenCode 2 setup", () => {
         const remote = host("2.3.2", { bridgeUrl: "https://bridge.example", allowRemoteBridge: true });
         setupModule.setupOc2(remote)?.();
         expect(remote.ui.toast.show).not.toHaveBeenCalled();
-        expect(remote.ui.slot).toHaveBeenCalledTimes(2);
+        expect(remote.ui.slot).toHaveBeenCalledTimes(3);
     });
 
     it("renders a status update and a pinned replacement through a mounted slot", async () => {
@@ -227,8 +229,8 @@ describe("OpenCode 2 setup", () => {
         }
     });
 
-    it.each([undefined, "example-session"])("renders the pinned card in the footer for session ID %s", async (sessionID) => {
-        const { createRoot, createSignal } = await import("solid-js");
+    it.each(["home.footer", "session.composer.top"])("renders a full-width pinned card at %s and nothing when unpinned", async (slot) => {
+        const { createRoot } = await import("solid-js");
         const editBuffer = new EventEmitter();
         const text = "He go. We has it.";
         const candidate = {
@@ -243,7 +245,9 @@ describe("OpenCode 2 setup", () => {
         const context = Object.assign(host("2.4.2", {
             realtimeDelayMs: 5, cycleNextHotkey: "alt+q", applyPinnedHotkey: "alt+i",
         }, Object.assign(new EventEmitter(), { currentFocusedEditor: candidate })), {
-            theme: { text: { base: "white", muted: "gray" }, border: { base: "blue" } },
+            theme: { text: { base: "white", muted: "gray", feedback: {
+                error: { base: "red" }, success: { base: "green" },
+            } }, border: { base: "blue" } },
         });
         const blockedFetch = globalThis.fetch;
         const originalBun = Reflect.get(globalThis, "Bun");
@@ -255,11 +259,13 @@ describe("OpenCode 2 setup", () => {
         vi.useFakeTimers();
         const stop = setupModule.setupOc2(context);
         try {
-            const claim = context.ui.slot.mock.calls.find(([{ append }]) => String(append) === "prompt.footer")?.[0];
+            const claim = context.ui.slot.mock.calls.find(([{ append }]) => append === slot)?.[0];
             expect(claim).toBeDefined();
-            const [mode, setMode] = createSignal<"normal" | "shell">("normal");
-            const input = { sessionID, get mode() { return mode(); } };
-            const { read, dispose } = createRoot((dispose) => ({ read: claim?.render(input) as () => unknown, dispose }));
+            const { read, dispose } = createRoot((dispose) => ({
+                read: (claim?.append === "home.footer" ? claim.render({})
+                    : claim?.append === "session.composer.top" ? claim.render({ sessionID: "example-session" }) : null) as () => unknown,
+                dispose,
+            }));
             try {
                 expect(read()).toBeNull();
                 await vi.advanceTimersByTimeAsync(5);
@@ -268,22 +274,23 @@ describe("OpenCode 2 setup", () => {
                 editBuffer.emit("cursor-changed");
                 await vi.advanceTimersByTimeAsync(0);
                 expect(context.ui.toast.show).not.toHaveBeenCalled();
-                expect(read()).toMatchObject({ tag: "box", borderColor: "blue", children: [
-                    { tag: "text", fg: "white", children: "go. → goes." },
-                    { tag: "text", fg: "gray", children: "Match the subject." },
-                    { tag: "text", fg: "gray", children: "1/2 alternatives · alt+q next · alt+p previous" },
-                    { tag: "text", fg: "gray", children: "alt+i apply · alt+x ignore" },
+                expect(read()).toMatchObject({ tag: "box", width: "100%", height: 4, flexShrink: 0,
+                    border: ["top", "left", "right"], borderColor: "blue", children: [
+                    { tag: "text", wrapMode: "none", truncate: true, children: [
+                        { tag: "span", style: { fg: "red" }, children: "go." },
+                        " → ",
+                        { tag: "span", style: { fg: "green" }, children: "goes." },
+                    ] },
+                    { tag: "text", fg: "gray", wrapMode: "none", truncate: true, children: "Match the subject." },
+                    { tag: "text", fg: "gray", wrapMode: "none", truncate: true,
+                        children: "alt+i apply · alt+x ignore · alt+q/alt+p alternatives (2)" },
                 ] });
-                setMode("shell");
-                expect(read()).toBeNull();
-                setMode("normal");
                 candidate.cursorOffset = 11;
                 editBuffer.emit("cursor-changed");
                 await vi.advanceTimersByTimeAsync(0);
-                expect(read()).toMatchObject({ children: [
-                    { children: "has → have" }, null,
-                    { children: "2/2 alternatives · alt+q next · alt+p previous" },
-                    { children: "alt+i apply · alt+x ignore" },
+                expect(read()).toMatchObject({ width: "100%", height: 3, children: [
+                    { children: [{ children: "has" }, " → ", { children: "have" }] }, null,
+                    { children: "alt+i apply · alt+x ignore · alt+q/alt+p alternatives (2)" },
                 ] });
                 candidate.cursorOffset = 0;
                 editBuffer.emit("cursor-changed");
@@ -310,10 +317,10 @@ describe("OpenCode 2 setup", () => {
         });
         createRoot((dispose) => {
             try {
-                const read = renderCardSlot(controller, () => true, () => undefined);
-                expect(read()).toMatchObject({ children: [
-                    { children: "extra → (delete)" }, null, { children: "1/1 alternative" },
-                    { children: "alt+. apply · alt+x ignore" },
+                const read = cardModule.renderCardSlot(controller, () => undefined);
+                expect(read()).toMatchObject({ width: "100%", height: 3, children: [
+                    { children: [{ children: "extra" }, " → ", { children: "(delete)" }] }, null,
+                    { children: "alt+. apply · alt+x ignore · alternatives (1)" },
                 ] });
             } finally {
                 dispose();
@@ -326,25 +333,27 @@ describe("OpenCode 2 setup", () => {
         setupModule.setupOc2(context);
         vi.spyOn(statusModule, "renderStatusSlot").mockImplementation(() => { throw new Error("render"); });
         const claim = context.ui.slot.mock.calls[0]![0];
+        if (claim.append !== "prompt.footer.status") throw new Error("Missing status claim");
         expect(claim.render({ mode: "normal" })).toBeNull();
         await Promise.resolve();
         expect(context.ui.toast.show).toHaveBeenCalledTimes(1);
         expect(context.ui.slot.mock.results[0]?.value).toHaveBeenCalledTimes(1);
     });
 
-    it("contains a reactive card error and removes both claims", async () => {
-        const { createRoot, createSignal } = await import("solid-js");
+    it("contains a reactive card error and removes all claims", async () => {
+        const { createMemo, createRoot, createSignal } = await import("solid-js");
         const context = host();
         const stop = setupModule.setupOc2(context);
         try {
-            const claim = context.ui.slot.mock.calls.find(([{ append }]) => String(append) === "prompt.footer")?.[0];
-            expect(claim).toBeDefined();
+            const claim = context.ui.slot.mock.calls.find(([{ append }]) => append === "home.footer")?.[0];
+            if (claim?.append !== "home.footer") throw new Error("Missing home card claim");
             const [broken, setBroken] = createSignal(false);
+            vi.spyOn(cardModule, "renderCardSlot").mockImplementation(() => createMemo(() => {
+                if (broken()) throw new Error("card render failed");
+                return null;
+            }));
             const dispose = createRoot((dispose) => {
-                claim?.render({ get mode(): "normal" {
-                    if (broken()) throw new Error("footer input unavailable");
-                    return "normal";
-                } });
+                claim.render({});
                 return dispose;
             });
             try {
@@ -385,6 +394,7 @@ describe("OpenCode 2 setup", () => {
         } } });
         setupModule.setupOc2(context);
         const claim = context.ui.slot.mock.calls[0]![0];
+        if (claim.append !== "prompt.footer.status") throw new Error("Missing status claim");
         const dispose = createRoot((dispose) => {
             expect(claim.render({ mode: "normal" })).not.toBeNull();
             return dispose;

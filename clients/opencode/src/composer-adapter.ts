@@ -244,6 +244,7 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
                 if (beforeMarks.some((mark) => mark.start < end && mark.end > start)) return false;
                 // Moving the cursor does not clear an active host selection.
                 editor.clearSelection();
+                logDebug("OC2 cleared host selection", { start, end });
                 if (start === end) editor.cursorOffset = start;
                 else editor.setSelection(start, end);
                 if (replacement) editor.insertText(replacement);
