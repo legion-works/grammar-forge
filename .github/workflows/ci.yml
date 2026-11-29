@@ -154,6 +154,8 @@ jobs:
         run: docker compose config -q
       - name: shellcheck scripts/*.sh
         run: shellcheck scripts/*.sh
+      - name: GPU preflight tests
+        run: sh scripts/test-preflight-gpu.sh
       - name: dclint docker-compose.yml
         run: npx --yes dclint docker-compose.yml
 

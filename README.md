@@ -49,7 +49,10 @@ The bridge also has rephrase alternatives, offline synonyms (Moby Thesaurus), a 
 
 ## Quickstart
 
-Docker and an NVIDIA GPU are necessary for the default stack. See [CPU-only](#cpu-only) to run with or without an LLM on a system without a GPU.
+Docker, an NVIDIA GPU, and the NVIDIA Container Toolkit are necessary for the default stack.
+Run `./scripts/preflight-gpu.sh` before you download the models.
+The script checks if Docker lists the NVIDIA runtime. It does not test GPU access.
+See [CPU-only](#cpu-only) to run with or without an LLM on a system without a GPU.
 
 Before you start the bridge, [prepare the data directory](#bridge-data-ownership).
 
