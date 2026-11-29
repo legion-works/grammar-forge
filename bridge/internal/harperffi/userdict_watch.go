@@ -29,8 +29,7 @@ const defaultUserDictPollInterval = 5 * time.Second
 // handles are built OUTSIDE the lock (slow); only the swap+free of the old
 // handles runs under h.mu, so a concurrent Correct never observes a half-freed
 // group (see reloadGroup).
-func (h *Harper) watchUserDict(done <-chan struct{}) {
-	last := dictModTime(h.opts.UserDictPath)
+func (h *Harper) watchUserDict(done <-chan struct{}, last int64) {
 	ticker := time.NewTicker(h.pollInterval)
 	defer ticker.Stop()
 	for {

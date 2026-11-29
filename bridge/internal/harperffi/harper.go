@@ -132,11 +132,16 @@ func NewWithOptions(opts Options) *Harper {
 // the goroutine never races the field. Tests use a short interval; production
 // goes through NewWithOptions (the default interval).
 func newWithPollInterval(opts Options, pollInterval time.Duration) *Harper {
+	var initialDictModTime int64
+	if opts.UserDictPath != "" {
+		// The watcher must find writes that occur during the initial build.
+		initialDictModTime = dictModTime(opts.UserDictPath)
+	}
 	grp, dict := buildGroup(opts)
 	h := &Harper{grp: grp, dict: dict, opts: opts, pollInterval: pollInterval}
 	if opts.UserDictPath != "" {
 		h.done = make(chan struct{})
-		go h.watchUserDict(h.done)
+		go h.watchUserDict(h.done, initialDictModTime)
 	}
 	return h
 }
