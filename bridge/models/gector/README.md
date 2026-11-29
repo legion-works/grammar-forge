@@ -7,56 +7,39 @@ re-fetched in CI / Docker via `scripts/fetch-models.sh`.
 
 ## Source
 
-- **Model:** [`Meyssa/gector-large-2024`](https://huggingface.co/Meyssa/gector-large-2024) — Grammarly GECToR-2024, RoBERTa-large backbone, **Apache-2.0** license. Pre-exported INT8 ONNX — plain download, no Optimum/custom-export step required. 5 002 GECToR tag classes (`$KEEP`, `$DELETE`, `$REPLACE_*`, `$APPEND_*`, `$TRANSFORM_*`); labels are in `config.json` `id2label` (no separate `labels.json`).
+- **Model:** [`Meyssa/gector-large-2024`](https://huggingface.co/Meyssa/gector-large-2024/tree/93faea4b7a13a0384a37b10779a567dacea5ba41) supplies the GECToR-2024 INT8 ONNX model. The license is Apache-2.0.
+  The upstream `id2label.json` file contains all 5002 tags.
+  The fetch script adds `id2label` and `label2id` to `config.json` for Hugot.
 - **Native libraries (`libonnxruntime.so`, `libtokenizers.a`):** the
   `hugot v0.7.5` release for linux-x64:
   <https://github.com/knights-analytics/hugot/releases/tag/v0.7.5>.
   Place them in `bridge/native/` (also gitignored).
-- **Verb-form vocabulary:** `verb-form-vocab.txt` is fetched from
-  [grammarly/gector](https://github.com/grammarly/gector/blob/master/data/verb-form-vocab.txt)
-  — required for `$TRANSFORM_VERB_*` tags. Without it, the decoder gracefully
-  skips those tags (degraded quality, no crash).
+- **Verb-form vocabulary:** The fetch script gets `verb-form-vocab.txt` from
+  [grammarly/gector](https://github.com/grammarly/gector/blob/4ad259f25c6bb408a99788d468cd8958845e647e/data/verb-form-vocab.txt).
+  The decoder uses this file for `$TRANSFORM_VERB_*` tags.
+  Without this file, the decoder ignores these tags.
 
 ## Files (what to fetch)
 
 | File | Source | Notes |
 |---|---|---|
 | `model.onnx` | `Meyssa/gector-large-2024` → `onnx/model_quantized.onnx` | INT8, ~345 MB; plain download |
-| `config.json` | `Meyssa/gector-large-2024` | RoBERTa-large config; `id2label` holds all 5002 tag classes |
+| `config.json` | `Meyssa/gector-large-2024` | RoBERTa-large config. The script adds `id2label` and `label2id`. |
+| `id2label.json` | `Meyssa/gector-large-2024` | The script uses this file to prepare `config.json`. |
 | `tokenizer.json` | `Meyssa/gector-large-2024` | RoBERTa BPE tokenizer |
 | `tokenizer_config.json` | `Meyssa/gector-large-2024` | Tokenizer settings |
 | `vocab.json` | `Meyssa/gector-large-2024` | RoBERTa BPE vocabulary |
 | `merges.txt` | `Meyssa/gector-large-2024` | RoBERTa BPE merge rules |
 | `special_tokens_map.json` | `Meyssa/gector-large-2024` | Special-token ids |
-| `verb-form-vocab.txt` | `https://raw.githubusercontent.com/grammarly/gector/master/data/verb-form-vocab.txt` | ~4.4 MB; required for verb-form transforms |
+| `verb-form-vocab.txt` | `grammarly/gector` | ~4.4 MB. The decoder uses this file for verb-form transforms. |
 
 ## CI / Docker fetch
 
-The `bridge/Dockerfile` assumes the model + native libs are present in the
-build context. In CI, fetch them BEFORE `docker build`:
+Install `python3` or `jq` before you run the fetch script.
+To get the GECToR bundle for the Docker smoke test, run this command from the repository root:
 
 ```bash
-mkdir -p bridge/models/gector bridge/native
-
-# 1. Fetch GECToR model + support files (all plain downloads).
-GECTOR_DIR=bridge/models/gector
-GECTOR_REPO="https://huggingface.co/Meyssa/gector-large-2024/resolve/main"
-
-# model.onnx is at onnx/model_quantized.onnx on HuggingFace
-curl -fL --retry 5 -C - -o "$GECTOR_DIR/model.onnx.partial" \
-  "$GECTOR_REPO/onnx/model_quantized.onnx"
-mv "$GECTOR_DIR/model.onnx.partial" "$GECTOR_DIR/model.onnx"
-
-for f in config.json tokenizer.json tokenizer_config.json vocab.json merges.txt special_tokens_map.json; do
-  curl -fL --retry 5 -o "$GECTOR_DIR/$f" "$GECTOR_REPO/$f"
-done
-
-curl -fL --retry 5 -o "$GECTOR_DIR/verb-form-vocab.txt" \
-  "https://raw.githubusercontent.com/grammarly/gector/master/data/verb-form-vocab.txt"
-
-# 2. Fetch native libs from hugot v0.7.5 release
-curl -fsSL https://github.com/knights-analytics/hugot/releases/download/v0.7.5/libonnxruntime-linux-x64.tar.gz | tar -xz -C bridge/native/
-curl -fsSL https://github.com/knights-analytics/hugot/releases/download/v0.7.5/libtokenizers-linux-x64.tar.gz | tar -xz -C bridge/native/
+./scripts/fetch-models.sh --gector-only
 ```
 
 ## Test in development
@@ -73,7 +56,5 @@ GF_GECTOR_MODEL_DIR=~/projects/grammar-forge-spike/gector2024/hugot-layout \
 
 ## Gitignore + native libs note
 
-All model weight files (`*.onnx`, `*.gguf`, `vocab.json`, `merges.txt`,
-`tokenizer*.json`, `config.json`, `verb-form-vocab.txt`) are gitignored via
-the root `.gitignore`. Only this `README.md` is tracked. Native libs
-(`bridge/native/`) are similarly gitignored — fetch via `scripts/fetch-models.sh`.
+Only `README.md` is in Git.
+To get the native libraries for a local build, run `scripts/fetch-models.sh` without `--gector-only`.

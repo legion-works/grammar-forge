@@ -55,11 +55,11 @@ The script checks if Docker lists the NVIDIA runtime. It does not test GPU acces
 If the result is inconclusive, the script shows a command to test GPU access with a local image.
 See [CPU-only](#cpu-only) to run with or without an LLM on a system without a GPU.
 
+Install `python3` or `jq` so the fetch script can prepare the GECToR configuration.
 Before you start the bridge, [prepare the data directory](#bridge-data-ownership).
 
 ```bash
-# 0. Provision model assets (~4.2 GB GGUF, GECToR INT8 ONNX, MiniLM ONNX,
-#    native libs). All plain downloads — no custom export or quantize step.
+# 0. Download the model assets and native libraries.
 ./scripts/fetch-models.sh
 
 # 1. Start the bridge and llama.cpp
@@ -156,7 +156,7 @@ Then select one of these options:
 
 **Option A: fast path only.** Harper and GECToR run on the CPU. No LLM or GPU is necessary.
 
-Download the GECToR bundle:
+Install `python3` or `jq`, then download the GECToR bundle:
 
 ```bash
 ./scripts/fetch-models.sh --gector-only

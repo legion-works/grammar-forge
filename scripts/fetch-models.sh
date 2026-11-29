@@ -4,7 +4,6 @@
 #   - hugot native libs (libonnxruntime, etc.) -> bridge/native/
 #   - GECToR model + support files + verb-form vocab -> bridge/models/gector/
 #   - MiniLM semantic-verifier model + tokenizer     -> bridge/models/minilm/
-# All assets are plain downloads — no custom export or quantize step required.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -17,13 +16,47 @@ GGUF_REPO="unsloth/gemma-4-E4B-it-qat-GGUF"
 GGUF_FILE="gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf"
 # Meyssa/gector-large-2024 = Grammarly GECToR-2024, RoBERTa-large, Apache-2.0.
 # Pre-exported INT8 ONNX — plain download, no Optimum/custom-export step.
-# Labels are in config.json id2label (5002 entries); no separate labels.json.
-GECTOR_REPO="https://huggingface.co/Meyssa/gector-large-2024/resolve/main"
+GECTOR_REPO="https://huggingface.co/Meyssa/gector-large-2024/resolve/93faea4b7a13a0384a37b10779a567dacea5ba41"
+GECTOR_VERB_VOCAB_URL="https://raw.githubusercontent.com/grammarly/gector/4ad259f25c6bb408a99788d468cd8958845e647e/data/verb-form-vocab.txt"
 # sentence-transformers/all-MiniLM-L6-v2 = 6-layer 22M-param MiniLM, Apache-2.0.
 # HF ships a plain FP32 ONNX export at onnx/model.onnx — ~90 MB. hugot's
 # feature-extraction pipeline mean-pools and L2-normalizes the output, so the
 # exported graph is enough; no quantize step is performed here.
 MINILM_REPO="https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main"
+
+# Hugot reads the maps from config.json. The upstream model stores them in id2label.json.
+merge_gector_config() {
+  local config="$GECTOR_DIR/config.json" labels="$GECTOR_DIR/id2label.json"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$config" "$labels" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+config_path, labels_path = map(Path, sys.argv[1:])
+config = json.loads(config_path.read_text(encoding="utf-8"))
+if "id2label" not in config:
+    labels = json.loads(labels_path.read_text(encoding="utf-8"))
+    config["id2label"] = labels
+    config["label2id"] = {label: int(index) for index, label in labels.items()}
+    partial_path = config_path.with_suffix(".json.partial")
+    partial_path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+    partial_path.replace(config_path)
+PY
+  elif command -v jq >/dev/null 2>&1; then
+    if jq -e 'has("id2label")' "$config" >/dev/null; then
+      return
+    fi
+    jq --slurpfile labels "$labels" '
+      .id2label = $labels[0] |
+      .label2id = (.id2label | to_entries | map({key: .value, value: (.key | tonumber)}) | from_entries)
+    ' "$config" > "$config.partial"
+    mv "$config.partial" "$config"
+  else
+    echo "GECToR config needs python3 or jq. Install one and run this script again." >&2
+    return 1
+  fi
+}
 
 fetch_gector() {
   mkdir -p "$GECTOR_DIR"
@@ -36,16 +69,18 @@ fetch_gector() {
   fi
 
   echo "==> GECToR support files"
-  for f in config.json tokenizer.json tokenizer_config.json vocab.json merges.txt special_tokens_map.json; do
+  for f in config.json id2label.json tokenizer.json tokenizer_config.json vocab.json merges.txt special_tokens_map.json; do
     if [ ! -f "$GECTOR_DIR/$f" ]; then
-      curl -fL --retry 5 -o "$GECTOR_DIR/$f" "$GECTOR_REPO/$f"
+      curl -fL --retry 5 -o "$GECTOR_DIR/$f.partial" "$GECTOR_REPO/$f"
+      mv "$GECTOR_DIR/$f.partial" "$GECTOR_DIR/$f"
     fi
   done
+  merge_gector_config
 
   echo "==> GECToR verb-form vocabulary"
   if [ ! -f "$GECTOR_DIR/verb-form-vocab.txt" ]; then
-    curl -fL --retry 5 -o "$GECTOR_DIR/verb-form-vocab.txt" \
-      "https://raw.githubusercontent.com/grammarly/gector/master/data/verb-form-vocab.txt"
+    curl -fL --retry 5 -o "$GECTOR_DIR/verb-form-vocab.txt.partial" "$GECTOR_VERB_VOCAB_URL"
+    mv "$GECTOR_DIR/verb-form-vocab.txt.partial" "$GECTOR_DIR/verb-form-vocab.txt"
   fi
 }
 
