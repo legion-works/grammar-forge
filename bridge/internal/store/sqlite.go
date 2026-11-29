@@ -62,21 +62,25 @@ type SQLite struct {
 	db *sql.DB
 }
 
-// Open opens (or creates) the database at path and ensures the schema exists.
+// Open opens a writable SQLite database at path.
 func Open(path string) (*SQLite, error) {
 	// WAL + busy_timeout: concurrent /correct logging and /signal updates on
 	// the default rollback journal produce "database is locked" under real
 	// typing load. WAL allows a reader/writer mix; busy_timeout makes a
 	// briefly-blocked writer wait instead of erroring.
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)")
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=rwc&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)")
 	if err != nil {
-		return nil, fmt.Errorf("open sqlite: %w", err)
+		return nil, fmt.Errorf("open sqlite %q: %w", path, err)
 	}
-	if err := db.Ping(); err != nil {
-		return nil, fmt.Errorf("ping sqlite: %w", err)
+	// SQLite can open a database in read-only mode without an error.
+	// Write to the database header and roll back the change.
+	if _, err := db.Exec("BEGIN IMMEDIATE; PRAGMA user_version = 0; ROLLBACK;"); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("check sqlite write access for %q: %w", path, err)
 	}
 	if _, err := db.Exec(schema); err != nil {
-		return nil, fmt.Errorf("create schema: %w", err)
+		_ = db.Close()
+		return nil, fmt.Errorf("create schema in %q: %w", path, err)
 	}
 	return &SQLite{db: db}, nil
 }

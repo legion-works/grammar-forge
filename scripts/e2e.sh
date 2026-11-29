@@ -5,6 +5,9 @@
 # load takes a few seconds, no download.
 set -euo pipefail
 
+mkdir -p ./data
+export GF_UID="${GF_UID:-$(id -u)}" GF_GID="${GF_GID:-$(id -g)}"
+
 cleanup() { docker compose down -v >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 

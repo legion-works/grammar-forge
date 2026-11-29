@@ -51,6 +51,8 @@ The bridge also has rephrase alternatives, offline synonyms (Moby Thesaurus), a 
 
 Docker and an NVIDIA GPU are necessary for the default stack. See [CPU-only](#cpu-only) to run with or without an LLM on a system without a GPU.
 
+Before you start the bridge, [prepare the data directory](#bridge-data-ownership).
+
 ```bash
 # 0. Provision model assets (~4.2 GB GGUF, GECToR INT8 ONNX, MiniLM ONNX,
 #    native libs). All plain downloads — no custom export or quantize step.
@@ -65,6 +67,32 @@ curl -s -X POST http://localhost:8000/v2/check -d "text=I has three cats" -d "la
 ```
 
 To use a different backend, set `GF_LLM_BASE_URL`, `GF_LLM_MODEL`, and `GF_LLM_FORMAT` in `services.bridge.environment` in a Compose override. A shell export alone does not change the values in the Compose file.
+
+### Bridge data ownership
+
+Run these commands from the repository directory as your usual user, not as root. Use the same user each time you start the bridge.
+
+```sh
+mkdir -p ./data
+export GF_UID="$(id -u)" GF_GID="$(id -g)"
+```
+
+Compose uses `1000:1000` if you do not set `GF_UID` and `GF_GID`.
+If your IDs are different, export them each time or set them in the Compose `.env` file.
+
+If an earlier installation left `./data` or its files owned by root, stop the stack before you start the new version. Run this command to change the owner without replacing the database or dictionary:
+
+```sh
+sudo chown -R "$(id -u):$(id -g)" ./data
+```
+
+Set the IDs as shown above, then start the stack again.
+The current bridge stops and logs an error if it cannot write to the database or dictionary.
+Earlier bridge images can start with read-only data.
+Run `docker compose logs bridge` to see which path to check.
+
+The image runs as root unless you set a user.
+In a custom Compose file, give the non-root user write access to the host directory at `/data`.
 
 ### macOS (Apple Silicon / Metal)
 

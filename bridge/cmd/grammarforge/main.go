@@ -48,7 +48,7 @@ func main() {
 
 	st, err := store.Open(cfg.DBPath)
 	if err != nil {
-		slog.Error("open store", "err", err)
+		slog.Error("correction database unavailable", "err", err, "help", "See README.md#bridge-data-ownership")
 		os.Exit(1)
 	}
 	defer func() { _ = st.Close() }()
@@ -57,18 +57,15 @@ func main() {
 		slog.Warn("retention prune failed", "err", err)
 	}
 
-	// User dictionary: must be open AND the file must exist on disk before
-	// the fast path is built (harper_create_merged_dict reads the path at
-	// construction time). Best-effort: a missing or unwriteable file
-	// disables the feature (the restserver/dictionary routes 503, the LLM
-	// re-flag suppression is a no-op) rather than failing startup.
+	// Harper reads the user dictionary when it starts.
 	dict, err := dictionary.Open(cfg.HarperUserDictPath)
+	if err == nil {
+		err = dict.EnsureFile()
+	}
 	if err != nil {
-		slog.Warn("user dictionary unavailable", "err", err)
-		dict = nil
-	} else if err := dict.EnsureFile(); err != nil {
-		slog.Warn("user dictionary file not creatable; disabling", "err", err)
-		dict = nil
+		slog.Error("user dictionary unavailable", "path", cfg.HarperUserDictPath,
+			"err", err, "help", "See README.md#bridge-data-ownership")
+		os.Exit(1)
 	}
 
 	fast, cleanup := buildFastPath(cfg)
@@ -90,9 +87,7 @@ func main() {
 	// Protected vocabulary: the chat prompts list the user-dictionary words so
 	// the LLM stops "correcting" them (the allowlist below only filters output
 	// post-hoc). Empty dictionary => byte-identical prompts.
-	if dict != nil {
-		pb.SetVocabularySource(dict)
-	}
+	pb.SetVocabularySource(dict)
 	// Seed the configured English dialect into the LLM prompts so the slow path
 	// matches Harper's fast-path dialect (e.g. British keeps organise/colour).
 	// American (default) appends nothing — the golden-eval baseline is unchanged.
@@ -164,9 +159,7 @@ func main() {
 	}
 	// LLM re-flag suppression: the *dictionary.Store satisfies
 	// correction.WordAllowlist (Contains) directly — no adapter needed.
-	if dict != nil {
-		svc.SetWordAllowlist(dict)
-	}
+	svc.SetWordAllowlist(dict)
 	// LLM over-edit repair: deterministic text-level reverts of measured
 	// over-edit classes (see internal/correction/overedit.go), applied to
 	// LLM grammar output before diffing. Default on; GF_OVEREDIT_FILTER=false
@@ -381,9 +374,7 @@ func main() {
 	}()
 
 	rest := restserver.New(restserver.Config{Addr: cfg.RESTAddr}, svc)
-	if dict != nil {
-		rest.SetDictionary(dict)
-	}
+	rest.SetDictionary(dict)
 	if err := rest.Start(); err != nil {
 		slog.Error("rest server failed", "err", err)
 		os.Exit(1)

@@ -19,7 +19,11 @@ services:
         condition: service_healthy
         required: false
     volumes:
-      - ./data:/data
+      - type: bind
+        source: ./data
+        target: /data
+        bind:
+          create_host_path: false
       - ./bridge/models/gector:/models/gector:ro
       - ./bridge/models/minilm:/models/minilm:ro
     environment:
@@ -47,6 +51,7 @@ services:
       options:
         max-size: "50m"
         max-file: "5"
+    user: "${GF_UID:-1000}:${GF_GID:-1000}"
 
   # OPTIONAL second correction source (profile-gated; see header). The bridge's
   # own /v2/check serves LT-protocol clients without this container — and

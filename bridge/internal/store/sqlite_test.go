@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -16,6 +17,51 @@ func newTestStore(t *testing.T) *SQLite {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.Close() })
 	return s
+}
+
+func TestOpenChecksDatabaseWriteAccess(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		file os.FileMode
+		dir  os.FileMode
+	}{
+		{"writable", 0o600, 0o700},
+		{"read-only database", 0o444, 0o700},
+		{"read-only directory", 0o600, 0o555},
+		{"read-only database and directory", 0o444, 0o555},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.name != "writable" && os.Geteuid() == 0 {
+				t.Skip("root can write to read-only paths")
+			}
+			dir := t.TempDir()
+			path := filepath.Join(dir, "corrections.db")
+			initial, err := Open(path)
+			require.NoError(t, err)
+			_, err = initial.db.Exec("PRAGMA user_version = 17")
+			require.NoError(t, err)
+			require.NoError(t, initial.Close())
+			require.NoError(t, os.Chmod(path, tc.file))
+			require.NoError(t, os.Chmod(dir, tc.dir))
+			t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o700)) })
+
+			opened, err := Open(path)
+			if opened != nil {
+				t.Cleanup(func() { require.NoError(t, opened.Close()) })
+			}
+			if tc.name == "writable" {
+				require.NoError(t, err)
+				var version int
+				require.NoError(t, opened.db.QueryRow("PRAGMA user_version").Scan(&version))
+				require.Equal(t, 17, version)
+				_, _, err = opened.LogCorrection(t.Context(), correction.Event{Original: "test"})
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, path)
+			require.Nil(t, opened)
+		})
+	}
 }
 
 func TestLogCorrectionAndCount(t *testing.T) {

@@ -64,19 +64,29 @@ func Open(path string) (*Store, error) {
 	return s, nil
 }
 
-// EnsureFile creates the file (and any missing parent directories) if it does
-// not already exist. Idempotent; existing files are untouched.
+// EnsureFile makes the file if necessary and checks write access.
 func (s *Store) EnsureFile() error {
-	if dir := filepath.Dir(s.path); dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return fmt.Errorf("dictionary: mkdir: %w", err)
-		}
+	dir := filepath.Dir(s.path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("dictionary: mkdir: %w", err)
 	}
 	f, err := os.OpenFile(s.path, os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return fmt.Errorf("dictionary: create: %w", err)
 	}
-	return f.Close()
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("dictionary: close: %w", err)
+	}
+
+	// Dictionary updates replace the file. The parent directory must be writable.
+	probe, err := os.CreateTemp(dir, ".user-dict-write-check-*")
+	if err != nil {
+		return fmt.Errorf("dictionary: check write access: %w", err)
+	}
+	if err := errors.Join(probe.Close(), os.Remove(probe.Name())); err != nil {
+		return fmt.Errorf("dictionary: remove write check file: %w", err)
+	}
+	return nil
 }
 
 // load reads the file at s.path, replacing the in-memory state. Caller must

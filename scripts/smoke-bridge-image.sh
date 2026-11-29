@@ -18,6 +18,7 @@ log="$work_dir/bridge.log"
 cleanup() {
   status=$?
   trap - 0
+  docker rm -f "$container-readonly" >/dev/null 2>&1 || true
   if docker rm -f "$container" >/dev/null 2>&1; then
     wait "$run_pid" || true
   fi
@@ -27,14 +28,21 @@ cleanup() {
       cat "$log" >&2
     fi
   fi
-  rm -f "$log"
+  rm -f "$log" "$work_dir/data/corrections.db" "$work_dir/data/corrections.db-wal" \
+    "$work_dir/data/corrections.db-shm" "$work_dir/data/user-dict.txt"
+  if [ -d "$work_dir/data" ]; then
+    rmdir "$work_dir/data"
+  fi
   rmdir "$work_dir"
   exit "$status"
 }
 trap cleanup 0
 trap 'exit 1' HUP INT TERM
 
+mkdir "$work_dir/data"
+bridge_user="$(id -u):$(id -g)"
 docker run --rm --pull=never --name "$container" --network bridge \
+  --user "$bridge_user" --mount "type=bind,src=$work_dir/data,dst=/data" \
   --publish "$address:8000" \
   --mount "type=bind,src=$model_dir,dst=/models/gector,readonly" \
   -e GF_LLM_BASE_URL=http://127.0.0.1:9/v1 \
@@ -68,3 +76,17 @@ if ! printf '%s\n' "$response" | jq -e --arg expected "$expected" \
 fi
 
 printf 'PASS: /health reports ok. /correct shows GECToR replacement "%s".\n' "$expected"
+
+docker stop "$container" >/dev/null
+wait "$run_pid" || true
+test -s "$work_dir/data/corrections.db"
+status=0
+startup=$(timeout 30 docker run --rm --pull=never --name "$container-readonly" --network none \
+  --user "$bridge_user" --mount "type=bind,src=$work_dir/data,dst=/data" \
+  --mount "type=bind,src=$work_dir/data/corrections.db,dst=/data/corrections.db,readonly" \
+  "$1" 2>&1) || status=$?
+if [ "$status" != 1 ] || ! printf '%s\n' "$startup" | grep -Fq 'correction database unavailable'; then
+  printf 'FAIL: expected the bridge to reject a read-only correction database (exit %s).\n%s\n' "$status" "$startup" >&2
+  exit 1
+fi
+printf 'PASS: the bridge rejected a read-only correction database.\n'
