@@ -33,7 +33,11 @@ COPY native/harper-c/ /tmp/harper-c/
 # unchanged harper-c (the common case) relinks from cache instead of a cold
 # Rust build. The cp pulls the artifact OUT of the ephemeral target cache into a
 # real image path within the same RUN (cache mounts are not committed to layers).
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+# On arm64, the harper and tokenizers-arm64 build steps run in parallel and use
+# the same registry cache. The sharing=locked option lets only one cargo process
+# use the cache at a time. Without it, cargo can stop with the error
+# "failed to unpack package".
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/tmp/harper-c/target \
     (cd /tmp/harper-c && cargo build --release --locked) \
     && mkdir -p /out/harper-native \
@@ -50,7 +54,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Cache mounts persist the cargo registry + target dir across builds —
 # unchanged source (the common case) relinks from cache.
 RUN git clone --depth 1 --branch v1.27.0 https://github.com/daulet/tokenizers /tmp/tokenizers
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/tmp/tokenizers/target \
     (cd /tmp/tokenizers && cargo build --release --locked) \
     && mkdir -p /out \
