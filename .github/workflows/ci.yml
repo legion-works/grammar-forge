@@ -4,6 +4,7 @@ on:
     branches: [master, main, dev]
   push:
     branches: [master, main, dev]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -11,6 +12,9 @@ permissions:
 jobs:
   changes:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       go: ${{ steps.filter.outputs.go }}
       proto: ${{ steps.filter.outputs.proto }}
@@ -21,6 +25,7 @@ jobs:
       - uses: dorny/paths-filter@v3
         id: filter
         with:
+          base: ${{ github.event_name == 'workflow_dispatch' && 'dev' || '' }}
           # Each filter includes this workflow file: a change to the CI
           # definition must re-run the jobs it configures, or a fix to a job
           # (tool version, flags) merges "green" without that job ever running.
@@ -212,12 +217,13 @@ jobs:
           pnpm run build
 
   ci-complete:
-    needs: [secrets, go, proto, docker, clients]
+    needs: [changes, secrets, go, proto, docker, clients]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Verify required jobs succeeded
         run: |
+          if [ "${{ needs.changes.result }}" != "success" ]; then echo "changes failed"; exit 1; fi
           if [ "${{ needs.secrets.result }}" != "success" ]; then echo "secrets failed"; exit 1; fi
           if [ "${{ needs.go.result }}" != "success" ] && [ "${{ needs.go.result }}" != "skipped" ]; then echo "go failed"; exit 1; fi
           if [ "${{ needs.proto.result }}" != "success" ] && [ "${{ needs.proto.result }}" != "skipped" ]; then echo "proto failed"; exit 1; fi
