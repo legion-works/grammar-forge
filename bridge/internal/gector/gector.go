@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"sync"
 
 	"github.com/grammarforge/bridge/internal/correction"
@@ -54,9 +55,11 @@ func New(modelDir string) (*GECToR, error) {
 		_ = sess.Destroy()
 		return nil, fmt.Errorf("gector pipeline: %w", err)
 	}
-	vocab, err := loadVerbVocab(modelDir + "/verb-form-vocab.txt")
+	vocabPath := filepath.Join(modelDir, "verb-form-vocab.txt")
+	vocab, err := loadVerbVocab(vocabPath)
 	if err != nil {
-		// non-fatal: decode degrades gracefully (no verb-form corrections)
+		slog.Default().Warn("gector verb-form vocabulary unavailable; verb-form corrections disabled",
+			"path", vocabPath, "err", err)
 		vocab = VerbVocab{}
 	}
 	return &GECToR{session: sess, pipeline: pipe, vocab: vocab, passes: 1}, nil

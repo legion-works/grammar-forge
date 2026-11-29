@@ -3,8 +3,11 @@
 package gector
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/grammarforge/bridge/internal/correction"
@@ -23,6 +26,32 @@ func modelDir(t *testing.T) string {
 		t.Skipf("GECToR model not present at %s; skipping", d)
 	}
 	return d
+}
+
+func TestGECToRWarnsWhenVerbFormVocabularyIsMissing(t *testing.T) {
+	if os.Getenv("GF_ORT_LIB_DIR") == "" {
+		t.Setenv("GF_ORT_LIB_DIR", "../../native")
+	}
+	source, err := filepath.Abs(modelDir(t))
+	require.NoError(t, err)
+	withoutVocab := t.TempDir()
+	for _, name := range []string{"config.json", "model.onnx", "tokenizer.json"} {
+		require.NoError(t, os.Symlink(filepath.Join(source, name), filepath.Join(withoutVocab, name)))
+	}
+
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+
+	g, err := New(withoutVocab)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, g.Close()) })
+
+	require.Empty(t, g.vocab)
+	require.Contains(t, logs.String(), `"level":"WARN"`)
+	require.Contains(t, logs.String(), `"path":"`+filepath.Join(withoutVocab, "verb-form-vocab.txt")+`"`)
+	require.Equal(t, 1, bytes.Count(logs.Bytes(), []byte(`"level":"WARN"`)))
 }
 
 func TestGECToRCorrectsStructuralErrors(t *testing.T) {
