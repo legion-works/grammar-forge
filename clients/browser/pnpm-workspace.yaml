@@ -14,3 +14,9 @@ ignoredBuiltDependencies:
 allowBuilds:
   esbuild: set this to true or false
   spawn-sync: set this to true or false
+overrides:
+  firefox-profile>adm-zip: '>=0.6.1 <0.7'
+  fx-runner>shell-quote: '>=1.9.0 <2'
+  oxfmt>tinypool: '>=2.1.2 <3'
+  web-ext-run>tmp: '>=0.2.6 <0.3'
+  wxt>esbuild: '>=0.28.1 <0.29'
