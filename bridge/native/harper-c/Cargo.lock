@@ -245,6 +245,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "boxcar"
+version = "0.2.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "36f64beae40a84da1b4b26ff2761a5b895c12adc41dc25aaee1c4f2bbfe97a6e"
+
+[[package]]
 name = "bumpalo"
 version = "3.20.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -594,40 +600,6 @@ name = "bytes"
 version = "1.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e748733b7cbc798e1434b6ac524f0c1ff2ab456fe201501e6497c8417a4fc33"
-
-[[package]]
-name = "cached"
-version = "0.59.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "53b6f5d101f0f6322c8646a45b7c581a673e476329040d97565815c2461dd0c4"
-dependencies = [
- "ahash",
- "cached_proc_macro",
- "cached_proc_macro_types",
- "hashbrown 0.16.1",
- "once_cell",
- "parking_lot",
- "thiserror 2.0.18",
- "web-time",
-]
-
-[[package]]
-name = "cached_proc_macro"
-version = "0.27.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8ebcf9c75f17a17d55d11afc98e46167d4790a263f428891b8705ab2f793eca3"
-dependencies = [
- "darling 0.20.11",
- "proc-macro2",
- "quote",
- "syn",
-]
-
-[[package]]
-name = "cached_proc_macro_types"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ade8366b8bd5ba243f0a58f036cc0ca8a2f069cff1a2351ef1cac6b083e16fc0"
 
 [[package]]
 name = "candle-core"
@@ -2213,9 +2185,8 @@ dependencies = [
 
 [[package]]
 name = "harper-brill"
-version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c73f7f55b54bf307d042b4becdee13e5b9f9bcc101f8337f8aa76833944c45bb"
+version = "3.3.0"
+source = "git+https://github.com/Automattic/harper.git?rev=8ad653e68d1dd4a809b3d1124249cad8573a4731#8ad653e68d1dd4a809b3d1124249cad8573a4731"
 dependencies = [
  "harper-pos-utils",
  "serde_json",
@@ -2229,22 +2200,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "harper-context-ranker"
+version = "3.3.0"
+source = "git+https://github.com/Automattic/harper.git?rev=8ad653e68d1dd4a809b3d1124249cad8573a4731#8ad653e68d1dd4a809b3d1124249cad8573a4731"
+dependencies = [
+ "hashbrown 0.16.1",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "harper-core"
-version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9283174c086ae4803fbc11c7eb5355f6585bed98a3f28f4634efa2e0e5757e8"
+version = "3.3.0"
+source = "git+https://github.com/Automattic/harper.git?rev=8ad653e68d1dd4a809b3d1124249cad8573a4731#8ad653e68d1dd4a809b3d1124249cad8573a4731"
 dependencies = [
  "ammonia",
  "bitflags",
  "blanket",
- "cached",
+ "boxcar",
  "foldhash 0.2.0",
  "fst",
  "harper-brill",
+ "harper-context-ranker",
  "harper-thesaurus",
  "hashbrown 0.16.1",
+ "indexmap",
  "is-macro",
- "itertools 0.14.0",
+ "itertools 0.15.0",
  "levenshtein_automata",
  "lru",
  "ordered-float 5.3.0",
@@ -2266,9 +2248,8 @@ dependencies = [
 
 [[package]]
 name = "harper-pos-utils"
-version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b89ab5d9c2195a4ace7fb80546732d28a67d63aa07ae9f342dd8e40feff9bf96"
+version = "3.3.0"
+source = "git+https://github.com/Automattic/harper.git?rev=8ad653e68d1dd4a809b3d1124249cad8573a4731#8ad653e68d1dd4a809b3d1124249cad8573a4731"
 dependencies = [
  "burn",
  "burn-ndarray",
@@ -2284,13 +2265,11 @@ dependencies = [
 
 [[package]]
 name = "harper-thesaurus"
-version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c8ab8d500c397f459c8290060334092af3739facc2ddc0356e59f6e7b6b8d717"
+version = "3.3.0"
+source = "git+https://github.com/Automattic/harper.git?rev=8ad653e68d1dd4a809b3d1124249cad8573a4731#8ad653e68d1dd4a809b3d1124249cad8573a4731"
 dependencies = [
  "hashbrown 0.16.1",
  "indexmap",
- "itertools 0.14.0",
  "ruzstd",
  "zstd",
 ]
@@ -2625,6 +2604,15 @@ name = "itertools"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2b192c782037fadd9cfa75548310488aabdbf3d2da73885b31bd0abd03351285"
+dependencies = [
+ "either",
+]
+
+[[package]]
+name = "itertools"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc"
 dependencies = [
  "either",
 ]
@@ -3851,9 +3839,9 @@ checksum = "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
 
 [[package]]
 name = "ruzstd"
-version = "0.8.3"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7c1c839d570d835527c9a5e4db7cb2198683a988cb9d7293fc8674e6bd58fc8"
+checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
 dependencies = [
  "twox-hash",
 ]
@@ -5590,27 +5578,27 @@ dependencies = [
 
 [[package]]
 name = "zstd"
-version = "0.13.3"
+version = "0.14.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e91ee311a569c327171651566e07972200e76fcfe2242a4fa446149a3881c08a"
+checksum = "465cb081cac3a28a84ef547702dba1fe0f4a9f22e4e57a0b675ceee028c2af80"
 dependencies = [
  "zstd-safe",
 ]
 
 [[package]]
 name = "zstd-safe"
-version = "7.2.4"
+version = "8.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f49c4d5f0abb602a93fb8736af2a4f4dd9512e36f7f570d66e65ff867ed3b9d"
+checksum = "9b09bddd92c53b91833f4df03e0ea07e02d8367cfcd15a3b9acda94fc273f793"
 dependencies = [
  "zstd-sys",
 ]
 
 [[package]]
 name = "zstd-sys"
-version = "2.0.16+zstd.1.5.7"
+version = "2.2.0+zstd.1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "91e19ebc2adc8f83e43039e79776e3fda8ca919132d68a1fed6a5faca2683748"
+checksum = "c3f4089cda6dda4dc43c43dd9f8964140064fd2f752f3da46c3a483c3c175160"
 dependencies = [
  "cc",
  "pkg-config",

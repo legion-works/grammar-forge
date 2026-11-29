@@ -16,6 +16,7 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [dependencies]
-harper-core = "2.4"
+# The v3.3.0 release is not on crates.io. Use its source revision.
+harper-core = { git = "https://github.com/Automattic/harper.git", rev = "8ad653e68d1dd4a809b3d1124249cad8573a4731", version = "=3.3.0" }
 
 [workspace]

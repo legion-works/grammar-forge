@@ -27,7 +27,7 @@ FROM rust:1-slim-bookworm AS harper
 RUN apt-get update && apt-get install -y --no-install-recommends \
         gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/*
-# Build the vendored fork (Cargo.lock pins the exact harper-core 2.4 dep set).
+# Cargo.lock pins the dependencies for the vendored Harper C library.
 COPY native/harper-c/ /tmp/harper-c/
 # Cache mounts persist the cargo registry + target dir across builds so an
 # unchanged harper-c (the common case) relinks from cache instead of a cold
