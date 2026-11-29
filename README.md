@@ -157,6 +157,18 @@ The fast-path-only results use bridge image 0.2.2. The full pipeline results are
 
 Correction quality on these tests is almost the same. The fast path suggests more edits to correct text. Its median latency was about 36 to 51 ms across the tests. On the clean-text and JFLEG tests, this was roughly one third of the July median latency. No GPU is necessary.
 
+For Discord and other casual chat, set `GF_FASTPATH_CHAT_FILTERS` and `GF_FASTPATH_PAIRED_CAPITALIZATION` to `"true"` in `services.bridge.environment`. See [Bridge configuration](#bridge-configuration). The default configuration keeps the two settings off.
+
+The table shows fast-path-only results measured on the development build.
+
+| Configuration | CoNLL-14 F0.5 | BEA-2019 dev F0.5 | Clean sentences with false positives | Casual subset |
+|---|---:|---:|---:|---:|
+| Two settings off | 58.98 | 45.21 | 31/155 | 11/12 |
+| Chat filters only | 58.98 | 45.57 | 16/155 | 1/12 |
+| Chat filters and paired capitalization | 59.41 | 45.98 | 16/155 | 1/12 |
+
+With the chat filters on, paired capitalization added 94 correct edits on a held-out sample of 6,000 W&I sentences.
+
 **Option B: CPU llama.cpp.** Save this as `docker-compose.override.yml`. Use Docker Compose 2.24.4 or newer. The `!reset` tag removes the GPU reservation from the base file.
 
 ```yaml
@@ -175,9 +187,9 @@ Start the stack with `docker compose -f docker-compose.yml -f docker-compose.ove
 
 | Setting | Default | Effect |
 |---|---|---|
-| `GF_FASTPATH_CHAT_FILTERS` | `false` | Set to `true` to ignore some Harper and GECToR suggestions for chat text and code. |
-| `GF_FASTPATH_PAIRED_CAPITALIZATION` | `false` | Set to `true` to pair a GECToR capitalization with a fast-path edit that adds a sentence boundary. `GF_CAPITALIZATION_FIX` must be `true`. |
-| `GF_FASTPATH_PAIRED_CAPITALIZATION_MIN_CONFIDENCE` | `0.85` | Minimum confidence of the capitalization. If the value is not in `[0,1]`, the bridge uses the default. |
+| `GF_FASTPATH_CHAT_FILTERS` | `false` | Removes selected chat and code edits from Harper and GECToR before overlap resolution. This applies to the response and to streaming previews. |
+| `GF_FASTPATH_PAIRED_CAPITALIZATION` | `false` | Pairs a GECToR capitalization that the repair removed with punctuation that adds a sentence boundary. The bridge offers the pair as one edit in the response, not in previews. `GF_CAPITALIZATION_FIX` must be `true`. |
+| `GF_FASTPATH_PAIRED_CAPITALIZATION_MIN_CONFIDENCE` | `0.85` | Minimum confidence of the GECToR capitalization, not of the punctuation. If the value is not in `[0,1]`, the bridge uses the default. |
 
 ### Ports
 

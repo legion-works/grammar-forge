@@ -144,7 +144,9 @@ grammar-forge/
 - `bridge/internal/correction/overedit.go`: `DefaultNamedOverEditRules` lists six rules with stable IDs. `SetOverEditRules` creates a counter for each rule position.
 - `bridge/internal/correction/article.go`: Deterministic a/an article fix (`GF_ARTICLE_FIX`).
 - `bridge/internal/correction/irregular_plural.go`: Harper irregular-plural possessive misfire repair (`GF_IRREGULAR_PLURAL_FIX`).
-- `bridge/internal/correction/capitalization.go`: Harper mid-sentence capitalization misfire filter (`GF_CAPITALIZATION_FIX`).
+- `bridge/internal/correction/capitalization.go`: Removes incorrect mid-sentence capitalizations (`GF_CAPITALIZATION_FIX`).
+- `bridge/internal/correction/chat_filters.go`: Removes selected chat and code edits before overlap resolution (`GF_FASTPATH_CHAT_FILTERS`).
+- `bridge/internal/correction/paired_capitalization.go`: Pairs an eligible GECToR capitalization with a punctuation edit in the response (`GF_FASTPATH_PAIRED_CAPITALIZATION`).
 - `bridge/internal/correction/dialect_lexicon.go`: Embedded VarCon-derived British lexicon (`dialect_lexicon_british.txt`, 12,888 pairs, lazily parsed via `sync.Once`); constructor is `BritishLexicon() map[string]string`.
 - `bridge/internal/correction/dialect_repair.go`: `NewDialectSpellingRepair(lexicon)` — appendable `OverEditRule` reverting LLM Americanization of British input (`GF_DIALECT_SPELLING_GUARD`, British-only).
 - `bridge/internal/correction/calibration.go`: `ConfidenceCalibrator` caches Laplace-smoothed acceptance rates. `SetConfidenceCalibrator` and `SetEscalationCalibrator` can use the same instance.

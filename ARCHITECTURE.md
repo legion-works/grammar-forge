@@ -151,7 +151,7 @@ The correction core runs Harper and GECToR in process and caches sentence result
 1. REST handler decodes JSON, enforces `maxRequestBodyBytes` (256 KiB) — `bridge/internal/restserver/handlers.go` (`handleCorrect`).
 2. `Service.Correct` uses `SegmentSentences`. When `GF_LLM_SENTENCE_CONTEXT` is on, `neighborContext` supplies adjacent sentences. The whole-text fallback does not add neighbor context.
 3. For each sentence, look up in `sentenceCache`; on miss, run `correctOnce`. Concurrent identical-key correctOnce calls collapse onto ONE execution via a `singleflight.Group` (`s.sf`); on a piggybacked hit the caller's `sfDedupCount` is incremented atomically — the dedup is invisible to the caller because the per-correction logging must still run, but it spares the LLM/credit cost when racing debounces fire on the same sentence — `bridge/internal/correction/service.go` (`sf` field doc, `correctOnce`). On the caller side, concurrent whole-text `Correct` calls with the same `(request-shape, text)` key dedupe at the WHOLE-text level too via the same `s.sf` group, applied just below the per-sentence boundary (`service.go` line ~485, `sf.Do`).
-   1. `runFast` calls engines in parallel and collects results in engine order. It applies fast-path repairs, then calls `mergeSuggestions`. GECToR first uses `mergePasses` for its own edits.
+   1. `runFast` calls engines in parallel and collects results in engine order. It applies fast-path repairs, then calls `mergeSuggestions`. GECToR first uses `mergePasses` for its own edits. With `GF_FASTPATH_CHAT_FILTERS`, the bridge filters fast-path candidates before overlap resolution for the response and for streaming previews. The sentence cache can keep the candidates so the filter can use the current message as context.
    2. `ShouldEscalate` checks sentence length first. With `EscalateOnFastEdit` on, trusted sets also use the confidence floor. A non-trusted set can skip if calibration is active and each edit is non-grammar with sufficient calibrated confidence.
    3. `tryNBestEscalation` repairs candidates and calls `MajorityEdits`. Then the verifier checks the merged rewrite. If there are not sufficient usable candidates, the service uses the single-output path. That path repairs and checks the result before it makes the diff. The LLM-only path has no article repair. If the verifier rejects the result, the service keeps the fast edits. If there is no fast path, it gives no edits.
    4. Optional `appendStyleSuggestions` runs when `req.Picky == true`; style suggestions overlap-filtered against grammar edits.
@@ -160,6 +160,13 @@ The correction core runs Harper and GECToR in process and caches sentence result
 6. Clients apply suggestions locally. They send feedback to `POST /signal`. `Service.Signal` calls `store.LogSignal`.
 
 `Store.SignalRates` counts accepted and rejected edits but not ignored edits.
+
+**Optional fast-path filters and repairs:**
+
+- `GF_FASTPATH_CHAT_FILTERS` drops a Harper edit if its full span is `lol`, `brb`, `tbh`, `omg`, `ok`, or `raincheck`. It ignores letter case for these terms.
+- It drops edits in backtick code and on command flags such as `--flags`. It also drops edits on lines that start like code and have three or more code markers. For Harper spelling edits, it also drops edits on code identifiers. Examples include `snake_case`, `UPPER_SNAKE`, `camelCase`, `obj.field`, and uppercase acronyms such as `UTF` or `UTF-16`.
+- It drops case-only capitalizations from the two engines when the message has no uppercase letters or sentence-ending punctuation. This includes changes to `i` and proper nouns. Unicode sentence terminators count, also before closing quotation marks. For the same chat style, it can drop a GECToR suggestion to add a comma after an initial `nah`, `yeah`, `yep`, or `nope`.
+- The mid-sentence capitalization repair removes some GECToR capitalizations. With `GF_FASTPATH_PAIRED_CAPITALIZATION`, the bridge saves those at or above the confidence threshold. In `finalize`, the bridge pairs one with a selected punctuation edit that makes a sentence boundary. For example, it suggests `, they` → `. They` as one edit. It does not offer the saved capitalization alone or in a streaming preview. The standard reject suppression rules apply to the pair.
 
 **LLM wire format selection:**
 - `GF_LLM_FORMAT=grmr_native` → `prompt.Builder` renders the GRMR-V3 native completion format; `llm.Client` posts to `/v1/completions`.
