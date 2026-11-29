@@ -16,6 +16,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.3.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.2.2...grammar-forge-v0.3.0) (2026-11-29)
+
+
+### Features
+
+* **bridge:** chat and code false-positive filters for the fast path behind GF_FASTPATH_CHAT_FILTERS ([f0bf826](https://github.com/legion-works/grammar-forge/commit/f0bf826536651404e8463edf9126bae853f5512d))
+* **bridge:** pair restored GECToR capitalization with its sentence boundary behind GF_FASTPATH_PAIRED_CAPITALIZATION ([4f64864](https://github.com/legion-works/grammar-forge/commit/4f64864ef1ae0da6e5eec404aed325e965a97fa5))
+* **opencode:** adapt the OpenCode 2 composer ([7c379d1](https://github.com/legion-works/grammar-forge/commit/7c379d178c47fc64e67452caf135832418ae4ba1))
+* **opencode:** attach on untested OpenCode versions with a warning ([3af5ab6](https://github.com/legion-works/grammar-forge/commit/3af5ab6fa6efa4d159734bb7f42dccb4a521ccdc))
+* **opencode:** mask secret-shaped text before bridge requests ([251f47f](https://github.com/legion-works/grammar-forge/commit/251f47fb7e69fedba13f2db0318a24540723a54b))
+* **opencode:** ship the OpenCode 2 TUI plugin ([fea49b3](https://github.com/legion-works/grammar-forge/commit/fea49b3145ada2c7cef784090115aab4557add92))
+* **opencode:** show a card for the pinned suggestion ([8d5f719](https://github.com/legion-works/grammar-forge/commit/8d5f719e4d4894c75ebd5f0f8a73699154891972))
+
+
+### Bug Fixes
+
+* **bridge-client:** share strict loopback validation ([acb4931](https://github.com/legion-works/grammar-forge/commit/acb49312236ee3947dc83e7ee5d21449f7acd313))
+* **bridge:** drop invalid-span suggestions before logging so valid edits keep IDs ([e5e8e8e](https://github.com/legion-works/grammar-forge/commit/e5e8e8e3d1d61a5a813abca71bf2d2bcb7faa558))
+* **bridge:** emit paired capitalization only from final selection and validate its boundary ([2dd7a8a](https://github.com/legion-works/grammar-forge/commit/2dd7a8a94a7c88be1742df5c1e59bd1a39e9909c))
+* **bridge:** keep grammar edits over overlapping style edits ([84fbebb](https://github.com/legion-works/grammar-forge/commit/84fbebb28dec3933477b457ac40e6e87a3c547c4))
+* **bridge:** narrow fast-path chat filters and filter before overlap resolution ([a25d2be](https://github.com/legion-works/grammar-forge/commit/a25d2be4279e8cc8d432b45a61a915dbc37d6584))
+* **bridge:** prevent missed Harper reloads at startup ([63c5bd6](https://github.com/legion-works/grammar-forge/commit/63c5bd622bbfc5502bb64e06e6b56b7e14542855))
+* **bridge:** repair the arm64 ONNX Runtime download ([6f6a981](https://github.com/legion-works/grammar-forge/commit/6f6a9814417b507f011b3676d405ae86d7e9a338))
+* **bridge:** skip invalid spans in personalization examples ([a8a4061](https://github.com/legion-works/grammar-forge/commit/a8a406163643a9384903c4726736926364e9386e))
+* **bridge:** update Go toolchain and x/net for GO-2026-6611 ([09e4dfa](https://github.com/legion-works/grammar-forge/commit/09e4dfac5890d0cbadf950baed39af3616748ad7))
+* **bridge:** upgrade sqlite driver past the WAL-reset bug ([f8f500e](https://github.com/legion-works/grammar-forge/commit/f8f500ebcfbf8d71e25ea37797a90f71a434e923))
+* **bridge:** validate spans before merge and dedup; treat empty LLM output as a failed generation ([72dd34b](https://github.com/legion-works/grammar-forge/commit/72dd34bf35a3b65208af73a0e3b119756dd112c8))
+* **opencode:** avoid host key binding collisions ([f7ef91f](https://github.com/legion-works/grammar-forge/commit/f7ef91f0a98dc5cca602e0eb055ef897438544e0))
+* **opencode:** block bridge requests through ambient proxies ([26cfdae](https://github.com/legion-works/grammar-forge/commit/26cfdae231b0f774803b6faa01dcaad3a2c852cf))
+* **opencode:** clear pinned suggestions when the composer loses focus ([3f00e6d](https://github.com/legion-works/grammar-forge/commit/3f00e6d58ee44b1d086eaceda4164dc679c8c38e))
+* **opencode:** contain debug log write failures and cap buffered bytes ([1531f9e](https://github.com/legion-works/grammar-forge/commit/1531f9e5574c62c5e07f1958e4c8667038c0ef46))
+* **opencode:** force direct bridge fetches on supported Bun ([393b4a2](https://github.com/legion-works/grammar-forge/commit/393b4a2c16a1ef46b0066b619b880e89fcd01b23))
+* **opencode:** include object-form and leader host keys in the collision guard ([38074d3](https://github.com/legion-works/grammar-forge/commit/38074d383b46e4e135e44165e79a70f4228bd2a3))
+* **opencode:** mask quoted credentials and recognize PEM lines ([6517fd0](https://github.com/legion-works/grammar-forge/commit/6517fd0174f8eb17df80ce60f694cbfa4efba1b6))
+* **opencode:** preserve host keys and isolate tests ([19f3550](https://github.com/legion-works/grammar-forge/commit/19f3550bb7316f983b21773969dad5f6424b7922))
+* **opencode:** protect composer edits and correction payloads ([5b0ab8d](https://github.com/legion-works/grammar-forge/commit/5b0ab8db1bc0d8a14b48fb1ce887460c443368e8))
+* **opencode:** refine credential masking ([bf7e190](https://github.com/legion-works/grammar-forge/commit/bf7e190dc706e1bda155e0d0b941798494ea08a5))
+* **opencode:** reject a read-only composer cursor ([706839b](https://github.com/legion-works/grammar-forge/commit/706839b91d7964bfbd2fb8ec68030534693d4d51))
+* **opencode:** render the pinned card in full-width slots ([c02fa91](https://github.com/legion-works/grammar-forge/commit/c02fa916b08d878f9678c208ba357fd2b283508c))
+* **opencode:** write the debug log asynchronously so disk stalls cannot block the TUI ([30c5a1b](https://github.com/legion-works/grammar-forge/commit/30c5a1b824f0785854621f006effb370c4ca4797))
+* **overlay:** flip the rephrase control above when the clear rect leaves no room below ([d542a2e](https://github.com/legion-works/grammar-forge/commit/d542a2e9841ed1032693e772fbd8e2b321d65747))
+* **overlay:** keep the correction popover clear of the composer and toolbar ([e21d552](https://github.com/legion-works/grammar-forge/commit/e21d552cf7a70dfa15b1335bde257a382e2b5998))
+* **overlay:** place clear-rect surfaces on the side that fits ([5f64857](https://github.com/legion-works/grammar-forge/commit/5f6485788f849a96666955b2c7421f22d47e8287))
+* **scripts:** normalize the tokenizer archive only when it contains LLVM bitcode ([5c9e318](https://github.com/legion-works/grammar-forge/commit/5c9e31838962133968826f1671c2371bbcbe9dc4))
+* **scripts:** strip LLVM bitcode from the tokenizer archive for Go 1.26.11 ([b6ea9ed](https://github.com/legion-works/grammar-forge/commit/b6ea9edd1a005256a8e767d9b6fdaa01a370f300))
+
 ## [0.2.2](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.2.1...grammar-forge-v0.2.2) (2026-09-24)
 
 
