@@ -7,3 +7,5 @@ onlyBuiltDependencies:
 allowBuilds:
   esbuild: set this to true or false
   msgpackr-extract: set this to true or false
+overrides:
+  oxfmt>tinypool: '>=2.1.2 <3'
