@@ -11,6 +11,9 @@ import (
 
 func TestFastPathChatFilterRules(t *testing.T) {
 	t.Parallel()
+	emphasisTypo := "defina" + "tely"
+	tomorrowTypo := "Tommo" + "row"
+	receiveTypo := "reci" + "eve"
 	for _, tc := range []struct {
 		name, text, span, replacement string
 		model                         Model
@@ -20,13 +23,22 @@ func TestFastPathChatFilterRules(t *testing.T) {
 		{"chat term", "lol, not yet", "lol", "loll", ModelHarper, CategorySpelling, true},
 		{"chat term uppercase", "TBH the timing is good", "TBH", "THE", ModelHarper, CategorySpelling, true},
 		{"chat term substring", "a lollipop", "loll", "lol", ModelHarper, CategorySpelling, false},
-		{"chat term as grammar", "lol, not yet", "lol", "loll", ModelHarper, CategoryGrammar, false},
+		{"chat term as grammar", "lol, not yet", "lol", "loll", ModelHarper, CategoryGrammar, true},
+		{"chat expansion brb", "brb, someone's at the door", "brb", "be right back", ModelHarper, CategoryStyle, true},
+		{"chat expansion tbh", "same tbh", "tbh", "to be honest", ModelHarper, CategoryGrammar, true},
+		{"chat expansion omg", "omg the cat did it", "omg", "oh my god", ModelHarper, CategoryGrammar, true},
 		{"chat term GECToR", "tbh it works", "tbh", "the", ModelGECToR, CategorySpelling, false},
-		{"other all caps", "the AAA header", "AAA", "AA", ModelHarper, CategorySpelling, false},
-		{"digit", "the UTF-16 value", "UTF", "Uhf", ModelHarper, CategorySpelling, true},
-		{"underscore", "use GF_LOG_LEVEL here", "GF", "Go", ModelHarper, CategorySpelling, true},
-		{"plus", "compile C++", "C", "See", ModelHarper, CategorySpelling, true},
-		{"flag", "try --fresh-now", "fresh", "flesh", ModelHarper, CategorySpelling, true},
+		{"all caps acronym", "the AAA header", "AAA", "AA", ModelHarper, CategorySpelling, true},
+		{"numbered acronym", "Offsets are UTF-16 code units, not bytes.", "UTF", "Uhf", ModelHarper, CategorySpelling, true},
+		{"uppercase snake case", "Set GF_LLM_BASE_URL first.", "GF", "Go", ModelHarper, CategorySpelling, true},
+		{"digit in prose", "This is the 3rd-quater report.", "quater", "quarter", ModelHarper, CategorySpelling, false},
+		{"markdown emphasis", "That was _" + emphasisTypo + "_ me.", emphasisTypo, "definitely", ModelHarper, CategorySpelling, false},
+		{"markdown delimiter removal", "That was _" + emphasisTypo + "_ me.", "_" + emphasisTypo, "definitely", ModelGECToR, CategoryGrammar, true},
+		{"markdown delimiter preserved", "That was _" + emphasisTypo + "_ me.", "_" + emphasisTypo, "_definitely", ModelGECToR, CategoryGrammar, false},
+		{"missing space after period", "We left." + tomorrowTypo + " we return.", tomorrowTypo, "Tomorrow", ModelHarper, CategorySpelling, false},
+		{"hyphen in prose", "Sorry, I did not -" + receiveTypo + " the message.", receiveTypo, "receive", ModelHarper, CategorySpelling, false},
+		{"snake case", "use foo_bar here", "bar", "Bar", ModelHarper, CategorySpelling, true},
+		{"camel case", "use fooBar here", "Bar", "Bore", ModelHarper, CategorySpelling, true},
 		{"internal dot", "see arr.length", "length", "Length", ModelHarper, CategorySpelling, true},
 		{"terminal dot", "read the wurd.", "wurd", "word", ModelHarper, CategorySpelling, false},
 		{"backticks", "read `wurd` now", "wurd", "word", ModelHarper, CategorySpelling, true},
@@ -35,32 +47,51 @@ func TestFastPathChatFilterRules(t *testing.T) {
 		{"outside backticks", "read `here` and wurd", "wurd", "word", ModelHarper, CategorySpelling, false},
 		{"code marker outside span token", "read §wurđ! then C++", "wurđ", "word", ModelHarper, CategorySpelling, false},
 		{"message start", "we can go now", "we", "We", ModelGECToR, CategoryGrammar, true},
-		{"line start", "one thing\n \télan ahead", "élan", "Élan", ModelGECToR, CategoryGrammar, true},
+		{"line start", "one thing\n \twe can go", "we", "We", ModelGECToR, CategoryGrammar, true},
+		{"deliberate lowercase proper noun", "taipei looks great tonight", "taipei", "Taipei", ModelGECToR, CategoryGrammar, true},
+		{"deliberate lowercase personal pronoun", "i can pick it up", "i", "I", ModelGECToR, CategoryGrammar, true},
+		{"deliberate lowercase interior pronoun", "sure i can pick it up", "i", "I", ModelHarper, CategoryGrammar, true},
+		{"deliberate lowercase acronym", "ok we can go", "ok", "OK", ModelGECToR, CategoryGrammar, true},
+		{"CJK terminator", "👍\nélise can take this。", "élise", "Élise", ModelGECToR, CategoryGrammar, false},
+		{"quoted terminator", "élise said “no.”", "élise", "Élise", ModelGECToR, CategoryGrammar, false},
+		{"CJK terminator function word", "👍\nwe can take this。", "we", "We", ModelGECToR, CategoryGrammar, false},
+		{"Unicode sentence terminal property", "we can go।", "we", "We", ModelGECToR, CategoryGrammar, false},
+		{"quoted terminator function word", "we said “no.”", "we", "We", ModelGECToR, CategoryGrammar, false},
 		{"mixed case message", "we can meet Mia", "we", "We", ModelGECToR, CategoryGrammar, false},
 		{"terminal punctuation", "we can go now!", "we", "We", ModelGECToR, CategoryGrammar, false},
-		{"not a line start", "first. we can go", "we", "We", ModelGECToR, CategoryGrammar, false},
-		{"Harper capitalization", "we can go now", "we", "We", ModelHarper, CategoryGrammar, false},
+		{"inside lowercase message", "first. we can go", "we", "We", ModelGECToR, CategoryGrammar, true},
+		{"deliberate lowercase Harper capitalization", "we can go now", "we", "We", ModelHarper, CategoryGrammar, true},
 		{"not capitalization only", "we can go now", "we", "Well", ModelGECToR, CategoryGrammar, false},
 		{"contraction loses stem", "I can't believe it worked.", "can't", "n't", ModelGECToR, CategoryGrammar, true},
 		{"curly contraction loses stem", "I’m fine", "I’m", "’m", ModelGECToR, CategoryGrammar, true},
 		{"contraction retains stem", "She don't know", "don't", "doesn't", ModelGECToR, CategoryGrammar, false},
 		{"Harper contraction", "I'm fine", "I'm", "'m", ModelHarper, CategoryGrammar, false},
-		{"opening nah comma", "Nah I can wait", "Nah", "Nah,", ModelGECToR, CategoryGrammar, true},
+		{"opening nah comma with I contraction", "nah I'm good, thanks though", "nah", "nah,", ModelGECToR, CategoryGrammar, true},
+		{"opening yeah comma", "yeah I'll wait", "yeah", "yeah,", ModelGECToR, CategoryGrammar, true},
+		{"opening yep comma", "yep i can wait", "yep", "yep,", ModelGECToR, CategoryGrammar, true},
+		{"opening nope comma", "nope it works", "nope", "nope,", ModelGECToR, CategoryGrammar, true},
+		{"opening capitalized nah comma", "Nah I can wait", "Nah", "Nah,", ModelGECToR, CategoryGrammar, false},
+		{"opening nah in a complete sentence", "nah i can wait.", "nah", "nah,", ModelGECToR, CategoryGrammar, false},
+		{"opening vocative", "Nah man, I never said that.", "Nah", "Nah,", ModelGECToR, CategoryGrammar, false},
+		{"lowercase opening vocative", "nah man, i never said that", "nah", "nah,", ModelGECToR, CategoryGrammar, false},
 		{"non-opening nah comma", "well nah I can wait", "nah", "nah,", ModelGECToR, CategoryGrammar, false},
 		{"different nah punctuation", "nah we'll wait", "nah", "nah!", ModelGECToR, CategoryGrammar, false},
-		{"perfect auxiliary", "They have Gone home", "have", "had", ModelGECToR, CategoryGrammar, true},
-		{"perfect auxiliary on new line", "He has\neaten", "has", "had", ModelGECToR, CategoryGrammar, true},
+		{"past time yesterday", "By noon yesterday she has eaten lunch.", "has", "had", ModelGECToR, CategoryGrammar, false},
+		{"past time clause", "By the time I got home, she has eaten lunch.", "has", "had", ModelGECToR, CategoryGrammar, false},
 		{"unknown participle", "He has a dog", "has", "had", ModelGECToR, CategoryGrammar, false},
 		{"non-perfect auxiliary", "He was gone", "was", "had", ModelGECToR, CategoryGrammar, false},
-		{"explicit code line", "i++; return arr.length;", "return", "Return", ModelHarper, CategoryGrammar, true},
+		{"explicit code span", "`i++; return arr.length;`", "return", "Return", ModelHarper, CategoryGrammar, true},
+		{"explicit raw code line", "i++; return arr.length > 0 ? arr[0] : null;", "length", "Length", ModelHarper, CategoryGrammar, true},
+		{"prose beside code", "I wrote i++; via obj.field, but this are wrong.", "are", "is", ModelGECToR, CategoryGrammar, false},
 		{"code needs several markers", "Use C++ and obj.field", "Use", "Uses", ModelGECToR, CategoryGrammar, false},
-		{"flag span", "pass --long-mode here", "long-mode", "long mode", ModelGECToR, CategoryGrammar, true},
-		{"flag dash", "pass --long-mode here", "--", "–", ModelHarper, CategoryTypography, true},
-		{"hyphen before flag", "pass --long-mode here", "pass", "pass-", ModelGECToR, CategoryGrammar, true},
+		{"flag span", "git --long-mode here", "long-mode", "long mode", ModelGECToR, CategoryGrammar, true},
+		{"flag dash", "git --long-mode here", "--", "–", ModelHarper, CategoryTypography, true},
+		{"hyphen before flag", "Pass --no-verify only when needed.", "Pass", "Pass-", ModelGECToR, CategoryGrammar, true},
+		{"long flag anywhere", "Pass --no-verify only when needed.", "--", "–", ModelHarper, CategoryTypography, true},
 		{"hyphen before prose", "a well known fact", "well", "well-", ModelGECToR, CategoryGrammar, false},
 		{"LLM does not use the chat filters", "pass --long-mode here", "--", "–", ModelLLM, CategoryTypography, false},
 		{"targeted build guard absent", "that build finally passed", "build", "building", ModelGECToR, CategoryGrammar, false},
-		{"targeted docker guard absent", "run docker compose", "docker", "Docker", ModelHarper, CategorySpelling, false},
+		{"targeted docker guard absent", "Run docker compose.", "docker", "Docker", ModelHarper, CategorySpelling, false},
 		{"targeted neither guard absent", "Neither of the answers was correct", "was", "were", ModelGECToR, CategoryGrammar, false},
 		{"targeted contraction guard absent", "It's been a while", "It's", "Its", ModelHarper, CategoryGrammar, false},
 		{"targeted opening Who's guard absent", "Who's there?", "Who's", "who's", ModelHarper, CategoryGrammar, false},
@@ -72,9 +103,7 @@ func TestFastPathChatFilterRules(t *testing.T) {
 				Span: Span{start, start + len(tc.span)}, Replacement: tc.replacement,
 				Model: tc.model, Category: tc.category, Confidence: 0.35,
 			}
-			got := filterFastPathChatSuggestions(tc.text, []Suggestion{suggestion}, func(word string) bool {
-				return word == "gone" || word == "eaten"
-			})
+			got := newFastPathChatContext(tc.text).filter([]Suggestion{suggestion})
 			if tc.drop {
 				require.Empty(t, got)
 			} else {
@@ -90,17 +119,17 @@ func TestFastPathChatFilterPreservesUnrelatedSuggestions(t *testing.T) {
 	winner := Suggestion{Span: Span{0, 3}, Replacement: "loll", Model: ModelHarper, Category: CategorySpelling}
 	keep := Suggestion{Span: Span{8, 12}, Replacement: "word", Model: ModelHarper, Category: CategorySpelling}
 	input := []Suggestion{winner, keep}
-	require.Equal(t, []Suggestion{keep}, filterFastPathChatSuggestions(text, input, nil))
+	require.Equal(t, []Suggestion{keep}, newFastPathChatContext(text).filter(input))
 	require.Equal(t, []Suggestion{winner, keep}, input)
 }
 
 func TestFastPathChatFilterLeavesInvalidSpanAlone(t *testing.T) {
 	t.Parallel()
 	invalid := Suggestion{Span: Span{1, 4}, Model: ModelHarper, Category: CategorySpelling}
-	require.Equal(t, []Suggestion{invalid}, filterFastPathChatSuggestions("élo", []Suggestion{invalid}, nil))
+	require.Equal(t, []Suggestion{invalid}, newFastPathChatContext("élo").filter([]Suggestion{invalid}))
 }
 
-func TestServiceFastPathChatFiltersFlagAndPostMerge(t *testing.T) {
+func TestServiceFastPathChatFiltersFlagAndPreMerge(t *testing.T) {
 	t.Parallel()
 	request := Request{Text: "lol the wurd"}
 	winner := Suggestion{Span: Span{0, 3}, Replacement: "loll", Model: ModelHarper, Category: CategorySpelling, Confidence: .95}
@@ -127,10 +156,10 @@ func TestServiceFastPathChatFiltersFlagAndPostMerge(t *testing.T) {
 			require.NoError(t, err)
 			if mode == "on" {
 				require.Empty(t, previews[0].Suggestions)
-				require.Equal(t, []Suggestion{other}, previews[1].Suggestions)
-				require.Len(t, got.Suggestions, 1)
-				require.Equal(t, "word", got.Suggestions[0].Replacement)
-				require.Equal(t, "lol the word", store.lastEvent.Suggestion)
+				require.Equal(t, []Suggestion{overlap, other}, previews[1].Suggestions)
+				require.Len(t, got.Suggestions, 2)
+				require.Equal(t, "well", got.Suggestions[0].Replacement)
+				require.Equal(t, "well the word", store.lastEvent.Suggestion)
 				return
 			}
 			require.Equal(t, []Suggestion{winner, other}, previews[1].Suggestions)
@@ -157,6 +186,9 @@ func (chatCapitalizationCorrector) Correct(_ context.Context, req Request) ([]Su
 
 func TestServiceFastPathChatFiltersUseWholeRequest(t *testing.T) {
 	t.Parallel()
+	svc := NewService(fakePB{}, []Corrector{chatCapitalizationCorrector{}}, nil, &fakeStore{}, "m", fastPolicy())
+	svc.SetFastPathChatFilters(true)
+	svc.SetSentenceCache(8)
 	for _, tc := range []struct {
 		text string
 		want int
@@ -166,8 +198,6 @@ func TestServiceFastPathChatFiltersUseWholeRequest(t *testing.T) {
 	} {
 		t.Run(tc.text, func(t *testing.T) {
 			require.Len(t, SegmentSentences(tc.text), 2)
-			svc := NewService(fakePB{}, []Corrector{chatCapitalizationCorrector{}}, nil, &fakeStore{}, "m", fastPolicy())
-			svc.SetFastPathChatFilters(true)
 			got, err := svc.CorrectStaged(context.Background(), Request{Text: tc.text}, func(preview Correction) {
 				require.Len(t, preview.Suggestions, tc.want)
 			})
@@ -175,4 +205,6 @@ func TestServiceFastPathChatFiltersUseWholeRequest(t *testing.T) {
 			require.Len(t, got.Suggestions, tc.want)
 		})
 	}
+	hits, _ := svc.sentenceCache.stats()
+	require.Positive(t, hits)
 }

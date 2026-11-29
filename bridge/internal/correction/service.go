@@ -171,7 +171,7 @@ type Service struct {
 	// (zero value); enabled by SetCapitalizationFix(true) /
 	// GF_CAPITALIZATION_FIX=true (default true in config).
 	capitalizationFix    bool
-	chatFilters          *fastPathChatFilters
+	chatFilters          bool
 	pairedCapitalization *pairedCapitalizationConfig
 	// sf collapses concurrent identical-key correctOnce calls onto ONE
 	// execution (singleflight escalation quick-win). Debounce races (a
@@ -617,7 +617,7 @@ func (s *Service) Correct(ctx context.Context, req Request) (Correction, error) 
 			}
 			s.sentenceCache.add(key, sugs)
 		}
-		for _, list := range [][]Suggestion{sugs.suggestions, sugs.capitalizations} {
+		for _, list := range append([][]Suggestion{sugs.suggestions, sugs.capitalizations}, sugs.fastGroups...) {
 			for i := range list {
 				list[i].Span.Start += seg.Start
 				list[i].Span.End += seg.Start
@@ -625,6 +625,7 @@ func (s *Service) Correct(ctx context.Context, req Request) (Correction, error) 
 		}
 		all.suggestions = append(all.suggestions, sugs.suggestions...)
 		all.capitalizations = append(all.capitalizations, sugs.capitalizations...)
+		all.fastGroups = append(all.fastGroups, sugs.fastGroups...)
 	}
 	if failures == len(segs) && lastErr != nil {
 		return Correction{}, fmt.Errorf("all %d sentences failed: %w", failures, lastErr)
@@ -657,7 +658,18 @@ func (s *Service) correctOnce(ctx context.Context, req Request) (correctionCandi
 			return s.escalationCalibrator.Calibrated(sg.Model, sg.Category, sg.Confidence)
 		}
 	}
-	if s.llm != nil && s.policy.ShouldEscalate(req.Text, fast, calibrated) {
+	escalate := s.llm != nil && s.policy.ShouldEscalate(req.Text, fast, calibrated)
+	if s.chatFilters {
+		// Keep the candidates for this sentence. The text around the sentence
+		// can change the chat filter result on a cache hit.
+		if !escalate && (!req.Picky || s.llm == nil) {
+			fastCandidates.suggestions = nil
+			return fastCandidates, nil
+		}
+		fast = mergeSuggestions(newFastPathChatContext(req.Text).filter(fastCandidates.fastGroups[0]))
+		all = fast
+	}
+	if escalate {
 		// Feed the LLM the ORIGINAL text, not the fast-path-corrected text.
 		// Sequential refinement locked in confident-wrong fast edits the LLM
 		// could not revert (GECToR "dogs runs"->"ran", "two mouses"->"mice
@@ -1042,6 +1054,13 @@ func (s *Service) tryNBestLLMOnly(ctx context.Context, req Request) ([]Suggestio
 // returned suggestion with the logged id.
 func (s *Service) finalize(ctx context.Context, req Request, candidates correctionCandidates) (Correction, error) {
 	all := candidates.suggestions
+	var chat *fastPathChatContext
+	if s.chatFilters {
+		chat = newFastPathChatContext(req.Text)
+		for _, group := range candidates.fastGroups {
+			all = append(all, mergeSuggestions(chat.filter(group))...)
+		}
+	}
 	// The store refuses all of the event when one edit span is out of range
 	// or divides a UTF-8 rune. Remove these suggestions first: a bad span
 	// must not win a conflict in the dedup step below, because then the
@@ -1093,10 +1112,7 @@ func (s *Service) finalize(ctx context.Context, req Request, candidates correcti
 		if s.rejectSuppressor != nil {
 			caps = s.dropRejected(ctx, req.Text, caps)
 		}
-		all = pairFastPathCapitalizations(req.Text, all, caps, s.chatFilters)
-	}
-	if s.chatFilters != nil {
-		all = filterFastPathChatSuggestions(req.Text, all, s.chatFilters.isPastParticiple)
+		all = pairFastPathCapitalizations(req.Text, all, caps, chat)
 	}
 	result := Correction{Original: req.Text, Suggestions: all, Score: score(req.Text, all)}
 	if len(all) == 0 {
@@ -1257,7 +1273,11 @@ func (s *Service) runFast(ctx context.Context, req Request) correctionCandidates
 		}
 		raw = append(raw, suggestions...)
 	}
-	return correctionCandidates{suggestions: mergeSuggestions(raw), capitalizations: capitalizations}
+	result := correctionCandidates{suggestions: mergeSuggestions(raw), capitalizations: capitalizations}
+	if s.chatFilters {
+		result.fastGroups = [][]Suggestion{raw}
+	}
+	return result
 }
 
 // runFastConcurrent launches one goroutine per configured fast corrector and
@@ -1359,12 +1379,19 @@ func (s *Service) runFastIncremental(ctx context.Context, req Request, onFast fu
 	results, done := s.runFastConcurrent(ctx, req, repair)
 	var accumulated []Suggestion
 	var capitalizations []Suggestion
+	var chat *fastPathChatContext
+	if s.chatFilters {
+		chat = newFastPathChatContext(req.Text)
+	}
 	for i := range results {
 		<-done[i]
 		suggestions := results[i]
 		if s.capitalizationFix && s.pairedCapitalization != nil {
 			capitalizations = append(capitalizations, s.pairedCapitalization.rejectedGECToRCapitalizations(req.Text, suggestions)...)
 			suggestions = dropGECToRCapitalizationMisfires(req.Text, suggestions)
+		}
+		if chat != nil {
+			suggestions = chat.filter(suggestions)
 		}
 		accumulated = append(accumulated, suggestions...)
 		preview := mergeSuggestions(accumulated)
@@ -1376,10 +1403,7 @@ func (s *Service) runFastIncremental(ctx context.Context, req Request, onFast fu
 			if s.allowlist != nil {
 				caps = s.dropAllowlisted(req.Text, caps)
 			}
-			preview = pairFastPathCapitalizations(req.Text, deduplicateFinalizeSuggestions(preview), caps, s.chatFilters)
-		}
-		if s.chatFilters != nil {
-			preview = filterFastPathChatSuggestions(req.Text, preview, s.chatFilters.isPastParticiple)
+			preview = pairFastPathCapitalizations(req.Text, deduplicateFinalizeSuggestions(preview), caps, chat)
 		}
 		onFast(Correction{Original: req.Text, Suggestions: preview, Score: score(req.Text, preview)})
 	}

@@ -8,28 +8,38 @@ import (
 )
 
 var (
-	chatTokenPattern         = regexp.MustCompile(`-{1,2}[\pL\pN_][\pL\pN_.+\-]*|[\pL\pN_][\pL\pN_.+\-]*`)
-	chatFlagPattern          = regexp.MustCompile(`^-{1,2}[A-Za-z][\pL\pN_\-]*$`)
-	chatLongFlagStartPattern = regexp.MustCompile(`^--[A-Za-z]`)
-	chatCodeAccessPattern    = regexp.MustCompile(`[\pL\pN_][.\[][\pL\pN_]`)
+	chatTokenPattern         = regexp.MustCompile(`-{1,2}[\pL\pM\pN_][\pL\pM\pN_.+\-]*|[\pL\pM\pN_][\pL\pM\pN_.+\-]*`)
+	chatFlagPattern          = regexp.MustCompile(`^-{1,2}[A-Za-z][A-Za-z0-9_\-]*$`)
+	chatIdentifierPattern    = regexp.MustCompile(`^[a-z][a-z0-9]*(?:[_.][a-z][a-z0-9]*)+$|^[A-Z][A-Z0-9]*(?:_[A-Z][A-Z0-9]*)+$|^[a-z][a-z0-9]*(?:[A-Z][a-z0-9]+)+$|^[A-Z]{2,}(?:-[0-9]+)?$`)
+	chatLongFlagPattern      = regexp.MustCompile(`^--[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*$`)
+	chatCodeStatementPattern = regexp.MustCompile(`^[\t ]*(?:[A-Za-z_]\w*[\t ]*(?:\+\+|--)[\t ]*;|(?:const|let|var|return)[\t ]+)`)
+	chatFirstPersonPattern   = regexp.MustCompile(`\bI\b`)
+	chatEmphasisWordPattern  = regexp.MustCompile(`^_{1,2}[\pL][\pL\pM]*_{1,2}$`)
 	chatCodeDelimiterPattern = regexp.MustCompile("`+")
 	chatContractionEnding    = regexp.MustCompile(`(?i)(?:n['’]t|['’](?:m|s|d|ve|re|ll))$`)
-	chatWordStartPattern     = regexp.MustCompile(`^[\pL\pN_]+`)
 )
 
-func filterFastPathChatSuggestions(text string, suggestions []Suggestion, isPastParticiple func(string) bool) []Suggestion {
-	if len(suggestions) == 0 {
-		return suggestions
+func newFastPathChatContext(text string) *fastPathChatContext {
+	return &fastPathChatContext{
+		text:          text,
+		lowercaseChat: !chatHasTerminalPunctuation(text) && strings.IndexFunc(text, chatUppercase) < 0,
 	}
-	trimmed := strings.TrimSpace(text)
-	context := fastPathChatContext{
-		text:             text,
-		lowercaseChat:    trimmed != "" && !strings.ContainsRune(".!?", rune(trimmed[len(trimmed)-1])) && strings.IndexFunc(text, unicode.IsUpper) < 0,
-		isPastParticiple: isPastParticiple,
-	}
+}
+
+func chatHasTerminalPunctuation(text string) bool {
+	tail := strings.TrimRightFunc(text, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.Is(unicode.Pf, r) || unicode.Is(unicode.Pe, r) || r == '"' || r == '\''
+	})
+	last, _ := utf8.DecodeLastRuneInString(tail)
+	return unicode.Is(unicode.Sentence_Terminal, last) || last == '…'
+}
+
+func chatUppercase(r rune) bool { return unicode.IsUpper(r) || unicode.IsTitle(r) }
+
+func (c *fastPathChatContext) filter(suggestions []Suggestion) []Suggestion {
 	var kept []Suggestion
 	for i, suggestion := range suggestions {
-		if context.suppress(suggestion) {
+		if c.suppress(suggestion) {
 			if kept == nil {
 				kept = make([]Suggestion, 0, len(suggestions)-1)
 				kept = append(kept, suggestions[:i]...)
@@ -44,33 +54,18 @@ func filterFastPathChatSuggestions(text string, suggestions []Suggestion, isPast
 	return kept
 }
 
-type fastPathChatFilters struct {
-	isPastParticiple func(string) bool
-}
-
 // SetFastPathChatFilters sets the filter for the response and the streaming preview.
 // Call this method before the service accepts requests.
 func (s *Service) SetFastPathChatFilters(enabled bool) {
-	if !enabled {
-		s.chatFilters = nil
-		return
-	}
-	filters := &fastPathChatFilters{}
-	for _, corrector := range s.fast {
-		if vocabulary, ok := corrector.(interface{ PastParticipleLookup() func(string) bool }); ok {
-			filters.isPastParticiple = vocabulary.PastParticipleLookup()
-			break
-		}
-	}
-	s.chatFilters = filters
+	s.chatFilters = enabled
 }
 
 type fastPathChatContext struct {
 	text             string
 	lowercaseChat    bool
-	isPastParticiple func(string) bool
 	codeSpans        []Span
 	scannedCodeSpans bool
+	codeLines        map[int]bool
 }
 
 func (c *fastPathChatContext) suppress(suggestion Suggestion) bool {
@@ -82,28 +77,46 @@ func (c *fastPathChatContext) suppress(suggestion Suggestion) bool {
 		return false
 	}
 	original := c.text[span.Start:span.End]
-	if suggestion.Model == ModelHarper && suggestion.Category == CategorySpelling {
-		if isChatDictionaryTerm(original) || c.insideBacktickCode(span) || c.hasCodeLikeSpellingToken(span) {
-			return true
-		}
-	}
-	if c.isExplicitCodeEdit(suggestion, original) {
+	if c.isChatCapitalization(original, suggestion.Replacement) {
 		return true
+	}
+	if c.insideBacktickCode(span) || c.isExplicitCodeLine(span) || c.isCommandFlag(span) || c.joinsLongFlag(suggestion, original) {
+		return true
+	}
+	if suggestion.Model == ModelHarper {
+		return isChatDictionaryTerm(original) || (suggestion.Category == CategorySpelling && c.hasCodeIdentifier(span))
 	}
 	if suggestion.Model != ModelGECToR {
 		return false
 	}
-	return c.isChatCapitalization(span, original, suggestion.Replacement) ||
+	return c.removesUnderscoreEmphasis(span, suggestion.Replacement) ||
 		losesContractionStem(original, suggestion.Replacement) ||
-		isOpeningNahComma(span, original, suggestion.Replacement) ||
-		c.changesPerfectAuxiliary(span, original, suggestion.Replacement)
+		c.isOptionalChatOpenerComma(span, original, suggestion.Replacement)
 }
 
-// Harper reports a spelling error for some chat terms. This rule cleared
-// seven clean sentences. See Cambridge Dictionary (https://dictionary.cambridge.org/dictionary/english/).
+// Keep the Markdown markers when a suggestion changes an emphasized word.
+func (c *fastPathChatContext) removesUnderscoreEmphasis(span Span, replacement string) bool {
+	return c.anyIntersectingToken(span, func(start int, token string) bool {
+		if !chatEmphasisWordPattern.MatchString(token) {
+			return false
+		}
+		leading := len(token) - len(strings.TrimLeft(token, "_"))
+		trailing := len(token) - len(strings.TrimRight(token, "_"))
+		if leading != trailing {
+			return false
+		}
+		end := start + len(token)
+		removed := max(0, min(span.End, start+leading)-max(span.Start, start)) +
+			max(0, min(span.End, end)-max(span.Start, end-trailing))
+		return strings.Count(replacement, "_") < removed
+	})
+}
+
+// Harper can report a spelling error for informal words. See Cambridge Dictionary
+// (https://dictionary.cambridge.org/dictionary/english/).
 // The entries are `lol`, `brb`, `tbh`, `omg`, `ok`, and `raincheck`.
 func isChatDictionaryTerm(original string) bool {
-	switch strings.ToLower(strings.TrimSpace(original)) {
+	switch strings.ToLower(original) {
 	case "lol", "brb", "tbh", "omg", "ok", "raincheck":
 		return true
 	default:
@@ -111,28 +124,54 @@ func isChatDictionaryTerm(original string) bool {
 	}
 }
 
-func (c *fastPathChatContext) anyIntersectingToken(span Span, match func(string) bool) bool {
+// Do not classify prose as code only because a code token occurs on the line.
+func (c *fastPathChatContext) isExplicitCodeLine(span Span) bool {
+	start := strings.LastIndexByte(c.text[:span.Start], '\n') + 1
+	if explicit, ok := c.codeLines[start]; ok {
+		return explicit
+	}
+	line, _, _ := strings.Cut(c.text[start:], "\n")
+	explicit := false
+	if chatCodeStatementPattern.MatchString(line) {
+		markers := 0
+		for _, marker := range []string{";", "++", "=>"} {
+			if strings.Contains(line, marker) {
+				markers++
+			}
+		}
+		for _, pair := range []string{"()", "[]", "?:"} {
+			if left := strings.IndexByte(line, pair[0]); left >= 0 && strings.IndexByte(line[left+1:], pair[1]) >= 0 {
+				markers++
+			}
+		}
+		explicit = markers >= 3
+	}
+	if c.codeLines == nil {
+		c.codeLines = make(map[int]bool)
+	}
+	c.codeLines[start] = explicit
+	return explicit
+}
+
+func (c *fastPathChatContext) anyIntersectingToken(span Span, match func(int, string) bool) bool {
 	start, end := ExpandToWordBoundaries(c.text, span.Start, span.End)
 	for _, tokenSpan := range chatTokenPattern.FindAllStringIndex(c.text[start:end], -1) {
 		a, b := start+tokenSpan[0], start+tokenSpan[1]
-		if a < span.End && b > span.Start && match(strings.TrimRight(c.text[a:b], ".")) {
+		if a < span.End && b > span.Start && match(a, strings.TrimRight(c.text[a:b], ".")) {
 			return true
 		}
 	}
 	return false
 }
 
-// A Harper spelling span can include only part of a code token. The code token
-// tests cleared two clean sentences. A dot at the end does not identify code.
-func (c *fastPathChatContext) hasCodeLikeSpellingToken(span Span) bool {
-	return c.anyIntersectingToken(span, func(token string) bool {
-		return strings.IndexFunc(token, unicode.IsDigit) >= 0 || strings.ContainsAny(token, "_.") ||
-			strings.Contains(token, "++") || strings.HasPrefix(token, "-")
+// Digits and punctuation can occur in prose. Look for an identifier at the edit.
+func (c *fastPathChatContext) hasCodeIdentifier(span Span) bool {
+	return c.anyIntersectingToken(span, func(_ int, token string) bool {
+		return chatIdentifierPattern.MatchString(token)
 	})
 }
 
-// Backticks identify code when a token has no other code markers. The backtick
-// rule did not clear a clean sentence in the benchmark.
+// Backticks identify code when a token has no other code markers.
 func (c *fastPathChatContext) insideBacktickCode(span Span) bool {
 	if !c.scannedCodeSpans {
 		c.scannedCodeSpans = true
@@ -171,76 +210,73 @@ func backtickCodeSpans(text string) []Span {
 	return spans
 }
 
-// Grammar edits can change code syntax. The code line and command flag tests
-// cleared two clean sentences. A code line must contain three code markers.
-func (c *fastPathChatContext) isExplicitCodeEdit(suggestion Suggestion, original string) bool {
-	span := suggestion.Span
-	if strings.Contains(c.text, "++") {
-		lineStart := strings.LastIndexByte(c.text[:span.Start], '\n') + 1
-		lineEnd := len(c.text)
-		if offset := strings.IndexByte(c.text[span.End:], '\n'); offset >= 0 {
-			lineEnd = span.End + offset
-		}
-		line := c.text[lineStart:lineEnd]
-		if strings.Contains(line, "++") && strings.Contains(line, ";") && chatCodeAccessPattern.MatchString(line) {
+// A single hyphen can be prose. A short flag must follow a command.
+func (c *fastPathChatContext) isCommandFlag(span Span) bool {
+	return c.anyIntersectingToken(span, func(start int, token string) bool {
+		if chatLongFlagPattern.MatchString(token) {
 			return true
 		}
-	}
-	if c.anyIntersectingToken(span, chatFlagPattern.MatchString) {
-		return true
-	}
-	tail := c.text[span.End:]
-	unspaced := strings.TrimLeftFunc(tail, unicode.IsSpace)
-	if suggestion.Model == ModelGECToR && suggestion.Replacement == original+"-" && tail != unspaced {
-		return chatLongFlagStartPattern.MatchString(unspaced)
-	}
-	if original != "--" || len(tail) == 0 || !isASCIIFlagLetter(tail[0]) {
+		if !chatFlagPattern.MatchString(token) || start == 0 {
+			return false
+		}
+		previous, _ := utf8.DecodeLastRuneInString(c.text[:start])
+		if !unicode.IsSpace(previous) {
+			return false
+		}
+		line := c.text[strings.LastIndexByte(c.text[:start], '\n')+1 : start]
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			return false
+		}
+		switch fields[0] {
+		case "$", ">":
+			return len(fields) > 1
+		case "curl", "docker", "git", "go", "kubectl", "npm", "pnpm", "python", "python3", "ssh", "sudo", "uv":
+			return true
+		default:
+			return strings.HasPrefix(fields[0], "./")
+		}
+	})
+}
+
+func (c *fastPathChatContext) joinsLongFlag(suggestion Suggestion, original string) bool {
+	if suggestion.Model != ModelGECToR || suggestion.Replacement != original+"-" {
 		return false
 	}
-	previous, _ := utf8.DecodeLastRuneInString(c.text[:span.Start])
-	return span.Start == 0 || unicode.IsSpace(previous)
-}
-
-func isASCIIFlagLetter(ch byte) bool {
-	return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')
-}
-
-// Some chat messages use lowercase letters at the start of each line. This
-// rule cleared two casual sentences and removed five correct BEA edits.
-func (c *fastPathChatContext) isChatCapitalization(span Span, original, replacement string) bool {
-	if !c.lowercaseChat || original == replacement || !capitalizesFirstRune(original, replacement) {
+	tail := c.text[suggestion.Span.End:]
+	flag := strings.TrimLeft(tail, " \t")
+	if flag == tail {
 		return false
 	}
-	lineStart := strings.LastIndexByte(c.text[:span.Start], '\n') + 1
-	return strings.TrimSpace(c.text[lineStart:span.Start]) == ""
+	return strings.HasPrefix(flag, "--") && chatLongFlagPattern.MatchString(strings.TrimRight(chatTokenPattern.FindString(flag), "."))
 }
 
-// A contraction suffix cannot replace a complete contraction. This rule
-// cleared one clean sentence. With the opening comma rule it cleared two.
+// Some users do not use capital letters in chat messages without punctuation.
+func (c *fastPathChatContext) isChatCapitalization(original, replacement string) bool {
+	return c.lowercaseChat && strings.EqualFold(original, replacement) && strings.IndexFunc(replacement, chatUppercase) >= 0
+}
+
+// A contraction suffix cannot replace a complete contraction.
 func losesContractionStem(original, replacement string) bool {
 	match := chatContractionEnding.FindStringIndex(replacement)
 	return match != nil && match[0] == 0 && chatContractionEnding.MatchString(original) &&
 		utf8.RuneCountInString(original) > utf8.RuneCountInString(replacement)
 }
 
-// A comma after the first word is optional in this informal reply. The opening
-// comma rule cleared one casual sentence with the contraction rule.
-func isOpeningNahComma(span Span, original, replacement string) bool {
-	return span.Start == 0 && strings.EqualFold(original, "nah") && replacement == original+","
-}
-
-// A past participle can follow `has` or `have`. This guard on tense changes
-// cleared three clean sentences and removed one correct BEA edit.
-func (c *fastPathChatContext) changesPerfectAuxiliary(span Span, original, replacement string) bool {
-	if c.isPastParticiple == nil || !strings.EqualFold(replacement, "had") ||
-		(!strings.EqualFold(original, "has") && !strings.EqualFold(original, "have")) {
+// In casual chat, the comma after a short reply is optional.
+func (c *fastPathChatContext) isOptionalChatOpenerComma(span Span, original, replacement string) bool {
+	if span.Start != 0 || replacement != original+"," || chatHasTerminalPunctuation(c.text) {
 		return false
 	}
-	tail := c.text[span.End:]
-	next := strings.TrimLeftFunc(tail, unicode.IsSpace)
-	if tail == next {
+	switch original {
+	case "nah", "yeah", "yep", "nope":
+		tail := c.text[span.End:]
+		fields := strings.Fields(tail)
+		if len(fields) > 0 && strings.HasSuffix(fields[0], ",") {
+			return false
+		}
+		return strings.IndexFunc(chatFirstPersonPattern.ReplaceAllString(tail, "i"), chatUppercase) < 0
+	default:
 		return false
 	}
-	word := chatWordStartPattern.FindString(next)
-	return word != "" && c.isPastParticiple(strings.ToLower(word))
 }

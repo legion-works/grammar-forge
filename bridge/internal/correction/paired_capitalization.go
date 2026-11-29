@@ -13,10 +13,17 @@ type pairedCapitalizationConfig struct {
 type correctionCandidates struct {
 	suggestions     []Suggestion
 	capitalizations []Suggestion
+	fastGroups      [][]Suggestion
 }
 
 func (c correctionCandidates) clone() correctionCandidates {
-	return correctionCandidates{slices.Clone(c.suggestions), slices.Clone(c.capitalizations)}
+	c.suggestions = slices.Clone(c.suggestions)
+	c.capitalizations = slices.Clone(c.capitalizations)
+	c.fastGroups = slices.Clone(c.fastGroups)
+	for i, group := range c.fastGroups {
+		c.fastGroups[i] = slices.Clone(group)
+	}
+	return c
 }
 
 // SetFastPathPairedCapitalization sets the minimum confidence for a paired edit.
@@ -47,7 +54,7 @@ func dropGECToRCapitalizationMisfires(text string, suggestions []Suggestion) []S
 // A capital letter alone does not make a sentence boundary. Apply the two edits
 // together so the user cannot accept the capital letter without the punctuation.
 // In the W&I holdout, the pairs added 94 correct edits and flagged no new sentences.
-func pairFastPathCapitalizations(text string, selected, capitalizations []Suggestion, chat *fastPathChatFilters) []Suggestion {
+func pairFastPathCapitalizations(text string, selected, capitalizations []Suggestion, chat *fastPathChatContext) []Suggestion {
 	var paired []Suggestion
 	for _, capitalization := range capitalizations {
 		if capitalization.Span.ValidateText(text) != nil {
@@ -83,11 +90,8 @@ func pairFastPathCapitalizations(text string, selected, capitalizations []Sugges
 				Model: punctuation.Model, Category: punctuation.Category,
 				Confidence: min(punctuation.Confidence, capitalization.Confidence),
 			}
-			if chat != nil {
-				if len(filterFastPathChatSuggestions(text, []Suggestion{joint}, chat.isPastParticiple)) == 0 ||
-					len(filterFastPathChatSuggestions(text, []Suggestion{punctuation}, chat.isPastParticiple)) == 0 {
-					continue
-				}
+			if chat != nil && (chat.suppress(joint) || chat.suppress(punctuation)) {
+				continue
 			}
 			if paired == nil {
 				paired = slices.Clone(selected)
