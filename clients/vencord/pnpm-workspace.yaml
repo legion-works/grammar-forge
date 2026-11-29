@@ -6,3 +6,5 @@ onlyBuiltDependencies:
   - esbuild
 allowBuilds:
   esbuild: set this to true or false
+overrides:
+  oxfmt>tinypool: '>=2.1.2 <3'
