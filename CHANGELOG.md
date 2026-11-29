@@ -16,6 +16,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.4.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.3.0...grammar-forge-v0.4.0) (2026-11-29)
+
+
+### Features
+
+* **scripts:** preflight check for GPU container support ([#4](https://github.com/legion-works/grammar-forge/issues/4)) ([4957568](https://github.com/legion-works/grammar-forge/commit/4957568dd39996fa0f93f8a4d01fa0af62c4d31d))
+
+
+### Bug Fixes
+
+* **ci:** dispatch checks for release-please pull requests ([5b82421](https://github.com/legion-works/grammar-forge/commit/5b82421b6dbb424904195bd859305ac4dc92cbc2))
+* **docker,scripts:** address review of the data ownership and GPU preflight changes ([9e13c8c](https://github.com/legion-works/grammar-forge/commit/9e13c8c2b1f02ec33662ab884747d95b4555b639))
+* **docker:** run the bridge as the host user so data/ stays user-owned ([#3](https://github.com/legion-works/grammar-forge/issues/3)) ([cb6c4f3](https://github.com/legion-works/grammar-forge/commit/cb6c4f315707818d62c39a16b477823ad785a2d8))
+* **gector:** log when the verb-form vocabulary is missing ([13d71a8](https://github.com/legion-works/grammar-forge/commit/13d71a802415ec1b7bc1130d23810d96d3a8f98c))
+* **scripts:** build a loadable GECToR config from the pinned upstream revision ([bf4fc4f](https://github.com/legion-works/grammar-forge/commit/bf4fc4f2fff06186eda65a9a9038862ffffb73bb))
+
 ## [0.3.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.2.2...grammar-forge-v0.3.0) (2026-11-29)
 
 
