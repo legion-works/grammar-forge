@@ -1109,10 +1109,14 @@ func (s *Service) finalize(ctx context.Context, req Request, candidates correcti
 		if s.allowlist != nil {
 			caps = s.dropAllowlisted(req.Text, caps)
 		}
+		var rejectJoint func(Suggestion) bool
 		if s.rejectSuppressor != nil {
 			caps = s.dropRejected(ctx, req.Text, caps)
+			rejectJoint = func(joint Suggestion) bool {
+				return s.suggestionRejected(ctx, req.Text, joint)
+			}
 		}
-		all = pairFastPathCapitalizations(req.Text, all, caps, chat)
+		all = pairFastPathCapitalizations(req.Text, all, caps, chat, rejectJoint)
 	}
 	result := Correction{Original: req.Text, Suggestions: all, Score: score(req.Text, all)}
 	if len(all) == 0 {
@@ -1268,7 +1272,7 @@ func (s *Service) runFast(ctx context.Context, req Request) correctionCandidates
 		<-done[i]
 		suggestions := results[i]
 		if s.capitalizationFix && s.pairedCapitalization != nil {
-			capitalizations = append(capitalizations, s.pairedCapitalization.rejectedGECToRCapitalizations(req.Text, suggestions)...)
+			capitalizations = append(capitalizations, s.pairedCapitalization.collectMidSentenceCapitalizations(req.Text, suggestions)...)
 			suggestions = dropMidSentenceCapitalization(true, req.Text, suggestions)
 		}
 		raw = append(raw, suggestions...)
@@ -1378,7 +1382,6 @@ func (s *Service) runFastIncremental(ctx context.Context, req Request, onFast fu
 	}
 	results, done := s.runFastConcurrent(ctx, req, repair)
 	var accumulated []Suggestion
-	var capitalizations []Suggestion
 	var chat *fastPathChatContext
 	if s.chatFilters {
 		chat = newFastPathChatContext(req.Text)
@@ -1387,8 +1390,8 @@ func (s *Service) runFastIncremental(ctx context.Context, req Request, onFast fu
 		<-done[i]
 		suggestions := results[i]
 		if s.capitalizationFix && s.pairedCapitalization != nil {
-			capitalizations = append(capitalizations, s.pairedCapitalization.rejectedGECToRCapitalizations(req.Text, suggestions)...)
-			suggestions = dropGECToRCapitalizationMisfires(req.Text, suggestions)
+			// Keep these edits out of the preview because the LLM can replace them.
+			suggestions = dropMidSentenceCapitalization(true, req.Text, suggestions)
 		}
 		if chat != nil {
 			suggestions = chat.filter(suggestions)
@@ -1397,13 +1400,6 @@ func (s *Service) runFastIncremental(ctx context.Context, req Request, onFast fu
 		preview := mergeSuggestions(accumulated)
 		if s.allowlist != nil && len(preview) > 0 {
 			preview = s.dropAllowlisted(req.Text, preview)
-		}
-		if len(capitalizations) > 0 {
-			caps := capitalizations
-			if s.allowlist != nil {
-				caps = s.dropAllowlisted(req.Text, caps)
-			}
-			preview = pairFastPathCapitalizations(req.Text, deduplicateFinalizeSuggestions(preview), caps, chat)
 		}
 		onFast(Correction{Original: req.Text, Suggestions: preview, Score: score(req.Text, preview)})
 	}
@@ -1838,31 +1834,25 @@ func (s *Service) dropAllowlisted(text string, sugs []Suggestion) []Suggestion {
 	return out
 }
 
-// dropRejected removes suggestions whose word-level (Original, Suggestion)
-// pair is on the user's rejected list (see RejectSuppressor). Mirrors
-// store.SQLite.PersonalizationExamples's word-boundary reconstruction
-// (ExpandToWordBoundaries + splice) so the key the drop step computes
-// matches the key the store records. Span.Validate is checked FIRST: a
-// corrupt span would make ExpandToWordBoundaries walk past the text
-// boundary and panic, so the package-wide guard skips the suppression
-// check (the suggestion is left alone — same defensive posture as
-// dropAllowlisted).
 func (s *Service) dropRejected(ctx context.Context, text string, sugs []Suggestion) []Suggestion {
 	out := make([]Suggestion, 0, len(sugs))
 	for _, sg := range sugs {
-		if sg.Span.Validate(len(text)) != nil {
+		if !s.suggestionRejected(ctx, text, sg) {
 			out = append(out, sg)
-			continue
 		}
-		wordStart, wordEnd := ExpandToWordBoundaries(text, sg.Span.Start, sg.Span.End)
-		pairOriginal := text[wordStart:wordEnd]
-		pairSuggestion := text[wordStart:sg.Span.Start] + sg.Replacement + text[sg.Span.End:wordEnd]
-		if s.rejectSuppressor.Suppressed(ctx, pairOriginal, pairSuggestion) {
-			continue
-		}
-		out = append(out, sg)
 	}
 	return out
+}
+
+// Use the same word boundaries as the store to get the same key.
+func (s *Service) suggestionRejected(ctx context.Context, text string, sg Suggestion) bool {
+	if sg.Span.Validate(len(text)) != nil {
+		return false
+	}
+	wordStart, wordEnd := ExpandToWordBoundaries(text, sg.Span.Start, sg.Span.End)
+	pairOriginal := text[wordStart:wordEnd]
+	pairSuggestion := text[wordStart:sg.Span.Start] + sg.Replacement + text[sg.Span.End:wordEnd]
+	return s.rejectSuppressor.Suppressed(ctx, pairOriginal, pairSuggestion)
 }
 
 // ExpandToWordBoundaries widens a byte span to the surrounding whitespace-

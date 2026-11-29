@@ -35,7 +35,7 @@ func (s *Service) SetFastPathPairedCapitalization(enabled bool, minimumConfidenc
 	}
 }
 
-func (c *pairedCapitalizationConfig) rejectedGECToRCapitalizations(text string, suggestions []Suggestion) []Suggestion {
+func (c *pairedCapitalizationConfig) collectMidSentenceCapitalizations(text string, suggestions []Suggestion) []Suggestion {
 	var candidates []Suggestion
 	for _, suggestion := range suggestions {
 		if suggestion.Model == ModelGECToR && suggestion.Confidence >= c.minimumConfidence && isMidSentenceCapMisfire(text, suggestion) {
@@ -45,16 +45,9 @@ func (c *pairedCapitalizationConfig) rejectedGECToRCapitalizations(text string, 
 	return candidates
 }
 
-func dropGECToRCapitalizationMisfires(text string, suggestions []Suggestion) []Suggestion {
-	return slices.DeleteFunc(suggestions, func(s Suggestion) bool {
-		return s.Model == ModelGECToR && isMidSentenceCapMisfire(text, s)
-	})
-}
-
 // A capital letter alone does not make a sentence boundary. Apply the two edits
 // together so the user cannot accept the capital letter without the punctuation.
-// In the W&I holdout, the pairs added 94 correct edits and flagged no new sentences.
-func pairFastPathCapitalizations(text string, selected, capitalizations []Suggestion, chat *fastPathChatContext) []Suggestion {
+func pairFastPathCapitalizations(text string, selected, capitalizations []Suggestion, chat *fastPathChatContext, rejectJoint func(Suggestion) bool) []Suggestion {
 	var paired []Suggestion
 	for _, capitalization := range capitalizations {
 		if capitalization.Span.ValidateText(text) != nil {
@@ -93,6 +86,9 @@ func pairFastPathCapitalizations(text string, selected, capitalizations []Sugges
 			if chat != nil && (chat.suppress(joint) || chat.suppress(punctuation)) {
 				continue
 			}
+			if rejectJoint != nil && rejectJoint(joint) {
+				continue
+			}
 			if paired == nil {
 				paired = slices.Clone(selected)
 			}
@@ -123,8 +119,15 @@ func createsCapitalizationBoundary(text string, punctuation Suggestion, capitalS
 	}
 	original := strings.TrimRightFunc(text[punctuation.Span.Start:punctuation.Span.End], unicode.IsSpace)
 	replacement := strings.TrimRightFunc(punctuation.Replacement, unicode.IsSpace)
-	return !endsWithSentencePunctuation(original) && endsWithSentencePunctuation(replacement) &&
-		(len(gap) > 0 || len(replacement) < len(punctuation.Replacement))
+	if endsWithSentencePunctuation(original) || !endsWithSentencePunctuation(replacement) ||
+		(len(gap) == 0 && len(replacement) == len(punctuation.Replacement)) {
+		return false
+	}
+	beforeTerminator := replacement[:len(replacement)-1]
+	if beforeTerminator == "" {
+		beforeTerminator = text[:punctuation.Span.Start]
+	}
+	return !strings.HasSuffix(beforeTerminator, ",")
 }
 
 func endsWithSentencePunctuation(text string) bool {
