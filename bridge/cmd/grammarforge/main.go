@@ -48,7 +48,11 @@ func main() {
 
 	st, err := store.Open(cfg.DBPath)
 	if err != nil {
-		slog.Error("correction database unavailable", "err", err, "help", "See README.md#bridge-data-ownership")
+		if store.IsBusy(err) {
+			slog.Error("correction database is busy", "err", err, "help", "Stop the other writer and retry")
+		} else {
+			slog.Error("correction database unavailable", "err", err, "help", "See README.md#bridge-data-ownership")
+		}
 		os.Exit(1)
 	}
 	defer func() { _ = st.Close() }()

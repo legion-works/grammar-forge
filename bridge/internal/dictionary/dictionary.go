@@ -70,20 +70,33 @@ func (s *Store) EnsureFile() error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("dictionary: mkdir: %w", err)
 	}
-	f, err := os.OpenFile(s.path, os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
+	f, err := os.OpenFile(s.path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	switch {
+	case err == nil:
+		if err := f.Close(); err != nil {
+			return fmt.Errorf("dictionary: close: %w", err)
+		}
+	case errors.Is(err, os.ErrExist):
+		if _, err := os.Stat(s.path); err != nil {
+			return fmt.Errorf("dictionary: stat: %w", err)
+		}
+	default:
 		return fmt.Errorf("dictionary: create: %w", err)
 	}
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("dictionary: close: %w", err)
-	}
 
-	// Dictionary updates replace the file. The parent directory must be writable.
+	// Dictionary updates use an atomic rename in the parent directory.
 	probe, err := os.CreateTemp(dir, ".user-dict-write-check-*")
 	if err != nil {
 		return fmt.Errorf("dictionary: check write access: %w", err)
 	}
-	if err := errors.Join(probe.Close(), os.Remove(probe.Name())); err != nil {
+	if err := probe.Close(); err != nil {
+		return fmt.Errorf("dictionary: close write check file: %w", errors.Join(err, os.Remove(probe.Name())))
+	}
+	renamed := probe.Name() + ".renamed"
+	if err := os.Rename(probe.Name(), renamed); err != nil {
+		return fmt.Errorf("dictionary: rename write check file: %w", errors.Join(err, os.Remove(probe.Name())))
+	}
+	if err := os.Remove(renamed); err != nil {
 		return fmt.Errorf("dictionary: remove write check file: %w", err)
 	}
 	return nil

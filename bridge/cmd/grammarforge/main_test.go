@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,42 +19,81 @@ func TestStartupRejectsReadOnlyData(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name  string
-		file  string
 		error string
 	}{
-		{"database", "corrections.db", "correction database unavailable"},
-		{"dictionary", "user-dict.txt", "user dictionary unavailable"},
+		{"database", "correction database unavailable"},
+		{"dictionary", "user dictionary unavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			dbPath := filepath.Join(dir, "corrections.db")
-			dictionaryPath := filepath.Join(dir, "user-dict.txt")
+			dictionaryDir := filepath.Join(dir, "dictionary")
+			dictionaryPath := filepath.Join(dictionaryDir, "user-dict.txt")
 			db, err := store.Open(dbPath)
 			require.NoError(t, err)
 			require.NoError(t, db.Close())
+			require.NoError(t, os.Mkdir(dictionaryDir, 0o700))
 			require.NoError(t, os.WriteFile(dictionaryPath, []byte("keep\n"), 0o644))
-			blockedPath := filepath.Join(dir, tc.file)
-			require.NoError(t, os.Chmod(blockedPath, 0o444))
+			blockedPath := dbPath
+			if tc.name == "dictionary" {
+				blockedPath = dictionaryPath
+				require.NoError(t, os.Chmod(dictionaryDir, 0o555))
+				t.Cleanup(func() { require.NoError(t, os.Chmod(dictionaryDir, 0o700)) })
+			} else {
+				require.NoError(t, os.Chmod(dbPath, 0o444))
+			}
 
-			t.Setenv("GF_DB_PATH", dbPath)
-			t.Setenv("GF_HARPER_USER_DICT", dictionaryPath)
-			t.Setenv("GF_TEST_STARTUP_CHILD", "1")
-			t.Setenv("GF_GRPC_ADDR", "127.0.0.1:0")
-			t.Setenv("GF_REST_ADDR", "127.0.0.1:0")
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStartupProcess$")
-			output, err := cmd.CombinedOutput()
-			require.NoError(t, ctx.Err(), "%s", output)
-			var exit *exec.ExitError
-			require.ErrorAs(t, err, &exit)
-			require.Equal(t, 1, exit.ExitCode(), "%s", output)
-			require.Contains(t, string(output), tc.error)
-			require.Contains(t, string(output), blockedPath)
-			require.Contains(t, string(output), "README.md#bridge-data-ownership")
-			require.NotContains(t, string(output), "server listening")
+			output := runRejectedStartup(t, dbPath, dictionaryPath)
+			require.Contains(t, output, tc.error)
+			require.Contains(t, output, blockedPath)
+			require.Contains(t, output, "README.md#bridge-data-ownership")
 		})
 	}
+}
+
+func TestStartupReportsBusyDatabaseWithoutOwnershipHelp(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "corrections.db")
+	db, err := store.Open(dbPath)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+	writer, err := sql.Open("sqlite", dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, writer.Close()) })
+	conn, err := writer.Conn(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	_, err = conn.ExecContext(t.Context(), "BEGIN IMMEDIATE")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, rollbackErr := conn.ExecContext(context.Background(), "ROLLBACK")
+		require.NoError(t, rollbackErr)
+	})
+
+	output := runRejectedStartup(t, dbPath, filepath.Join(dir, "user-dict.txt"))
+	require.Contains(t, output, "correction database is busy")
+	require.Contains(t, output, dbPath)
+	require.Contains(t, output, "Stop the other writer and retry")
+	require.NotContains(t, output, "README.md#bridge-data-ownership")
+}
+
+func runRejectedStartup(t *testing.T, dbPath, dictionaryPath string) string {
+	t.Helper()
+	t.Setenv("GF_DB_PATH", dbPath)
+	t.Setenv("GF_HARPER_USER_DICT", dictionaryPath)
+	t.Setenv("GF_TEST_STARTUP_CHILD", "1")
+	t.Setenv("GF_GRPC_ADDR", "invalid-address")
+	t.Setenv("GF_REST_ADDR", "invalid-address")
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStartupProcess$")
+	output, err := cmd.CombinedOutput()
+	require.NoError(t, ctx.Err(), "%s", output)
+	var exit *exec.ExitError
+	require.ErrorAs(t, err, &exit)
+	require.Equal(t, 1, exit.ExitCode(), "%s", output)
+	require.NotContains(t, string(output), "server listening")
+	return string(output)
 }
 
 func TestStartupProcess(_ *testing.T) {

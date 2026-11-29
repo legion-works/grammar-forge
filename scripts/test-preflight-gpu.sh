@@ -13,6 +13,7 @@ cat >"$work_dir/docker" <<'EOF'
 case "$GPU_TEST_DOCKER" in
     present) printf 'io.containerd.runc.v2\nnvidia\nrunc\n' ;;
     absent) printf 'io.containerd.runc.v2\nnvidia-legacy\nrunc\n' ;;
+    empty) : ;;
     unavailable) exit 1 ;;
     *) exit 70 ;;
 esac
@@ -26,21 +27,20 @@ check_preflight() {
         printf 'FAIL (%s): expected exit %s, got %s: %s\n' "$1" "$2" "$status" "$output" >&2
         exit 1
     fi
-    case "$output" in
-        *"$3"*) ;;
-        *) printf 'FAIL (%s): expected "%s" in: %s\n' "$1" "$3" "$output" >&2; exit 1 ;;
-    esac
-    if [ "$status" -ne 0 ]; then
+    state=$1
+    shift 2
+    for expected do
         case "$output" in
-            *'README.md#cpu-only'*) ;;
-            *) printf 'FAIL (%s): no CPU-only instructions: %s\n' "$1" "$output" >&2; exit 1 ;;
+            *"$expected"*) ;;
+            *) printf 'FAIL (%s): expected "%s" in: %s\n' "$state" "$expected" "$output" >&2; exit 1 ;;
         esac
-    fi
-    printf 'PASS: %s\n' "$1"
+    done
+    printf 'PASS: %s\n' "$state"
 }
 
 check_preflight present 0 'NVIDIA runtime is registered'
-check_preflight absent 1 'NVIDIA runtime is not registered'
-check_preflight unavailable 1 'Cannot query Docker'
+check_preflight absent 0 'GPU support is inconclusive' 'CDI' 'docker run --rm --pull=never --gpus' 'nvidia-smi -L' 'README.md#cpu-only'
+check_preflight empty 0 'GPU support is inconclusive' 'CDI'
+check_preflight unavailable 1 'Cannot query Docker' 'README.md#cpu-only'
 rm "$work_dir/docker"
-check_preflight missing 1 'Docker is not installed'
+check_preflight missing 1 'Docker is not installed' 'README.md#cpu-only'

@@ -6,13 +6,15 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
 	"unicode"
 
 	"github.com/grammarforge/bridge/internal/correction"
-	_ "modernc.org/sqlite" // registers the "sqlite" driver
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 const schema = `
@@ -68,7 +70,7 @@ func Open(path string) (*SQLite, error) {
 	// the default rollback journal produce "database is locked" under real
 	// typing load. WAL allows a reader/writer mix; busy_timeout makes a
 	// briefly-blocked writer wait instead of erroring.
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=rwc&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)")
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=rwc&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)")
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite %q: %w", path, err)
 	}
@@ -83,6 +85,13 @@ func Open(path string) (*SQLite, error) {
 		return nil, fmt.Errorf("create schema in %q: %w", path, err)
 	}
 	return &SQLite{db: db}, nil
+}
+
+// IsBusy reports if SQLite could not get a lock on the database.
+func IsBusy(err error) bool {
+	var sqliteErr *sqlite.Error
+	// The low byte contains the primary result code.
+	return errors.As(err, &sqliteErr) && sqliteErr.Code()&0xff == sqlite3.SQLITE_BUSY
 }
 
 // LogCorrection inserts the event row plus one edits row per Event.Edits

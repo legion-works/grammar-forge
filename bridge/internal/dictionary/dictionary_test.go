@@ -24,6 +24,25 @@ func TestEnsureFileCreatesMissing(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestEnsureFileAcceptsReadOnlyDictionaryInWritableDirectory(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "user-dict.txt")
+	require.NoError(t, os.WriteFile(path, []byte("keep\n"), 0o444))
+	s, err := Open(path)
+	require.NoError(t, err)
+	require.NoError(t, s.EnsureFile())
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o444), info.Mode().Perm())
+	require.NoError(t, s.Add("newword"))
+	words, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "keep\nnewword\n", string(words))
+}
+
 func TestEnsureFileRejectsReadOnlyParent(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root can write to a read-only directory")

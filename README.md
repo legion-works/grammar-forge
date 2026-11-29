@@ -52,6 +52,7 @@ The bridge also has rephrase alternatives, offline synonyms (Moby Thesaurus), a 
 Docker, an NVIDIA GPU, and the NVIDIA Container Toolkit are necessary for the default stack.
 Run `./scripts/preflight-gpu.sh` before you download the models.
 The script checks if Docker lists the NVIDIA runtime. It does not test GPU access.
+If the result is inconclusive, the script shows a command to test GPU access with a local image.
 See [CPU-only](#cpu-only) to run with or without an LLM on a system without a GPU.
 
 Before you start the bridge, [prepare the data directory](#bridge-data-ownership).
@@ -83,6 +84,11 @@ export GF_UID="$(id -u)" GF_GID="$(id -g)"
 Compose uses `1000:1000` if you do not set `GF_UID` and `GF_GID`.
 If your IDs are different, export them each time or set them in the Compose `.env` file.
 
+On Linux, the `id` commands above apply to rootful Docker without user namespace remapping.
+With rootless Docker, run `export GF_UID=0 GF_GID=0` if the Docker daemon user owns `./data`.
+Container UID and GID `0` map to the Docker daemon user's IDs on the host.
+If you use `userns-remap`, give the mapped host IDs write access to `./data`.
+
 If an earlier installation left `./data` or its files owned by root, stop the stack before you start the new version. Run this command to change the owner without replacing the database or dictionary:
 
 ```sh
@@ -96,6 +102,8 @@ Run `docker compose logs bridge` to see which path to check.
 
 The image runs as root unless you set a user.
 In a custom Compose file, give the non-root user write access to the host directory at `/data`.
+For a custom dictionary, use a `bind mount` for its parent directory, not the file.
+Give the bridge write access to that directory. Dictionary updates replace the file.
 
 ### macOS (Apple Silicon / Metal)
 
@@ -133,7 +141,9 @@ services:
       GF_LLM_FORMAT: "chat_instruct"
 ```
 
-If the default stack is active, stop it before you switch backends. Start the stack with the override. Do not set `COMPOSE_PROFILES=disabled` or `--profile disabled`.
+If the default stack is active, stop it before you switch backends.
+[Prepare the data directory](#bridge-data-ownership), then start the stack with the override.
+Do not set `COMPOSE_PROFILES=disabled` or `--profile disabled`.
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.override.yml up -d
@@ -141,7 +151,8 @@ docker compose -f docker-compose.yml -f docker-compose.override.yml up -d
 
 ### CPU-only
 
-To run without a GPU, use one of these options:
+[Prepare the data directory](#bridge-data-ownership) before you run Compose.
+Then select one of these options:
 
 **Option A: fast path only.** Harper and GECToR run on the CPU. No LLM or GPU is necessary.
 
