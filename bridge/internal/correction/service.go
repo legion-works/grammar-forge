@@ -617,15 +617,15 @@ func (s *Service) Correct(ctx context.Context, req Request) (Correction, error) 
 			}
 			s.sentenceCache.add(key, sugs)
 		}
-		for _, list := range append([][]Suggestion{sugs.suggestions, sugs.capitalizations}, sugs.fastGroups...) {
-			for i := range list {
-				list[i].Span.Start += seg.Start
-				list[i].Span.End += seg.Start
+		for _, segmentSuggestions := range append([][]Suggestion{sugs.suggestions, sugs.capitalizations}, sugs.fastPathSuggestionsBySegment...) {
+			for i := range segmentSuggestions {
+				segmentSuggestions[i].Span.Start += seg.Start
+				segmentSuggestions[i].Span.End += seg.Start
 			}
 		}
 		all.suggestions = append(all.suggestions, sugs.suggestions...)
 		all.capitalizations = append(all.capitalizations, sugs.capitalizations...)
-		all.fastGroups = append(all.fastGroups, sugs.fastGroups...)
+		all.fastPathSuggestionsBySegment = append(all.fastPathSuggestionsBySegment, sugs.fastPathSuggestionsBySegment...)
 	}
 	if failures == len(segs) && lastErr != nil {
 		return Correction{}, fmt.Errorf("all %d sentences failed: %w", failures, lastErr)
@@ -666,7 +666,7 @@ func (s *Service) correctOnce(ctx context.Context, req Request) (correctionCandi
 			fastCandidates.suggestions = nil
 			return fastCandidates, nil
 		}
-		fast = mergeSuggestions(newFastPathChatContext(req.Text).filter(fastCandidates.fastGroups[0]))
+		fast = mergeSuggestions(newFastPathChatContext(req.Text).filter(fastCandidates.fastPathSuggestionsBySegment[0]))
 		all = fast
 	}
 	if escalate {
@@ -792,7 +792,7 @@ func (s *Service) appendStyleSuggestions(ctx context.Context, req Request, gramm
 	for _, ss := range styled {
 		conflictsWithGrammar := false
 		for _, gs := range grammar {
-			if overlaps(gs.Span, ss.Span) || zeroWidthSuggestionsConflict(gs.Span, ss.Span) {
+			if suggestionSpansConflict(gs.Span, ss.Span) {
 				conflictsWithGrammar = true
 				break
 			}
@@ -1057,8 +1057,8 @@ func (s *Service) finalize(ctx context.Context, req Request, candidates correcti
 	var chat *fastPathChatContext
 	if s.chatFilters {
 		chat = newFastPathChatContext(req.Text)
-		for _, group := range candidates.fastGroups {
-			all = append(all, mergeSuggestions(chat.filter(group))...)
+		for _, segmentSuggestions := range candidates.fastPathSuggestionsBySegment {
+			all = append(all, mergeSuggestions(chat.filter(segmentSuggestions))...)
 		}
 	}
 	// The store refuses all of the event when one edit span is out of range
@@ -1213,6 +1213,10 @@ func deduplicateFinalizeSuggestions(suggestions []Suggestion) []Suggestion {
 	return kept
 }
 
+func suggestionSpansConflict(first, second Span) bool {
+	return overlaps(first, second) || zeroWidthSuggestionsConflict(first, second)
+}
+
 func zeroWidthSuggestionsConflict(first, second Span) bool {
 	firstZeroWidth := first.Start == first.End
 	secondZeroWidth := second.Start == second.End
@@ -1279,7 +1283,7 @@ func (s *Service) runFast(ctx context.Context, req Request) correctionCandidates
 	}
 	result := correctionCandidates{suggestions: mergeSuggestions(raw), capitalizations: capitalizations}
 	if s.chatFilters {
-		result.fastGroups = [][]Suggestion{raw}
+		result.fastPathSuggestionsBySegment = [][]Suggestion{raw}
 	}
 	return result
 }

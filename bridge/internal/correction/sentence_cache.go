@@ -8,13 +8,11 @@ import (
 	lru "github.com/hashicorp/golang-lru/v2"
 )
 
-// sentenceCache memoizes per-sentence suggestion sets (sentence-relative
-// spans, NO ids — finalize tags ids per request). Content-addressed: the key
-// covers everything that can change the answer (model, full system prompt —
-// which embeds the personalization block — the sentence text, the ±1
-// sentence neighbor context (Task 6), and picky), so there is no
-// TTL/invalidation machinery. A clean sentence caches an empty slice — the
-// dominant steady-state hit while typing.
+// sentenceCache stores candidate sets with spans relative to the sentence.
+// Finalization gives IDs for each request. The key includes the model, full
+// system prompt with personalization, sentence text, neighbor context, and picky mode.
+// An entry with no candidates counts as a hit. The cache can keep fast-path
+// candidates until finalization. Finalization can remove all of them.
 type sentenceCache struct {
 	lru *lru.Cache[string, correctionCandidates]
 	// hits/misses are atomic counters surfaced via Stats() for the /stats

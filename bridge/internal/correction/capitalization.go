@@ -174,6 +174,9 @@ func isTrueSentenceStart(text string, pos int) bool {
 	if prev == '\n' || prev == '\r' {
 		return true
 	}
-	// Sentence-ending punctuation.
-	return prev == '.' || prev == '!' || prev == '?'
+	return isASCIISentenceTerminator(prev)
+}
+
+func isASCIISentenceTerminator(char byte) bool {
+	return char == '.' || char == '!' || char == '?'
 }

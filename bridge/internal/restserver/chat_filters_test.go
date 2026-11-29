@@ -42,7 +42,7 @@ func TestChatFilterSSEPreservesEligibleTwin(t *testing.T) {
 		{"I said taipei looks great", "taipei", "Taipei", true},
 		{"i can pick it up。", "i", "I", true},
 		{"i said “no.”", "i", "I", true},
-		{"That was _defina" + "tely_ me.", "defina" + "tely", "definitely", true},
+		{"That was _definately_ me.", "definately", "definitely", true}, //nolint:misspell // intentional fixture
 	} {
 		t.Run(tc.text, func(t *testing.T) {
 			start := strings.Index(tc.text, tc.target)

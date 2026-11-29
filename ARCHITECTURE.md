@@ -165,7 +165,12 @@ The correction core runs Harper and GECToR in process and caches sentence result
 
 - `GF_FASTPATH_CHAT_FILTERS` drops a Harper edit if its full span is `lol`, `brb`, `tbh`, `omg`, `ok`, or `raincheck`. It ignores letter case for these terms.
 - It drops edits in backtick code and on command flags such as `--flags`. It also drops edits on lines that start like code and have three or more code markers. For Harper spelling edits, it also drops edits on code identifiers. Examples include `snake_case`, `UPPER_SNAKE`, `camelCase`, `obj.field`, and uppercase acronyms such as `UTF` or `UTF-16`.
-- It drops case-only capitalizations from the two engines when the message has no uppercase letters or sentence-ending punctuation. This includes changes to `i` and proper nouns. Unicode sentence terminators count, also before closing quotation marks. For the same chat style, it can drop a GECToR suggestion to add a comma after an initial `nah`, `yeah`, `yep`, or `nope`.
+- It drops capitalization-only edits from the two engines if the message has no uppercase letters and does not end with a sentence terminator. This includes edits to `i` and proper nouns.
+- It drops a GECToR suggestion to add a comma after an initial `nah`, `yeah`, `yep`, or `nope` only if all these conditions apply:
+  - The message does not end with a sentence terminator.
+  - The first word after the opener does not end with a comma.
+  - The text after the opener has no uppercase letters. This test ignores `I` as a word or in a contraction.
+- The two rules count Unicode sentence terminators and ignore closing quotation marks after them.
 - The mid-sentence capitalization repair removes some GECToR capitalizations. With `GF_FASTPATH_PAIRED_CAPITALIZATION`, the bridge saves those at or above the confidence threshold. In `finalize`, the bridge pairs one with a selected punctuation edit that makes a sentence boundary. For example, it suggests `, they` → `. They` as one edit. It does not offer the saved capitalization alone or in a streaming preview. The standard reject suppression rules apply to the pair.
 
 **LLM wire format selection:**

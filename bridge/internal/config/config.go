@@ -414,11 +414,6 @@ func Load(getenv Getenv) Config {
 		}
 		return def
 	}
-	const pairedCapitalizationDefaultConfidence = 0.85
-	pairedCapitalizationConfidence := getFloat("GF_FASTPATH_PAIRED_CAPITALIZATION_MIN_CONFIDENCE", pairedCapitalizationDefaultConfidence)
-	if !(pairedCapitalizationConfidence >= 0 && pairedCapitalizationConfidence <= 1) {
-		pairedCapitalizationConfidence = pairedCapitalizationDefaultConfidence
-	}
 	getInt := func(k string, def int) int {
 		if v, ok := getenv(k); ok {
 			if n, err := strconv.Atoi(v); err == nil {
@@ -505,7 +500,7 @@ func Load(getenv Getenv) Config {
 		CapitalizationFixEnabled:                  getBool("GF_CAPITALIZATION_FIX", true),
 		FastPathChatFilters:                       getBool("GF_FASTPATH_CHAT_FILTERS", false),
 		FastPathPairedCapitalization:              getBool("GF_FASTPATH_PAIRED_CAPITALIZATION", false),
-		FastPathPairedCapitalizationMinConfidence: pairedCapitalizationConfidence,
+		FastPathPairedCapitalizationMinConfidence: validatePairedCapitalizationConfidence(getFloat("GF_FASTPATH_PAIRED_CAPITALIZATION_MIN_CONFIDENCE", pairedCapitalizationDefaultConfidence)),
 		FastHintsEnabled:                          getBool("GF_FAST_HINTS", false),
 		LLMSentenceContext:                        getBool("GF_LLM_SENTENCE_CONTEXT", false),
 
@@ -540,6 +535,16 @@ func Load(getenv Getenv) Config {
 		LLMNBestTemperature: getFloat("GF_LLM_NBEST_TEMPERATURE", 0.3),
 		LLMNBestWire:        validateNBestWire(get("GF_LLM_NBEST_WIRE", "sequential")),
 	}
+}
+
+const pairedCapitalizationDefaultConfidence = 0.85
+
+func validatePairedCapitalizationConfidence(confidence float64) float64 {
+	if confidence >= 0 && confidence <= 1 {
+		return confidence
+	}
+	slog.Warn("GF_FASTPATH_PAIRED_CAPITALIZATION_MIN_CONFIDENCE must be between 0 and 1; using default", "requested", confidence, "default", pairedCapitalizationDefaultConfidence)
+	return pairedCapitalizationDefaultConfidence
 }
 
 // validateNBestWire validates GF_LLM_NBEST_WIRE against the two known

@@ -28,9 +28,8 @@ func applyAll(text string, sugs []correction.Suggestion) string {
 	return out
 }
 
-// Bug #1 symptom 1: a sentence-initial edit must not add a leading space.
-// The tokenizer adds Ġ to the first token even though its span starts at zero.
-// This test uses REPLACE because CASE_LOWER is disabled at the start of a sentence.
+// The tokenizer adds `Ġ` to the first token. The span of this token starts at byte 0.
+// This test uses `$REPLACE` because the decoder ignores `$TRANSFORM_CASE_LOWER` at a sentence start.
 func TestDecodeSentenceInitialNoSpuriousLeadingSpace(t *testing.T) {
 	const text = "Teh cat sat." //nolint:misspell // intentional fixture
 	ents := []pipelines.Entity{
@@ -47,8 +46,7 @@ func TestDecodeSentenceInitialNoSpuriousLeadingSpace(t *testing.T) {
 	require.Equal(t, "The cat sat.", applyAll(text, sugs))
 }
 
-// Bug #1 symptom 2: $APPEND must insert a separating space — "listen" +
-// $APPEND_to is "listen to", not "listento".
+// A space is necessary between the two words.
 func TestDecodeAppendInsertsSpace(t *testing.T) {
 	const text = "Please listen me carefully."
 	ents := []pipelines.Entity{
@@ -66,9 +64,8 @@ func TestDecodeAppendInsertsSpace(t *testing.T) {
 	require.Equal(t, "Please listen to me carefully.", applyAll(text, sugs))
 }
 
-// Bug #1 (review follow-up): $APPEND of punctuation/contractions must NOT insert
-// a space — only word appends do. The GECToR label set includes $APPEND_.,
-// $APPEND_'s, $APPEND_n't, etc.
+// The same `$APPEND` tag family can add a word, a punctuation mark, or a
+// contraction suffix. A space is necessary only before an appended word.
 func TestDecodeAppendPunctuationAndContractionsNoSpace(t *testing.T) {
 	cases := []struct {
 		name, text, word, tag string
@@ -95,9 +92,8 @@ func TestDecodeAppendPunctuationAndContractionsNoSpace(t *testing.T) {
 	}
 }
 
-// Bug #1 symptom 3: trailing punctuation is a SEPARATE entity ("." [19,20)
-// $KEEP) without a Ġ leader. It must not be merged into the preceding
-// $REPLACE'd word, or the period is dropped ("he." -> "him").
+// The tokenizer gives the period its own token without a `Ġ` prefix.
+// The replacement span must not include the period. This keeps the period in the text.
 func TestDecodeReplacePreservesTrailingPunctuation(t *testing.T) {
 	const text = "Give the book to he."
 	ents := []pipelines.Entity{
@@ -116,10 +112,8 @@ func TestDecodeReplacePreservesTrailingPunctuation(t *testing.T) {
 	require.Equal(t, "Give the book to him.", applyAll(text, sugs))
 }
 
-// Bug #1 regression: a mid-sentence verb-form transform must still produce a
-// clean span over the word only (the leading-space normalisation replaces the
-// old prepend-a-space hack). "Ġseen" [1,6) covers " seen"; the span normalises
-// to [2,6) and the replacement carries no leading space.
+// The tokenizer includes the space before `seen` in the span `[1,6)`.
+// The replacement span starts at byte 2 to keep that space.
 func TestDecodeMidSentenceTransformCleanSpan(t *testing.T) {
 	const text = "I seen it yesterday."
 	vocab := VerbVocab{"seen": {"VBN_VBD": "saw"}}
@@ -138,9 +132,8 @@ func TestDecodeMidSentenceTransformCleanSpan(t *testing.T) {
 	require.Equal(t, "I saw it yesterday.", applyAll(text, sugs))
 }
 
-// Bug #1 regression: a $DELETE must keep the leading space inside the span so
-// deleting a word does not leave a double space. (Replacing edits drop the
-// leading space; deletions keep it.)
+// The `$DELETE` span includes the space before the word to prevent a double space.
+// A replacement span does not include that space.
 func TestDecodeDeleteKeepsLeadingSpaceNoDoubleSpace(t *testing.T) {
 	const text = "I really really want"
 	ents := []pipelines.Entity{
@@ -196,7 +189,7 @@ func TestDecodeMergesAlphanumericSubwords(t *testing.T) {
 	require.Equal(t, "very intelligent.", applyAll(text, sugs))
 }
 
-// Lever #1a: sentence-initial $TRANSFORM_CASE_LOWER must be suppressed.
+// A capital letter is necessary at the start of a sentence.
 func TestDecodeSuppressesSentenceInitialCaseLower(t *testing.T) {
 	const text = "Me and him went."
 	ents := []pipelines.Entity{
@@ -211,7 +204,7 @@ func TestDecodeSuppressesSentenceInitialCaseLower(t *testing.T) {
 	require.Empty(t, sugs, "sentence-initial CASE_LOWER must be suppressed")
 }
 
-// Lever #1a: a wrongly-capitalised MID-sentence word must still be lowercased.
+// The decoder ignores the tag at a sentence start, but not in the middle of a sentence.
 func TestDecodeKeepsMidSentenceCaseLower(t *testing.T) {
 	const text = "the Cat sat"
 	ents := []pipelines.Entity{
@@ -226,9 +219,8 @@ func TestDecodeKeepsMidSentenceCaseLower(t *testing.T) {
 	require.Equal(t, "the cat sat", applyAll(text, sugs))
 }
 
-// Lever #1a: CASE_LOWER on the first word AFTER a sentence end is also suppressed.
-// Uses "Then" (capitalised) so the test is EFFECTIVE — without the guard the
-// decoder would emit "Then"->"then"; the guard must suppress it.
+// A sentence can start after a period, not only at byte 0.
+// The capital letter in `Then` makes the case edit possible without the rule.
 func TestDecodeSuppressesCaseLowerAfterSentenceEnd(t *testing.T) {
 	const text = "Go now. Then rest."
 	ents := []pipelines.Entity{
@@ -244,8 +236,6 @@ func TestDecodeSuppressesCaseLowerAfterSentenceEnd(t *testing.T) {
 	require.Empty(t, sugs, "CASE_LOWER after a sentence end must be suppressed")
 }
 
-// Lever #2: $TRANSFORM_AGREEMENT_SINGULAR/_PLURAL noun-number transforms were
-// previously dropped by the decoder. Implemented via go-pluralize.
 func TestDecodeAgreementSingular(t *testing.T) {
 	// "every weeks" -> "every week"  ("Ġweeks" [11,17) covers " weeks")
 	const text = "He runs every weeks"

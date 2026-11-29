@@ -1,4 +1,4 @@
-package correction_test
+package restserver
 
 import (
 	"context"
@@ -13,7 +13,6 @@ import (
 
 	"github.com/grammarforge/bridge/internal/correction"
 	"github.com/grammarforge/bridge/internal/prompt"
-	"github.com/grammarforge/bridge/internal/restserver"
 )
 
 func TestPairedCapitalizationSSEOnlyPairsFinalSelection(t *testing.T) {
@@ -58,7 +57,7 @@ func TestPairedCapitalizationSSEOnlyPairsFinalSelection(t *testing.T) {
 
 			recorder := httptest.NewRecorder()
 			request := httptest.NewRequest(http.MethodPost, "/correct/stream", strings.NewReader(`{"text":"`+text+`"}`))
-			restserver.New(restserver.Config{}, svc).Handler().ServeHTTP(recorder, request)
+			New(Config{}, svc).Handler().ServeHTTP(recorder, request)
 			require.Equal(t, http.StatusOK, recorder.Code)
 			require.Equal(t, "text/event-stream", recorder.Header().Get("Content-Type"))
 			frames := strings.Split(strings.TrimSpace(recorder.Body.String()), "\n\n")

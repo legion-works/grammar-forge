@@ -11,9 +11,9 @@ import (
 
 func TestFastPathChatFilterRules(t *testing.T) {
 	t.Parallel()
-	emphasisTypo := "defina" + "tely"
-	tomorrowTypo := "Tommo" + "row"
-	receiveTypo := "reci" + "eve"
+	emphasisTypo := "definately" //nolint:misspell // intentional fixture
+	tomorrowTypo := "Tommorow"   //nolint:misspell // intentional fixture
+	receiveTypo := "recieve"     //nolint:misspell // intentional fixture
 	for _, tc := range []struct {
 		name, text, span, replacement string
 		model                         Model

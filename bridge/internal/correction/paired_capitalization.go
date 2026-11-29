@@ -11,17 +11,17 @@ type pairedCapitalizationConfig struct {
 }
 
 type correctionCandidates struct {
-	suggestions     []Suggestion
-	capitalizations []Suggestion
-	fastGroups      [][]Suggestion
+	suggestions                  []Suggestion
+	capitalizations              []Suggestion
+	fastPathSuggestionsBySegment [][]Suggestion
 }
 
 func (c correctionCandidates) clone() correctionCandidates {
 	c.suggestions = slices.Clone(c.suggestions)
 	c.capitalizations = slices.Clone(c.capitalizations)
-	c.fastGroups = slices.Clone(c.fastGroups)
-	for i, group := range c.fastGroups {
-		c.fastGroups[i] = slices.Clone(group)
+	c.fastPathSuggestionsBySegment = slices.Clone(c.fastPathSuggestionsBySegment)
+	for i, segmentSuggestions := range c.fastPathSuggestionsBySegment {
+		c.fastPathSuggestionsBySegment[i] = slices.Clone(segmentSuggestions)
 	}
 	return c
 }
@@ -58,7 +58,7 @@ func pairFastPathCapitalizations(text string, selected, capitalizations []Sugges
 			current = paired
 		}
 		if slices.ContainsFunc(current, func(s Suggestion) bool {
-			return capitalizationSpansConflict(s.Span, capitalization.Span)
+			return suggestionSpansConflict(s.Span, capitalization.Span)
 		}) {
 			continue
 		}
@@ -71,9 +71,9 @@ func pairFastPathCapitalizations(text string, selected, capitalizations []Sugges
 			}
 			span := Span{Start: punctuation.Span.Start, End: capitalization.Span.End}
 			if span.ValidateText(text) != nil || slices.ContainsFunc(current[:i], func(s Suggestion) bool {
-				return capitalizationSpansConflict(s.Span, span)
+				return suggestionSpansConflict(s.Span, span)
 			}) || slices.ContainsFunc(current[i+1:], func(s Suggestion) bool {
-				return capitalizationSpansConflict(s.Span, span)
+				return suggestionSpansConflict(s.Span, span)
 			}) {
 				continue
 			}
@@ -102,10 +102,6 @@ func pairFastPathCapitalizations(text string, selected, capitalizations []Sugges
 	return selected
 }
 
-func capitalizationSpansConflict(first, second Span) bool {
-	return overlaps(first, second) || zeroWidthSuggestionsConflict(first, second)
-}
-
 func createsCapitalizationBoundary(text string, punctuation Suggestion, capitalStart int) bool {
 	if punctuation.Model != ModelHarper && punctuation.Model != ModelGECToR {
 		return false
@@ -131,5 +127,5 @@ func createsCapitalizationBoundary(text string, punctuation Suggestion, capitalS
 }
 
 func endsWithSentencePunctuation(text string) bool {
-	return text != "" && strings.ContainsRune(".?!", rune(text[len(text)-1]))
+	return text != "" && isASCIISentenceTerminator(text[len(text)-1])
 }
