@@ -20,13 +20,27 @@ The correction core runs Harper and GECToR in process and caches sentence result
 
 The bridge uses `harper-core` 3.3.0. It keeps `SpellCheck` on and disables these rules by default:
 
-- `NotTo`, `QuestionVerbAgreement`, `PassedPast`, `PreferenceAsVerb`, and `USUniversities`. These rules used CPU time, and disabling them did not change the CoNLL-14, BEA-2019 or clean-text results.
+- `NotTo`, `PassedPast`, `PreferenceAsVerb`, and `USUniversities`. These rules used CPU time, and disabling them did not change the CoNLL-14, BEA-2019 or clean-text results.
 - `Gonna`, `Gotta`, and `Wanna`. These rules flag casual contractions.
+
+`QuestionVerbAgreement` is on by default. In the rule study, the bridge corrected 22 of 30 Harper examples with the rule on and 14 with it off. It added no flags on 32 negative examples or 155 British clean sentences. To turn it off, set `GF_HARPER_DISABLED_RULES=QuestionVerbAgreement`.
+
+In that study, the rule used 17.58 µs of Harper CPU time for each CoNLL-14 sentence. This value is for Harper alone, not for a bridge request.
+
+With the current defaults, the fast path gave these results:
+
+- CoNLL-14 F0.5: 59.72
+- BEA-2019 dev F0.5: 46.73
+- Clean British English inputs with suggestions: 13/155
+- Casual inputs with suggestions: 1/12
+- Synthetic typos corrected: 142/155
+
+The rule `QuestionVerbAgreement` did not change these results. In one counterbalanced run on a shared build host, it increased the bridge p50 by 0.53 ms for CoNLL-14 and by 0.84 ms for British clean text.
 
 `GF_HARPER_DISABLED_RULES` disables more rules. `GF_HARPER_ENABLED_RULES` applies last. For example, `GF_HARPER_ENABLED_RULES=Gonna` enables `Gonna` again.
 
 The 2026-11-30 benchmark used the fast path only. It set `GF_FASTPATH_CHAT_FILTERS` and `GF_FASTPATH_PAIRED_CAPITALIZATION` to `true`. It kept `SpellCheck` on for the two versions.
-The benchmark disabled the first five rules and `Gonna` in Harper 3.3.0. `Gotta` and `Wanna` stayed on for that test.
+The rule set of the Harper 3.3.0 benchmark is different from the current defaults for three rules. The benchmark disabled `QuestionVerbAgreement`. It did not disable `Gotta` or `Wanna`.
 
 | Metric | Harper 2.4.0 | Harper 3.3.0 with the benchmark rules |
 |---|---:|---:|

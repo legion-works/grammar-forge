@@ -66,12 +66,12 @@ func DialectCode(name string) int {
 	}
 }
 
-// The first five rules used CPU time, and disabling them did not change the
-// CoNLL-14, BEA-2019 or clean-text results. The other three rules flag casual
-// contractions. See ARCHITECTURE.md.
+// The first four rules used CPU time but did not give better benchmark scores.
+// The other three flag casual contractions. QuestionVerbAgreement stays on:
+// it corrected 8 more of 30 Harper examples without adding flags on the
+// negative examples or British clean corpus. See ARCHITECTURE.md.
 var defaultDisabledRules = [...]string{
 	"NotTo",
-	"QuestionVerbAgreement",
 	"PassedPast",
 	"PreferenceAsVerb",
 	"USUniversities",
