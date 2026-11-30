@@ -405,6 +405,7 @@ pub extern "C" fn harper_get_lints(
     if raw_lints.is_empty() {
         return ptr::null_mut();
     }
+    // Keep the data pointer and count so `harper_free_lints` can free the array.
     Box::into_raw(raw_lints.into_boxed_slice()).cast()
 }
 
@@ -587,4 +588,79 @@ pub extern "C" fn harper_get_suggestion(
         *out_text = text_ptr;
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use harper_core::linting::Linter;
+    use std::ffi::c_void;
+
+    extern "C" {
+        fn free(ptr: *mut c_void);
+    }
+
+    #[test]
+    fn get_lints_returns_null_and_zero_for_clean_text() {
+        let doc = Document::new_plain_english_curated("The dog ran home.");
+        let group = harper_create_lint_group();
+        assert!(!group.is_null());
+
+        let mut count = -1;
+        let lints = harper_get_lints(&doc, group, &mut count);
+        harper_free_lints(lints, count);
+        harper_free_lint_group(group);
+
+        assert_eq!(count, 0);
+        assert!(lints.is_null(), "a clean document must return NULL");
+    }
+
+    #[test]
+    fn get_lints_returns_owned_lints_with_rule_keys_in_group_order() {
+        let doc = Document::new_plain_english_curated("He go to a apple.");
+        let group = harper_create_lint_group();
+        assert!(!group.is_null());
+
+        // Only this test has access to the group.
+        let (expected_lints, expected_keys): (Vec<_>, Vec<_>) = unsafe {
+            let group = &mut *group;
+            let organized = group.organized_lints(&doc);
+            group
+                .lint(&doc)
+                .into_iter()
+                .map(|lint| {
+                    let mut matching_rules =
+                        organized.iter().filter(|(_, lints)| lints.contains(&lint));
+                    let (key, _) = matching_rules.next().expect("lint must have a rule key");
+                    assert!(matching_rules.next().is_none(), "fixture lint is ambiguous");
+                    (lint, key.clone())
+                })
+                .unzip()
+        };
+        assert!(expected_keys.iter().any(|key| key == "AnA"));
+        assert!(expected_keys
+            .iter()
+            .any(|key| key == "PronounVerbAgreement"));
+
+        let mut count = -1;
+        let lints = harper_get_lints(&doc, group, &mut count);
+        harper_free_lint_group(group);
+        assert!(!lints.is_null());
+        assert_eq!(count as usize, expected_lints.len());
+
+        let lint_slice = unsafe { std::slice::from_raw_parts(lints, expected_lints.len()) };
+        for ((&lint, expected_lint), expected_key) in
+            lint_slice.iter().zip(expected_lints).zip(expected_keys)
+        {
+            assert!(!lint.is_null());
+            assert_eq!(unsafe { &(*lint).lint }, &expected_lint);
+            let key = harper_get_lint_rule_key(lint);
+            assert!(!key.is_null());
+            let actual_key = unsafe { CStr::from_ptr(key).to_owned() };
+            unsafe { free(key.cast()) };
+            assert_eq!(actual_key.to_bytes(), expected_key.as_bytes());
+        }
+
+        harper_free_lints(lints, count);
+    }
 }
