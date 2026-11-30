@@ -16,6 +16,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.7.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.6.0...grammar-forge-v0.7.0) (2026-11-30)
+
+
+### Features
+
+* **bridge:** attribute fast-path suggestions to rules ([e865133](https://github.com/legion-works/grammar-forge/commit/e865133603fca616b85367f4c769fd8b56b5cba6))
+
+
+### Bug Fixes
+
+* **bridge:** document and test rule id contracts ([7b69651](https://github.com/legion-works/grammar-forge/commit/7b69651c9492be7ae95cd556c9c819a60ee696bb))
+* **ci:** reject skips for required jobs ([435e63e](https://github.com/legion-works/grammar-forge/commit/435e63e89f9b2aac5bb66345ebbe94ad8e9a6b29))
+* **eval:** reject invalid comparator measurements ([a035616](https://github.com/legion-works/grammar-forge/commit/a035616a6b09949d4f865056a286c1550c7ec809))
+* **eval:** require complete gate measurements ([d51fbfc](https://github.com/legion-works/grammar-forge/commit/d51fbfcc2fc106d272cd442e7dc1704489d24a09))
+* **scripts:** fail on incomplete smoke checks ([825d457](https://github.com/legion-works/grammar-forge/commit/825d45720d5f65233c69a6ac1dee19e485932760))
+* **scripts:** fail on LanguageTool readiness timeout ([94b9f90](https://github.com/legion-works/grammar-forge/commit/94b9f900e7fe848adafface888ed2231f5b18c0b))
+
 ## [0.6.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.5.1...grammar-forge-v0.6.0) (2026-11-30)
 
 
