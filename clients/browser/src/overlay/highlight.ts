@@ -15,6 +15,7 @@ import type { Category } from '@/api/types'
 export interface HighlightSpec {
     rect: DOMRect
     category: Category
+    advisory?: boolean
     /** Index of the owning RenderableItem (for per-word hover intensity). */
     itemIndex: number
 }
@@ -33,6 +34,7 @@ function styleHighlightNode(node: HTMLDivElement, spec: HighlightSpec): void {
     // base state is INTENTIONALLY tint-free — the underline is the resting
     // visual marker.
     node.className = `gf-u gf-u--${spec.category}`
+    node.classList.toggle('gf-u--advisory', spec.advisory === true)
     node.dataset.item = String(spec.itemIndex)
     if (spec.rect.width <= 0 || spec.rect.height <= 0) {
         node.style.display = 'none'

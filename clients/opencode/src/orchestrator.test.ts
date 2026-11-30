@@ -1501,11 +1501,18 @@ describe("startOrchestrator", () => {
     test.each([
         ["clear", [{ id: 17, signal: "ignored" }, { id: 38, signal: "ignored" }]],
         ["apply", [{ id: 17, signal: "accepted" }]],
+        ["deletionApply", [{ id: 17, signal: "accepted" }]],
         ["applyAll", [{ id: 17, signal: "accepted" }, { id: 38, signal: "accepted" }]],
         ["ignore", [{ id: 17, signal: "ignored" }]],
         ["staleApply", []],
         ["staleApplyAll", []],
         ["swappedApplyAll", []],
+        ["advisoryApply", []],
+        ["advisoryApplyAll", [{ id: 38, signal: "accepted" }]],
+        ["advisorySelectedApply", [{ id: 17, signal: "accepted", replacement: "went" }]],
+        ["advisoryNoCandidateApply", []],
+        ["advisoryNoCandidateApplyAll", []],
+        ["advisoryClear", [{ id: 38, signal: "ignored" }]],
     ] as const)("sends the right correction signals when the user invokes %s", async (action, expected) => {
         let text = "He go. We has it.";
         let change = () => {};
@@ -1540,24 +1547,32 @@ describe("startOrchestrator", () => {
         };
         vi.useFakeTimers();
         const checked: string[] = [];
-        const stop = startOrchestrator(api, { realtimeDelayMs: 5 }, {
+        const bodies: string[] = [];
+        const advisory = action.startsWith("advisory");
+        const noCandidate = action.startsWith("advisoryNoCandidate");
+        const stop = startOrchestrator(api, { realtimeDelayMs: 5, advisorySuggestions: advisory }, {
             fetch: async (input, init) => {
                 if (new URL(input.toString()).pathname !== "/signal") return bridgeFixture(input, init);
                 signals.push(JSON.parse(String(init?.body)));
                 return new Response(null, { status: 204 });
             },
-            correct: async ({ text: original }) => {
+            correct: async (request) => {
+                const original = request.text;
+                bodies.push(JSON.stringify(request));
                 checked.push(original);
                 return { original, score: 90, suggestions: checked.length === 1 ? [
-                    { id: 17, span: { start: 3, end: 5 }, replacement: "goes", model: "harper" },
-                    { id: 38, span: { start: 10, end: 13 }, replacement: "have", model: "harper" },
+                    { id: 17, span: { start: 3, end: 5 }, replacement: noCandidate || action === "deletionApply" ? "" : "goes", model: "harper",
+                        ...(advisory ? { applyable: false, replacements: noCandidate ? [] : ["goes", "went"] } : {}) },
+                    ...(action === "advisoryNoCandidateApplyAll" ? [] : [
+                        { id: 38, span: { start: 10, end: 13 }, replacement: "have", model: "harper" as const },
+                    ]),
                 ] : [] };
             },
         });
         try {
             await vi.advanceTimersByTimeAsync(5);
             expect(signals).toEqual([]);
-            if (action === "clear") {
+            if (action === "clear" || action === "advisoryClear") {
                 text = "";
                 change();
                 change();
@@ -1567,17 +1582,29 @@ describe("startOrchestrator", () => {
                 if (action.startsWith("stale")) text = "We go. We has it.";
                 if (action === "swappedApplyAll") activeRef = Object.create(ref);
                 const before = text;
+                if (action === "advisorySelectedApply") {
+                    const next = commands.get("grammarforge.details.cycleNext");
+                    next?.();
+                    next?.();
+                }
                 const run = commands.get(action.toLowerCase().endsWith("applyall") ? "grammarforge.applyAll"
+                    : advisory || action === "deletionApply" ? "grammarforge.details.apply"
                     : action === "staleApply" ? "grammarforge.details.apply" : `grammarforge.details.${action}`);
                 expect(run).toBeDefined();
                 run?.();
                 await vi.advanceTimersByTimeAsync(1000);
                 if (expected.length === 0) {
                     expect(text).toBe(before);
-                    expect(checked).toEqual(["He go. We has it.", text]);
+                    expect(checked).toEqual(advisory ? ["He go. We has it."] : ["He go. We has it.", text]);
                 }
+                if (action === "advisoryApplyAll") expect(text).toBe("He go. We have it.");
+                if (action === "advisorySelectedApply") expect(text).toBe("He went. We has it.");
+                if (action === "deletionApply") expect(text).toBe("He . We has it.");
             }
             expect(signals.sort((left, right) => left.id - right.id)).toEqual(expected);
+            expect(bodies[0]).toBe(advisory
+                ? '{"text":"He go. We has it.","source":"opencode","advisory":true}'
+                : '{"text":"He go. We has it.","source":"opencode"}');
         } finally {
             stop();
             vi.useRealTimers();

@@ -36,6 +36,7 @@ export interface Settings {
     blockedSites: string[]
     checkPastedText: boolean
     picky: boolean
+    advisorySuggestions: boolean
     autocorrect: boolean
     acceptHotkey: string
     onDemandHotkey: string
@@ -87,6 +88,7 @@ export const DEFAULT_SETTINGS: Settings = {
     blockedSites: [],
     checkPastedText: true,
     picky: false,
+    advisorySuggestions: false,
     autocorrect: false,
     acceptHotkey: 'Alt+Period',
     onDemandHotkey: 'Ctrl+Shift+Period',

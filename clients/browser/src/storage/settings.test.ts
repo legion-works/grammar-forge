@@ -32,6 +32,7 @@ describe('DEFAULT_SETTINGS', () => {
             blockedSites: [],
             checkPastedText: true,
             picky: false,
+            advisorySuggestions: false,
             autocorrect: false,
             acceptHotkey: 'Alt+Period',
             onDemandHotkey: 'Ctrl+Shift+Period',

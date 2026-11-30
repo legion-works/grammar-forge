@@ -27,11 +27,19 @@ export interface PanelItemInput {
 
 export type PanelView = SuggestionPanelView | RephraseLoadingView | RephraseResultView;
 
+interface AdvisorySelection {
+    candidates: string[];
+    selectedIndex?: number;
+    dictionaryKey?: string;
+}
+
 export interface SuggestionPanelView {
     kind: "suggestion";
     item: PanelItemInput;
     index: number;
     total: number;
+    fixCount?: number;
+    advisory?: AdvisorySelection;
     /** Display-width offset of the pinned word's START in the prompt
      *  buffer. Used by the overlay card to call offsetToScreen and
      *  anchor the popup above the word. */
@@ -46,6 +54,22 @@ export interface SuggestionPanelView {
     cyclePrevKey: string;
     applyKey?: string;
     ignoreKey?: string;
+}
+
+export function advisoryCardLines(view: SuggestionPanelView): string[] {
+    const advisory = view.advisory;
+    if (!advisory) return [];
+    const lines = [view.item.message || "Possible misspelling"];
+    if (advisory.candidates.length > 0) {
+        lines.push(...advisory.candidates.map((candidate, index) =>
+            index === advisory.selectedIndex ? `[${candidate}]` : candidate,
+        ));
+        const apply = advisory.selectedIndex === undefined ? "" : ` · ${view.applyKey} apply`;
+        lines.push(`${view.cycleNextKey}/${view.cyclePrevKey} select candidate${apply}`);
+    }
+    lines.push(`${view.ignoreKey} ignore`);
+    if (advisory.dictionaryKey) lines.push(`${advisory.dictionaryKey} add to dictionary`);
+    return lines;
 }
 
 export interface RephraseLoadingView {

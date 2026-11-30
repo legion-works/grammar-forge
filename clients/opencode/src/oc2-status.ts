@@ -1,6 +1,7 @@
 import { createElement, effect, insert, setProp } from "@opentui/solid";
 import { createSignal, onCleanup } from "solid-js";
 import type { PanelController } from "./details-panel-view";
+import { issueFixCounts } from "./status-line";
 
 export type BridgeState = "idle" | "checking" | "ready" | "unavailable";
 
@@ -28,7 +29,11 @@ export function renderStatusSlot(
         const text = status();
         const pinned = view();
         const suggestion = pinned?.kind === "suggestion" ? pinned : undefined;
-        const hint = suggestion
+        const advisory = suggestion?.advisory;
+        const candidate = advisory?.selectedIndex === undefined ? undefined : advisory.candidates[advisory.selectedIndex];
+        const hint = advisory
+            ? candidate === undefined ? "" : `${candidate} · ${applyKey} apply`
+            : suggestion
             ? `${suggestion.item.isDeletion ? `delete ${suggestion.item.original}` : suggestion.item.replacement} · ${applyKey} apply`
             : "";
         if (!text && !hint) {
@@ -36,7 +41,7 @@ export function renderStatusSlot(
             if (state === "unavailable") return "GrammarForge: bridge unavailable";
             return "";
         }
-        const count = suggestion ? `${suggestion.total} ${suggestion.total === 1 ? "issue" : "issues"}` : text;
+        const count = suggestion ? issueFixCounts(suggestion.total, suggestion.fixCount) : text;
         const bridgeText = state === "checking" ? "checking…" : state === "idle" ? "" : `bridge ${state}`;
         return [count, hint, bridgeText].filter(Boolean).join(" · ");
     });

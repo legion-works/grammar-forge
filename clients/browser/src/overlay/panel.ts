@@ -28,6 +28,7 @@
 // `panel-model.ts` builder — this file is the render layer ONLY. No
 // network, no recomputation, no domain math.
 
+import { isAdvisory } from '@/lib/pipeline'
 import { diffInnerHTML } from '@/overlay/diff-view'
 import { installOutsideDismiss, type OutsideDismissHandle } from '@/overlay/dismiss'
 import type { Category, Goals, Phase } from '@/api/types'
@@ -590,7 +591,9 @@ function renderReviewBodyContent(
     const sub = el(right, 'div', 'gf-panel__sub')
     sub.textContent = m.suggestionCount === 0
         ? 'No issues remaining \u2014 ready to send.'
-        : `${String(m.suggestionCount)} suggestion${m.suggestionCount === 1 ? '' : 's'} as you type`
+        : m.suggestionCount === m.fixCount
+          ? `${String(m.suggestionCount)} suggestion${m.suggestionCount === 1 ? '' : 's'} as you type`
+          : `${String(m.suggestionCount)} ${m.suggestionCount === 1 ? 'issue' : 'issues'} · ${String(m.fixCount)} available ${m.fixCount === 1 ? 'fix' : 'fixes'}`
 
     // Insights
     const insights = el(body, 'div', 'gf-panel__insights')
@@ -600,12 +603,14 @@ function renderReviewBodyContent(
     addStat(insights, 'Read time', `${String(m.readSecs)}s`, null)
 
     // Bulk actions
-    if (m.suggestionCount > 0) {
+    if (m.fixCount > 0 || (m.suggestionCount > 0 && hasRephrase)) {
         const actions = el(body, 'div', 'gf-panel__actions')
-        const acceptAll = el(actions, 'button', 'gf-panel__primary') as HTMLButtonElement
-        acceptAll.type = 'button'
-        acceptAll.setAttribute('data-action', 'accept-all')
-        acceptAll.textContent = `Accept all ${String(m.suggestionCount)} suggestion${m.suggestionCount === 1 ? '' : 's'}`
+        if (m.fixCount > 0) {
+            const acceptAll = el(actions, 'button', 'gf-panel__primary') as HTMLButtonElement
+            acceptAll.type = 'button'
+            acceptAll.setAttribute('data-action', 'accept-all')
+            acceptAll.textContent = `Accept all ${String(m.fixCount)} suggestion${m.fixCount === 1 ? '' : 's'}`
+        }
         if (m.showHighConfButton) {
             const acceptHigh = el(actions, 'button', 'gf-panel__soft') as HTMLButtonElement
             acceptHigh.type = 'button'
@@ -633,15 +638,18 @@ function renderReviewBodyContent(
             const count = el(head, 'span', 'gf-group__count')
             count.textContent = String(group.items.length)
             el(head, 'span', 'gf-panel__spacer')
-            const acceptCat = el(head, 'button', 'gf-textbtn') as HTMLButtonElement
-            acceptCat.type = 'button'
-            acceptCat.setAttribute('data-action', 'accept-category')
-            acceptCat.setAttribute('data-category', group.category)
-            acceptCat.textContent = 'Accept all'
+            if (group.items.some(({ item }) => !isAdvisory(item))) {
+                const acceptCat = el(head, 'button', 'gf-textbtn') as HTMLButtonElement
+                acceptCat.type = 'button'
+                acceptCat.setAttribute('data-action', 'accept-category')
+                acceptCat.setAttribute('data-category', group.category)
+                acceptCat.textContent = 'Accept all'
+            }
             for (const gItem of group.items) {
                 const row = el(g, 'button', 'gf-row-item') as HTMLButtonElement
                 row.type = 'button'
-                row.setAttribute('data-action', 'accept-item')
+                if (!isAdvisory(gItem.item)) row.setAttribute('data-action', 'accept-item')
+                else row.disabled = true
                 row.setAttribute(
                     'data-item-id',
                     gItem.item.id !== undefined
@@ -649,7 +657,9 @@ function renderReviewBodyContent(
                         : `${String(gItem.item.cuStart)}:${String(gItem.item.cuEnd)}:${gItem.item.category}`,
                 )
                 const diff = el(row, 'span', 'gf-row-item__diff')
-                diff.innerHTML = diffInnerHTML(
+                if (gItem.item.applyable === false) {
+                    diff.textContent = `${gItem.item.diffOriginal}: ${gItem.item.message || 'Possible misspelling'}`
+                } else diff.innerHTML = diffInnerHTML(
                     gItem.item.diffOriginal,
                     gItem.item.diffCorrected,
                     gItem.item.diffIsDeletion,

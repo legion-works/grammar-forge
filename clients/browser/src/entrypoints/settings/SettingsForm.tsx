@@ -250,6 +250,16 @@ export function SettingsForm() {
                     <label>
                         <input
                             type="checkbox"
+                            checked={settings.advisorySuggestions}
+                            onChange={(e) => void patch({ advisorySuggestions: e.currentTarget.checked })}
+                        />{' '}
+                        Advisory suggestions
+                    </label>
+                </div>
+                <div className="gf-options__row">
+                    <label>
+                        <input
+                            type="checkbox"
                             checked={settings.autocorrect}
                             onChange={(e) => void patch({ autocorrect: e.currentTarget.checked })}
                         />{' '}

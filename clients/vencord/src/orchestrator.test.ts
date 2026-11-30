@@ -35,11 +35,12 @@ const correctStreamMock = vi.fn<
     onFast({ original: '', suggestions: [], score: 100 })
     return neverResolving
 })
+const signalMock = vi.fn<BridgeClient['signal']>().mockResolvedValue(undefined)
 
 vi.mock('@/api/client', () => ({
     BridgeClient: class {
         correctStream = correctStreamMock
-        signal = vi.fn<() => Promise<unknown>>().mockResolvedValue(undefined)
+        signal = signalMock
         // A well-shaped default (not `{}`) — stats-view.ts's buildBars
         // reads `top_issues[cat]` unconditionally and throws on an
         // undefined `top_issues` (surfaced by the P1-6c Stats-tab test,
@@ -1304,7 +1305,7 @@ describe('vencord orchestrator — applyAllForHighConf end-to-end (P1-6d)', () =
         document.querySelectorAll('[data-grammarforge-overlay]').forEach((el) => el.remove())
     })
 
-    async function applyBatchFromPanel(action: 'accept-high' | 'accept-all') {
+    async function applyBatchFromPanel(action: 'accept-high' | 'accept-all' | 'accept-category' | 'hotkey', advisory = false, streaming = false) {
         const TEXT = 'teh word bad'
         const expectedText = action === 'accept-all' ? 'correct word good' : 'correct word bad'
         const remaining: CorrectResponse['suggestions'] = []
@@ -1329,11 +1330,20 @@ describe('vencord orchestrator — applyAllForHighConf end-to-end (P1-6d)', () =
         // The INITIAL check only: both suggestions, before anything is
         // applied.
         correctStreamMock.mockImplementationOnce(async (_req, onFast) => {
-            onFast({ original: TEXT, suggestions: [], score: 60 })
-            return {
+            const result: CorrectResponse = {
                 original: TEXT,
                 score: 60,
                 suggestions: [
+                    ...(advisory ? [{
+                        id: 3,
+                        span: { start: 4, end: 8 },
+                        replacement: 'ward',
+                        replacements: ['ward', 'world'],
+                        applyable: false,
+                        model: 'harper' as const,
+                        confidence: 0.99,
+                        category: 'spelling',
+                    }] : []),
                     {
                         id: 1,
                         span: { start: 0, end: 3 },
@@ -1351,11 +1361,13 @@ describe('vencord orchestrator — applyAllForHighConf end-to-end (P1-6d)', () =
                         category: 'style',
                     },
                 ],
-            } as CorrectResponse
+            }
+            onFast(streaming ? result : { original: TEXT, suggestions: [], score: 60 })
+            return streaming ? neverResolving : result
         })
 
         api = startOrchestrator(
-            () => cfg,
+            () => ({ ...cfg, advisorySuggestions: advisory }),
             (next) => {
                 cfg.goals = next
             },
@@ -1413,6 +1425,14 @@ describe('vencord orchestrator — applyAllForHighConf end-to-end (P1-6d)', () =
         await new Promise<void>((r) => setTimeout(r, 200))
         await new Promise<void>((r) => requestAnimationFrame(() => r()))
 
+        const body = JSON.stringify(correctStreamMock.mock.calls[0]?.[0])
+        if (action === 'hotkey') {
+            composer.dispatchEvent(new KeyboardEvent('keydown', { key: '.', code: 'Period', ctrlKey: true, bubbles: true, cancelable: true }))
+            await new Promise<void>((resolve) => setTimeout(resolve, 200))
+            const result = { text: composer.textContent, count: api.getSummary().count, buttonLabel: undefined, body }
+            wrapper.remove()
+            return result
+        }
         api.togglePanel(new DOMRect(0, 0, 100, 40))
         const host = document.querySelector<HTMLElement>('[data-grammarforge-overlay]')
         const root = host?.shadowRoot
@@ -1421,7 +1441,8 @@ describe('vencord orchestrator — applyAllForHighConf end-to-end (P1-6d)', () =
 
         // showHighConfButton requires 0 < highConfCount < visible.length —
         // with one 0.95 item and one 0.5 item out of two, it must render.
-        const acceptButton = panel?.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)
+        const selector = `[data-action="${action}"]` + (action === 'accept-category' ? '[data-category="spelling"]' : '')
+        const acceptButton = panel?.querySelector<HTMLButtonElement>(selector)
         expect(acceptButton).toBeTruthy()
         const buttonLabel = acceptButton?.textContent
 
@@ -1432,7 +1453,7 @@ describe('vencord orchestrator — applyAllForHighConf end-to-end (P1-6d)', () =
         await new Promise<void>((r) => setTimeout(r, 200))
         await new Promise<void>((r) => requestAnimationFrame(() => r()))
 
-        const result = { text: composer.textContent, count: api.getSummary().count, buttonLabel }
+        const result = { text: composer.textContent, count: api.getSummary().count, buttonLabel, body }
         composer.remove()
         wrapper.remove()
         return result
@@ -1449,6 +1470,23 @@ describe('vencord orchestrator — applyAllForHighConf end-to-end (P1-6d)', () =
         const result = await applyBatchFromPanel('accept-all')
         expect(result.text).toBe('correct word good')
         expect(result.count).toBe(0)
+        expect(result.body).toBe('{"text":"teh word bad","source":"vencord"}')
+    })
+
+    it.each([
+        ['accept-all', 'correct word good'],
+        ['accept-high', 'correct word bad'],
+        ['accept-category', 'correct word bad'],
+        ['hotkey', 'teh word bad'],
+    ] as const)('%s leaves an advisory untouched', async (action, expected) => {
+        const result = await applyBatchFromPanel(action, true)
+        expect(result.text).toBe(expected)
+        expect(result.body).toBe('{"text":"teh word bad","source":"vencord","advisory":true}')
+    })
+
+    it('applies a normal fast-frame fix before the final response', async () => {
+        const result = await applyBatchFromPanel('accept-all', false, true)
+        expect(result.text).toBe('correct word good')
     })
 })
 
@@ -1677,6 +1715,56 @@ describe('Feature 2: split rephrase/synonyms control (vencord parity)', () => {
         const card = root?.querySelector<HTMLElement>('.gf-card')
         expect(card?.style.top).toBe('auto')
         expect(bottom - Number.parseFloat(card?.style.bottom ?? '')).toBe(composerTop - 56 - 8)
+    })
+
+    it.each([true, false])('requires an explicit candidate (available: %s)', async (hasCandidates) => {
+        signalMock.mockClear()
+        const text = 'wrod is fine'
+        correctStreamMock.mockResolvedValueOnce({
+            original: text,
+            suggestions: [{
+                id: 42, span: { start: 0, end: 4 }, replacement: hasCandidates ? 'wood' : '',
+                replacements: hasCandidates ? ['wood', 'word'] : [],
+                applyable: false, model: 'harper', category: 'spelling',
+            }],
+            score: 90,
+        })
+        api = startOrchestrator(() => ({ ...cfg, advisorySuggestions: true }), () => {})
+        const composer = await mountComposer(text)
+        const highlight = new DOMRect(80, window.innerHeight - 68, 50, 18)
+        Range.prototype.getClientRects = () => [highlight] as unknown as DOMRectList
+        composer.addEventListener('beforeinput', (event) => {
+            if (event.inputType !== 'insertReplacementText') return
+            const range = event.getTargetRanges()[0]
+            if (!range) return
+            const value = range.startContainer.textContent ?? ''
+            range.startContainer.textContent = value.slice(0, range.startOffset) + event.data + value.slice(range.endOffset)
+        })
+        composer.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', bubbles: true, data: 'd' }))
+
+        const root = document.querySelector('[data-grammarforge-overlay]')?.shadowRoot
+        await vi.waitFor(() => expect(root?.querySelector('.gf-u--advisory')).not.toBeNull())
+        expect(api.getSummary()).toMatchObject({ count: 1, fixCount: 0 })
+        const shortcut = new KeyboardEvent('keydown', { key: '.', code: 'Period', ctrlKey: true, bubbles: true, cancelable: true })
+        composer.dispatchEvent(shortcut)
+        expect(shortcut.defaultPrevented).toBe(false)
+        expect(composer.textContent).toBe(text)
+        composer.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: highlight.x + 1, clientY: highlight.y + 1 }))
+        expect(root?.querySelector('.gf-card [data-action="apply"]')).toBeNull()
+        const card = root?.querySelector('.gf-card')
+        card?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+        expect(composer.textContent).toBe(text)
+        expect(card?.querySelectorAll('[data-action="apply-alt"]')).toHaveLength(hasCandidates ? 2 : 0)
+        const candidate = root?.querySelector<HTMLButtonElement>('.gf-card [data-action="apply-alt"][data-index="1"]')
+        expect(candidate?.textContent).toBe(hasCandidates ? 'word' : undefined)
+        const action = hasCandidates ? candidate : card?.querySelector<HTMLButtonElement>('[data-action="dismiss"]')
+        expect(action).not.toBeNull()
+        action?.click()
+        await vi.waitFor(() => expect(signalMock).toHaveBeenCalledExactlyOnceWith([hasCandidates
+            ? { id: 42, action: 'accepted', category: 'spelling', source: 'vencord', replacement: 'word' }
+            : { id: 42, action: 'rejected', category: 'spelling', source: 'vencord' },
+        ]), { timeout: 4000 })
+        expect(composer.textContent).toBe(hasCandidates ? 'word is fine' : text)
     })
 
     it('a dblclick no longer auto-opens the synonyms popover (Feature 2c)', async () => {

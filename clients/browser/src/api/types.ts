@@ -18,6 +18,7 @@ export interface BridgeSuggestion {
     span: ByteSpan
     replacement: string
     replacements?: string[]
+    applyable?: boolean
     message?: string
     model: 'harper' | 'gector' | 'llm' | 'lt_rule'
     ruleId?: string
@@ -35,6 +36,7 @@ export interface CorrectRequest {
     text: string
     picky?: boolean
     source: string
+    advisory?: true
 }
 
 export interface RephraseOverride {

@@ -88,6 +88,14 @@ describe('groupItemsByCategory', () => {
 })
 
 describe('buildPanelModel (visible / score / groups / gates)', () => {
+    it('counts an advisory as an issue but not as an available or high-confidence fix', () => {
+        const items = [item({ applyable: false, confidence: 0.99 }), item({ confidence: 0.8 })]
+        const model = buildPanelModel({ items, text: 'helo', goals: neutralGoals(), phase: 'done' })
+        expect(model.suggestionCount).toBe(2)
+        expect(model.fixCount).toBe(1)
+        expect(model.highConfCount).toBe(0)
+        expect(model.showHighConfButton).toBe(false)
+    })
     it('hides llm items during the fast phase (visible count drops)', () => {
         const items = [item({ id: 1, model: 'llm' }), item({ id: 2, model: 'harper' })]
         const m = buildPanelModel({ items, text: 'hello', goals: neutralGoals(), phase: 'fast' })

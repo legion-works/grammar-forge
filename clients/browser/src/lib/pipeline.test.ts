@@ -21,6 +21,19 @@ function correctResponse(suggestions: BridgeSuggestion[]): CorrectResponse {
 }
 
 describe('runCheck', () => {
+    it('preserves advisory candidates without turning an empty advisory into a deletion', () => {
+        const { items } = buildRenderableItems('foo splng ,', correctResponse([
+            suggestion({ span: { start: 0, end: 3 }, replacement: '', replacements: [], applyable: false }),
+            suggestion({ span: { start: 4, end: 9 }, replacement: 'spelling', replacements: ['spelling', 'spring'], applyable: false }),
+            suggestion({ span: { start: 10, end: 11 }, replacement: '' }),
+        ]))
+        expect(items.map((item) => [item.applyable, item.replacements, item.diffIsDeletion])).toEqual([
+            [false, [], false],
+            [false, ['spelling', 'spring'], false],
+            [undefined, [''], true],
+        ])
+    })
+
     it('attaches code-unit offsets, the derived category, and a non-empty replacements list', async () => {
         const text = 'teh quick brown fox'
         const suggestions: BridgeSuggestion[] = [
@@ -181,6 +194,19 @@ describe('tallyByCategory', () => {
 })
 
 describe('buildRenderableItems', () => {
+    it('uses a non-empty primary candidate when the advisory candidate list is omitted', () => {
+        const { items } = buildRenderableItems('teh', correctResponse([
+            suggestion({ span: { start: 0, end: 3 }, replacement: 'the', applyable: false }),
+        ]))
+        expect(items[0]?.replacements).toEqual(['the'])
+    })
+    it('keeps sentence punctuation outside the advisory span and dictionary word', () => {
+        const { items } = buildRenderableItems('Try qwzxkvbnmplrt.', correctResponse([
+            suggestion({ span: { start: 4, end: 17 }, replacement: '', replacements: [], applyable: false }),
+        ]))
+        expect(items[0]).toMatchObject({ hlStart: 4, hlEnd: 17, diffOriginal: 'qwzxkvbnmplrt' })
+    })
+
     it('deduplicates only when both offsets and the primary replacement match', () => {
         const span = { start: 0, end: 3 }
         const { items } = buildRenderableItems(

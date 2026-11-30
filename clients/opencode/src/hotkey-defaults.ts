@@ -6,4 +6,5 @@ export const composerHotkeyDefaults = {
     cyclePrevHotkey: "alt+p",
     nextIssueHotkey: "alt+j",
     prevIssueHotkey: "alt+k",
+    addToDictionaryHotkey: "alt+shift+d",
 } as const;

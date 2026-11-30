@@ -2,6 +2,11 @@ import { describe, expect, test } from "vitest";
 import { buildStatusLine, type StatusLineInput } from "./status-line";
 
 describe("buildStatusLine", () => {
+    test("shows an advisory-only count without a fix-all hint", () => {
+        const status = buildStatusLine({ state: "flagged", issueCount: 2, fixCount: 0 });
+        expect(status).toContain("2 issues · 0 fixes");
+        expect(status).not.toContain("fix all");
+    });
     test("FLAGGED: terse — count + apply-all key + ticks (full hints live on the card)", () => {
         const input: StatusLineInput = {
             state: "flagged",

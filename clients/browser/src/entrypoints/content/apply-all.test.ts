@@ -76,14 +76,18 @@ describe('browser content script bulk accept', () => {
         text: string,
         suggestions: BridgeSuggestion[],
         action: string,
-    ): Promise<void> {
+        streaming = false,
+    ): Promise<string> {
         const check = vi
             .spyOn(BridgeClient.prototype, 'correctStream')
-            .mockImplementation(async ({ text: checkedText }) => ({
-                original: checkedText,
-                suggestions: checkedText === text ? suggestions : [],
-                score: 100,
-            }))
+            .mockImplementation(async ({ text: checkedText }, onFast) => {
+                const result = { original: checkedText, suggestions: checkedText === text ? suggestions : [], score: 100 }
+                if (streaming && checkedText === text) {
+                    onFast(result)
+                    return new Promise(() => {})
+                }
+                return result
+            })
         contentScript.main(context)
         await vi.waitFor(() => expect(field.getAttribute('spellcheck')).toBe('false'))
         field.value = text
@@ -110,6 +114,7 @@ describe('browser content script bulk accept', () => {
             click(root, action)
         }
         await vi.waitFor(() => expect(check.mock.calls.length).toBeGreaterThan(1))
+        return JSON.stringify(check.mock.calls[0]![0])
     }
 
     it.each([
@@ -124,7 +129,9 @@ describe('browser content script bulk accept', () => {
     ])(
         '%s applies length-changing replacements at their original offsets',
         async (_label, action, expected) => {
-            await accept(original, replacements, action)
+            expect(await accept(original, replacements, action)).toBe(
+                '{"text":"I cant gooo today.","picky":false,"source":"browser"}',
+            )
             expect(field.value).toBe(expected)
         },
     )
@@ -140,5 +147,64 @@ describe('browser content script bulk accept', () => {
             '[data-action="accept-all"]',
         )
         expect(field.value).toBe('Well, go.')
+    })
+
+    it('offers and applies normal fixes from the fast frame before the final response', async () => {
+        await accept(original, replacements, '[data-action="accept-all"]', true)
+        expect(field.value).toBe('I cannot go tonight.')
+    })
+
+    it.each([
+        ['Apply All', '[data-action="accept-all"]', 'I cant go tonight.'],
+        ['accept hotkey', 'hotkey', 'I cant go tonight.'],
+        ['high-confidence accept', '[data-action="accept-high"]', 'I cant go today.'],
+        ['category accept', '[data-action="accept-category"][data-category="spelling"]', 'I cant go today.'],
+    ])('%s skips an advisory but still applies a real deletion', async (_label, action, expected) => {
+        await setSettings({ advisorySuggestions: true })
+        const advisory = { ...replacements[0]!, applyable: false, replacements: ['cannot', "can't"] }
+        const deletion = { ...replacements[1]!, span: { start: 9, end: 11 }, replacement: '' }
+        const body = await accept(original, [advisory, deletion, replacements[2]!], action)
+        expect(field.value).toBe(expected)
+        expect(body).toBe('{"text":"I cant gooo today.","picky":false,"source":"browser","advisory":true}')
+    })
+
+    it.each([true, false])('requires an explicit candidate (available: %s)', async (hasCandidates) => {
+        await setSettings({ advisorySuggestions: true })
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 150, 20))
+        const signal = vi.spyOn(BridgeClient.prototype, 'signal').mockResolvedValue(undefined)
+        const suggestions = [{ ...replacements[0]!, id: 42, applyable: false,
+            replacement: hasCandidates ? 'cannot' : '', replacements: hasCandidates ? ['cannot', "can't"] : [] }]
+        vi.spyOn(BridgeClient.prototype, 'correctStream').mockImplementation(async ({ text }) => ({
+            original: text,
+            suggestions: text === original ? suggestions : [],
+            score: 90,
+        }))
+        contentScript.main(context)
+        await vi.waitFor(() => expect(field.getAttribute('spellcheck')).toBe('false'))
+        field.value = original
+        await fakeBrowser.runtime.onMessage.trigger(
+            { type: 'TRIGGER_CHECK' },
+            { id: fakeBrowser.runtime.id, url: fakeBrowser.runtime.getURL('/') },
+        )
+        const root = document.querySelector('[data-grammarforge-overlay]')!.shadowRoot!
+        await vi.waitFor(() => expect(root.querySelector('.gf-u--advisory')).not.toBeNull())
+        expect(root.querySelector('.gf-orb__body')?.getAttribute('title')).toContain('0 available fixes')
+        const shortcut = new KeyboardEvent('keydown', { key: '.', code: 'Period', altKey: true, bubbles: true, cancelable: true })
+        field.dispatchEvent(shortcut)
+        expect(shortcut.defaultPrevented).toBe(false)
+        expect(field.value).toBe(original)
+        field.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 11, clientY: 11 }))
+        expect(root.querySelector('.gf-card [data-action="apply"]')).toBeNull()
+        const card = root.querySelector('.gf-card')!
+        card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+        expect(field.value).toBe(original)
+        expect(card.querySelectorAll('[data-action="apply-alt"]')).toHaveLength(hasCandidates ? 2 : 0)
+        click(root, hasCandidates ? '.gf-card [data-action="apply-alt"][data-index="1"]' : '.gf-card [data-action="dismiss"]')
+        expect(field.value).toBe(hasCandidates ? "I can't gooo today." : original)
+        await vi.runOnlyPendingTimersAsync()
+        expect(signal).toHaveBeenCalledExactlyOnceWith([hasCandidates
+            ? { id: 42, action: 'accepted', category: 'spelling', source: 'browser', replacement: "can't" }
+            : { id: 42, action: 'ignored', category: 'spelling', source: 'browser' },
+        ])
     })
 })

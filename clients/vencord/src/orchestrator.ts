@@ -15,6 +15,8 @@ import { nextCheckSeq } from '@/lib/check-seq'
 import { applySlateFix, type ApplyTraceLogger } from '@/input/rich-editor-apply'
 import {
     buildRenderableItems,
+    correctionReplacement,
+    isAdvisory,
     isSpanStillValid,
     tallyByCategory,
     type RenderableItem,
@@ -161,6 +163,7 @@ export function hoverDecision(
  *  Mirrors the browser client's tooltip content: "original → corrected"
  *  or "original → (deleted)" for deletions. */
 export function buildHoverPreviewText(item: RenderableItem): string {
+    if (item.applyable === false) return item.message || 'Possible misspelling'
     if (item.diffIsDeletion) return `${item.diffOriginal} → (deleted)`
     return `${item.diffOriginal} → ${item.diffCorrected}`
 }
@@ -214,6 +217,7 @@ export interface OrchestratorApi {
      *  the badge's AI-refining pip vs settled count/check states. */
     getSummary: () => {
         count: number
+        fixCount: number
         byCategory: Partial<Record<string, number>>
         paused: boolean
         phase: Phase
@@ -498,7 +502,7 @@ export function startOrchestrator(
             for (let i = 0; i < st.items.length; i++) {
                 const item = st.items[i]!
                 for (const rect of allRects[i] ?? []) {
-                    specs.push({ rect, category: item.category, itemIndex: i })
+                    specs.push({ rect, category: item.category, itemIndex: i, advisory: item.applyable === false })
                 }
             }
             st.highlightLayer.reconcile(specs)
@@ -576,7 +580,7 @@ export function startOrchestrator(
             // is never called and we land directly on `done`.
             try {
                 const res = await refreshClient().correctStream(
-                    { text, source: 'vencord' },
+                    { text, source: 'vencord', advisory: getConfig().advisorySuggestions === true ? true : undefined },
                     (fastRes) => {
                         if (seq !== st.checkSeq) return
                         st.items = buildRenderableItems(text, fastRes).items
@@ -619,11 +623,12 @@ export function startOrchestrator(
     const applyItem = async (el: HTMLElement, item: RenderableItem): Promise<boolean> => {
         const st = fields.get(el)
         if (!st) return false
+        const replacement = correctionReplacement(item)
+        if (replacement === undefined) return false
         if (!isSpanStillValid(getText(el), item)) {
             void rerunFor(el)(getText(el))
             return false
         }
-        const replacement = item.replacements[0] ?? ''
         const applied = await applySlateFix(
             el,
             { start: item.cuStart, end: item.cuEnd },
@@ -662,7 +667,7 @@ export function startOrchestrator(
     const applyOneFor = (el: HTMLElement, index: number): void => {
         const st = fields.get(el)
         const item = st?.items[index]
-        if (!item) return
+        if (!item || isAdvisory(item)) return
         closePopoverFor(el)
         void applyItem(el, item)
     }
@@ -676,14 +681,16 @@ export function startOrchestrator(
     const applyAllFor = async (el: HTMLElement): Promise<void> => {
         const st = fields.get(el)
         if (!st) return
+        const ordered = st.items.filter((item) => !isAdvisory(item)).sort((a, b) => b.cuStart - a.cuStart)
+        if (ordered.length === 0) return
         closePopoverFor(el)
-        const ordered = [...st.items].sort((a, b) => b.cuStart - a.cuStart)
         const signaled = new Set<number>()
         let batch: InverseEdit[] = []
         for (const item of ordered) {
             if (!el.isConnected) return
             if (!isSpanStillValid(getText(el), item)) continue
-            const replacement = item.replacements[0] ?? ''
+            const replacement = correctionReplacement(item)
+            if (replacement === undefined) continue
             const applied = await applySlateFix(
                 el,
                 { start: item.cuStart, end: item.cuEnd },
@@ -914,6 +921,7 @@ export function startOrchestrator(
             diffCorrected: item.diffCorrected,
             diffIsDeletion: item.diffIsDeletion,
             replacements: item.replacements,
+            applyable: item.applyable,
             // Add-to-dictionary (spelling only) feeds on the WORD-RANGE text
             // (diffOriginal — what the popover shows struck through), NOT
             // item.original: the minimal edit span trims the diff's common
@@ -926,14 +934,14 @@ export function startOrchestrator(
                     ? (word: string) => void addWordToDictionary(el, item, word, dictionaryDeps)
                     : undefined,
             onApply: (replacementIndex: number) => {
+                const replacement = correctionReplacement(item, replacementIndex)
+                if (replacement === undefined) return
                 const live = getText(el)
                 if (!isSpanStillValid(live, item)) {
                     closePopoverFor(el)
                     void rerunFor(el)(live)
                     return
                 }
-                const replacement =
-                    item.replacements[replacementIndex] ?? item.replacements[0] ?? ''
                 // Close the popover BEFORE the async apply: applySlateFix
                 // re-focuses the composer, and a still-open popover's
                 // outside-click/teardown must not fight that focus move.
@@ -960,6 +968,7 @@ export function startOrchestrator(
                     signalQueue.enqueue({
                         id: item.id,
                         action: 'accepted',
+                        replacement: item.applyable === false ? replacement : undefined,
                         category: item.category,
                         source: 'vencord',
                     })
@@ -1198,6 +1207,7 @@ export function startOrchestrator(
         const band = scoreBand(score)
         return {
             count: st.items.length,
+            fixCount: st.items.filter((item) => !isAdvisory(item)).length,
             byCategory: tallyByCategory(st.items),
             anchorRect: pillAnchor ?? el.getBoundingClientRect(),
             disabled: paused,
@@ -1545,15 +1555,16 @@ export function startOrchestrator(
     ): Promise<void> => {
         const st = fields.get(el)
         if (!st) return
-        if (items.length === 0) return
+        const ordered = items.filter((item) => !isAdvisory(item)).sort((a, b) => b.cuStart - a.cuStart)
+        if (ordered.length === 0) return
         closePopoverFor(el)
-        const ordered = [...items].sort((a, b) => b.cuStart - a.cuStart)
         const signaled = new Set<number>()
         let batch: InverseEdit[] = []
         for (const item of ordered) {
             if (!el.isConnected) return
             if (!isSpanStillValid(getText(el), item)) continue
-            const replacement = item.replacements[0] ?? ''
+            const replacement = correctionReplacement(item)
+            if (replacement === undefined) continue
             const applied = await applySlateFix(
                 el,
                 { start: item.cuStart, end: item.cuEnd },
@@ -1673,7 +1684,7 @@ export function startOrchestrator(
         for (let i = 0; i < st.items.length; i++) {
             const item = st.items[i]!
             for (const rect of allRects[i] ?? []) {
-                specs.push({ rect, category: item.category, itemIndex: i })
+                specs.push({ rect, category: item.category, itemIndex: i, advisory: item.applyable === false })
             }
         }
         st.highlightLayer.reconcile(specs)
@@ -1908,6 +1919,7 @@ export function startOrchestrator(
                 diffOriginal: item.diffOriginal,
                 diffCorrected: item.diffCorrected,
                 diffIsDeletion: item.diffIsDeletion,
+                advisory: item.applyable === false,
             })
         }
         const onFieldMouseLeave = (): void => {
@@ -2217,7 +2229,8 @@ export function startOrchestrator(
             debugLog('rephrase hotkey parse failed', getConfig().rephraseHotkey, err)
         }
         const st = fields.get(field)
-        if (!st || st.items.length === 0) return
+        const first = st?.items[0]
+        if (!st || !first || isAdvisory(first)) return
         // Only log chorded keys (a modifier held) so plain typing stays quiet.
         if (e.ctrlKey || e.altKey || e.metaKey) {
             debugLog('keydown', {
@@ -2247,8 +2260,7 @@ export function startOrchestrator(
         debugLog('hotkey matched — applying first suggestion')
         e.preventDefault()
         e.stopPropagation()
-        const first = st.items[0]
-        if (first) void applyItem(field, first)
+        void applyItem(field, first)
     }
     document.addEventListener('keydown', onKeydown, { capture: true })
     cleanups.push(() => document.removeEventListener('keydown', onKeydown, { capture: true }))
@@ -2315,6 +2327,7 @@ export function startOrchestrator(
             const visible = st ? visibleItems(st.items, phase, getConfig().goals) : []
             return {
                 count: visible.length,
+                fixCount: visible.filter((item) => !isAdvisory(item)).length,
                 byCategory: st ? tallyByCategory(st.items) : {},
                 paused,
                 phase,

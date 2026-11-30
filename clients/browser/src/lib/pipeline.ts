@@ -29,8 +29,9 @@ export interface RenderableItem {
     category: Category
     /** Bridge-supplied message (e.g. explanation). May be empty. */
     message: string
-    /** Replacement strings; index 0 is the primary. Always at least one. */
+    /** Index 0 is the default only for a non-advisory item. */
     replacements: string[]
+    applyable?: boolean
     /** Original text the suggestion is replacing (the exact edit span). */
     original: string
     /** Snapshot text immediately before a zero-width edit. Used to reject an
@@ -94,6 +95,7 @@ interface RenderableItemKey {
     cuStart: number
     cuEnd: number
     replacement: string
+    advisory: boolean
 }
 
 const INSERTION_CONTEXT_WINDOW_CODE_UNITS = 12
@@ -154,18 +156,24 @@ export function buildRenderableItems(
             dropped += 1
             continue
         }
-        const replacements =
-            s.replacements && s.replacements.length > 0 ? s.replacements : [s.replacement]
+        const advisory = isAdvisory(s)
+        const replacements = advisory
+            ? (s.replacements ?? (s.replacement ? [s.replacement] : [])).filter((candidate) => candidate !== '')
+            : s.replacements && s.replacements.length > 0 ? s.replacements : [s.replacement]
         const itemKey: RenderableItemKey = {
             cuStart: cu.start,
             cuEnd: cu.end,
             replacement: replacements[0] ?? '',
+            advisory,
         }
         const serializedItemKey = JSON.stringify(itemKey)
         if (seenItems.has(serializedItemKey)) continue
         seenItems.add(serializedItemKey)
         const original = text.slice(cu.start, cu.end)
-        const diff = wordLevelDiff(text, cu.start, cu.end, replacements[0] ?? '')
+        // The bridge gives the whole misspelling. Expansion can include punctuation in the dictionary word.
+        const diff = advisory
+            ? { wordStart: cu.start, wordEnd: cu.end, original, corrected: original, isDeletion: false }
+            : wordLevelDiff(text, cu.start, cu.end, replacements[0] ?? '')
         items.push({
             id: s.id,
             cuStart: cu.start,
@@ -175,6 +183,7 @@ export function buildRenderableItems(
             category: derive(s),
             message: s.message ?? '',
             replacements,
+            applyable: s.applyable,
             original,
             contextBefore: text.slice(
                 Math.max(0, cu.start - INSERTION_CONTEXT_WINDOW_CODE_UNITS),
@@ -196,6 +205,15 @@ export function buildRenderableItems(
         })
     }
     return { items, dropped }
+}
+
+export function isAdvisory(item: Pick<RenderableItem, 'applyable'>): boolean {
+    return item.applyable === false
+}
+
+export function correctionReplacement(item: RenderableItem, selectedIndex?: number): string | undefined {
+    if (isAdvisory(item) && selectedIndex === undefined) return undefined
+    return item.replacements[selectedIndex ?? 0]
 }
 
 /**

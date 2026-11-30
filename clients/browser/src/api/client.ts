@@ -25,8 +25,17 @@ class BridgeStreamError extends Error {}
 export interface SignalEvent {
     id?: number
     action: 'accepted' | 'rejected' | 'ignored'
+    replacement?: string
     category?: string
     source: string
+}
+
+function signalBody(event: SignalEvent & { id: number }) {
+    return {
+        id: event.id,
+        signal: event.action,
+        replacement: event.action === 'accepted' ? event.replacement : undefined,
+    }
 }
 
 export class BridgeClient {
@@ -123,6 +132,7 @@ export class BridgeClient {
             text: req.text,
             picky: req.picky ?? false,
             source: req.source,
+            advisory: req.advisory,
         })
         const cached = this.inFlightCorrect.get(key)
         if (cached) return cached
@@ -236,18 +246,13 @@ export class BridgeClient {
         return this.post<CorrectResponse>('/correct', req, this.timeoutMs, signal)
     }
 
-    // The bridge POST /signal takes a single { id, signal } per call (strict
-    // JSON: unknown fields are rejected). The client batches events in a queue,
-    // so we fan the batch out to one POST per event, mapping `action` -> the
-    // bridge's `signal` field. Events without a correction id are dropped — the
-    // bridge keys the signal on the correction-log row id, so an id-less event
-    // is unattributable (it also avoids a guaranteed 400).
+    // The bridge needs a correction-log row ID to record a signal.
     async signal(events: SignalEvent[]): Promise<unknown> {
         const attributable = events.filter(
             (e): e is SignalEvent & { id: number } => typeof e.id === 'number' && e.id > 0,
         )
         await Promise.all(
-            attributable.map((e) => this.post('/signal', { id: e.id, signal: e.action })),
+            attributable.map((e) => this.post('/signal', signalBody(e))),
         )
         return undefined
     }
@@ -271,7 +276,7 @@ export class BridgeClient {
         )
         for (const e of attributable) {
             const url = `${this.baseUrl}/signal`
-            const body = JSON.stringify({ id: e.id, signal: e.action })
+            const body = JSON.stringify(signalBody(e))
             if (
                 this.usesDirectFetch &&
                 typeof navigator !== 'undefined' &&

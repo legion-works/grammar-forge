@@ -19,7 +19,7 @@
 
 import { CATEGORY_FG } from "./category-palette";
 import type { DetailsViewModel } from "./details-panel";
-import type { RephraseResultView } from "./details-panel-view";
+import { advisoryCardLines, type RephraseResultView, type SuggestionPanelView } from "./details-panel-view";
 import { wrapLines } from "./display-width";
 import type { TerminalTheme } from "./terminal-theme";
 
@@ -105,6 +105,20 @@ export function paletteFor(theme: TerminalTheme = "dark"): {
 export const DELETE_HEX = DELETE_HEX_DARK;
 export const INSERT_HEX = INSERT_HEX_DARK;
 export const DIM_HEX = DIM_HEX_DARK;
+
+export function buildAdvisoryCardSpec(
+    view: SuggestionPanelView,
+    displayWidthOf: (text: string) => number,
+    theme: TerminalTheme,
+    innerWidth: number,
+): CardSpec & { contentRows: number } {
+    const color = paletteFor(theme).dim;
+    const lines = [view.item.original, ...advisoryCardLines(view)];
+    const rows = lines.flatMap((line) => wrapLines(line, innerWidth, displayWidthOf)).map((text): CardRow => ({
+        segments: [{ text, colorKey: "dim", fg: color }],
+    }));
+    return { borderColor: CATEGORY_FG.typography, rows, contentRows: Math.max(1, rows.length - 2) };
+}
 
 /** Build a CardSpec from a DetailsViewModel. PURE — no I/O, no
  *  opentui. Every segment.text is a concrete string from the

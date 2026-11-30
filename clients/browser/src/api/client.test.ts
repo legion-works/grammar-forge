@@ -5,6 +5,21 @@ import { createSignalQueue } from '@/signal/queue'
 afterEach(() => vi.restoreAllMocks())
 
 describe('BridgeClient.correct', () => {
+    it.each(['browser', 'vencord', 'opencode'])('keeps %s legacy and advisory requests separate in flight', async (source) => {
+        const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({
+            original: 'teh', suggestions: [], score: 100,
+        }))
+        const client = new BridgeClient('http://localhost', false, transport)
+        await Promise.all([
+            client.correct({ text: 'teh', source }),
+            client.correct({ text: 'teh', source, advisory: true }),
+        ])
+        expect(transport.mock.calls.map(([, init]) => init?.body)).toEqual([
+            `{"text":"teh","source":"${source}"}`,
+            `{"text":"teh","source":"${source}","advisory":true}`,
+        ])
+    })
+
     it('uses an injected transport instead of global fetch', async () => {
         const globalFetch = vi.fn<typeof fetch>()
         vi.stubGlobal('fetch', globalFetch)
@@ -109,6 +124,29 @@ describe('BridgeClient.correct', () => {
 })
 
 describe('BridgeClient.signal', () => {
+    it.each(['ignored', 'rejected'] as const)('omits the replacement on %s signals', async (action) => {
+        const transport = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status: 204 }))
+        const client = new BridgeClient('http://localhost', false, transport)
+        const events = [{ id: 9, action, source: 'browser', replacement: 'spring' }]
+        await client.signal(events)
+        client.signalOnUnload(events)
+        expect(transport.mock.calls.map(([, init]) => init?.body)).toEqual([
+            `{"id":9,"signal":"${action}"}`,
+            `{"id":9,"signal":"${action}"}`,
+        ])
+    })
+    it('sends the selected replacement in both queued and unload signals', async () => {
+        const transport = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status: 204 }))
+        const client = new BridgeClient('http://localhost', false, transport)
+        const events = [{ id: 9, action: 'accepted' as const, source: 'browser', replacement: 'spring' }]
+        await client.signal(events)
+        client.signalOnUnload(events)
+        expect(transport.mock.calls.map(([, init]) => init?.body)).toEqual([
+            '{"id":9,"signal":"accepted","replacement":"spring"}',
+            '{"id":9,"signal":"accepted","replacement":"spring"}',
+        ])
+    })
+
     it('keeps a signal queue flush pending until all signal posts finish', async () => {
         let resolveFirst!: (response: Response) => void
         let resolveLast!: (response: Response) => void

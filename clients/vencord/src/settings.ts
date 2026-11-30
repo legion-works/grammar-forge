@@ -9,6 +9,7 @@ export interface GrammarForgeConfig {
     acceptHotkey: string
     rephraseHotkey: string
     checkPastedText: boolean
+    advisorySuggestions?: boolean
     allowRemoteBridge: boolean
     debugLogging: boolean
     goals: Goals
@@ -58,6 +59,7 @@ export function resolveConfig(raw: Record<string, unknown>): GrammarForgeConfig 
                 // used when the setting is unset/blank.
                 : 'ctrl+shift+/',
         checkPastedText: raw.checkPastedText === true,
+        advisorySuggestions: raw.advisorySuggestions === true,
         allowRemoteBridge: common.allowRemoteBridge,
         debugLogging: raw.debugLogging === true,
         goals: resolveGoals(raw.goals),

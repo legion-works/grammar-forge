@@ -44,6 +44,7 @@ import type { PanelView } from "./details-panel-view";
 import { buildDetailsViewModel } from "./details-panel";
 import {
     buildCardSpec,
+    buildAdvisoryCardSpec,
     buildRephraseLoadingCardSpec,
     buildRephraseResultCardSpec,
     paletteFor,
@@ -264,6 +265,8 @@ function PanelComponent(props: { controller: PanelController; api: TuiApi; theme
                                 props.theme,
                                 innerWidth,
                             );
+                        } else if (current.advisory) {
+                            spec = buildAdvisoryCardSpec(current, makeDisplayWidth(bunSegmentWidth), props.theme, innerWidth);
                         } else {
                             // kind === "suggestion"
                             const vm = buildDetailsViewModel(
@@ -350,6 +353,7 @@ function PanelComponent(props: { controller: PanelController; api: TuiApi; theme
                                     // The actual (kind → action) decision lives in
                                     // mouse-dispatch.ts (pure, unit-tested) — this handler
                                     // is just the caller.
+                                    if (current.kind === "suggestion" && current.advisory) return;
                                     runDispatchedAction(dispatchCardClick(current.kind), props.controller);
                                 }}
                                 onMouseScroll={(e: { scroll?: { direction: string } }) => {

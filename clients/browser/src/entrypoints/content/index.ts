@@ -27,6 +27,8 @@ import {
     buildRenderableItems,
     isSpanStillValid,
     tallyByCategory,
+    isAdvisory,
+    correctionReplacement,
     type RenderableItem,
 } from '@/lib/pipeline'
 import { applyScopedOverlayClear } from '@/lib/scoped-clear'
@@ -872,7 +874,7 @@ function wireRuntime(
             }
             try {
                 const final = await runtime.client.correctStream(
-                    { text, picky: s.picky, source: 'browser' },
+                    { text, picky: s.picky, source: 'browser', advisory: s.advisorySuggestions === true ? true : undefined },
                     (fast) => renderStage(fast, true),
                     abortController.signal,
                 )
@@ -1403,11 +1405,12 @@ function wireRuntime(
                 diffOriginal: hoveredItem.diffOriginal,
                 diffCorrected: hoveredItem.diffCorrected,
                 diffIsDeletion: hoveredItem.diffIsDeletion,
+                advisory: hoveredItem.applyable === false,
                 // Quick-accept: apply the primary replacement directly from
                 // the hover pill (DC: .gf-pillok ✓ button). Hides the tooltip,
                 // applies the fix, shows the Undo toast. Only provided when
                 // there is a replacement (not a deletion-only correction).
-                onAccept: hoveredItem.diffIsDeletion ? undefined : () => {
+                onAccept: hoveredItem.diffIsDeletion || isAdvisory(hoveredItem) ? undefined : () => {
                     runtime.tooltip?.hide()
                     runtime.tooltip = null
                     runtime.hoverItem = null
@@ -1872,7 +1875,7 @@ function wireRuntime(
         ) {
             return
         }
-        const hasSuggestions = field != null && (runtime.fields.get(field)?.items.length ?? 0) > 0
+        const hasSuggestions = field != null && (runtime.fields.get(field)?.items.some((item) => !isAdvisory(item)) ?? false)
         if (
             !shouldAcceptHotkey(e, {
                 hotkey: s.acceptHotkey,
@@ -1932,6 +1935,7 @@ function wireRuntime(
             diffCorrected: item.diffCorrected,
             diffIsDeletion: item.diffIsDeletion,
             replacements: item.replacements,
+            applyable: item.applyable,
             // The popover's `original` feeds ONLY the Add-to-dictionary action.
             // Pass the WORD-RANGE text (diffOriginal — what the popover shows
             // struck through), NOT item.original: the minimal edit span trims
@@ -1946,6 +1950,8 @@ function wireRuntime(
                     : undefined,
             preview: item.preview,
             onApply: (replacementIndex: number) => {
+                const replacement = correctionReplacement(item, replacementIndex)
+                if (replacement === undefined) return
                 const live = getText(el)
                 if (!isSpanStillValid(live, item)) {
                     // Stale span: don't apply, just re-run.
@@ -1953,14 +1959,16 @@ function wireRuntime(
                     void rerunFor(el)(live)
                     return
                 }
-                const replacement =
-                    item.replacements[replacementIndex] ?? item.replacements[0] ?? ''
                 // Close the popover BEFORE the async apply: applySlateFix
                 // re-focuses the editor, and a still-open popover's
                 // outside-click/teardown must not fight that focus move.
                 closePopoverFor(el)
                 void applyEdit(el, { start: item.cuStart, end: item.cuEnd }, replacement).then(
                     () => {
+                        if (item.applyable === false && getText(el) !== live.slice(0, item.cuStart) + replacement + live.slice(item.cuEnd)) {
+                            void rerunFor(el)(getText(el))
+                            return
+                        }
                         // Record the inverse edit (single-level slot: a new apply
                         // overwrites the prior).
                         state.lastApplied = appendInverseEdit([], {
@@ -1973,6 +1981,7 @@ function wireRuntime(
                         void signalQueue.enqueue({
                             id: item.id,
                             action: 'accepted',
+                            replacement: item.applyable === false ? replacement : undefined,
                             category: item.category,
                             source: 'browser',
                         })
@@ -2053,8 +2062,9 @@ function wireRuntime(
     // yields a tick between selection and insert (see rich-editor-apply.ts —
     // the sync applyFix corrupted Slate's selection state).
     async function applyItemPrimary(el: HTMLElement, item: RenderableItem): Promise<boolean> {
+        const replacement = correctionReplacement(item)
+        if (replacement === undefined) return false
         if (!isSpanStillValid(getText(el), item)) return false
-        const replacement = item.replacements[0] ?? ''
         await applyEdit(el, { start: item.cuStart, end: item.cuEnd }, replacement)
         // Record the inverse edit (single-level slot).
         const st = runtime.fields.get(el)
@@ -2079,7 +2089,7 @@ function wireRuntime(
     function applyOneFor(el: HTMLElement, index: number): void {
         const st = runtime.fields.get(el)
         const item = st?.items[index]
-        if (!item) return
+        if (!item || isAdvisory(item)) return
         closePopoverFor(el)
         void applyItemPrimary(el, item)
         flashAppliedOverlay(el, item)
@@ -2136,20 +2146,26 @@ function wireRuntime(
     // loop corrupts the text (the next edit reads stale offsets); a whole-field
     // replace doesn't reconcile cleanly on Lexical either. Each item is
     // re-validated against the live text; signals deduped by correction id.
-    async function applyAllFor(el: HTMLElement): Promise<void> {
+    function applyAllFor(el: HTMLElement): Promise<number> {
         const st = runtime.fields.get(el)
-        if (!st) return
+        return applyBatchFor(el, st?.items ?? [])
+    }
+
+    async function applyBatchFor(el: HTMLElement, items: readonly RenderableItem[]): Promise<number> {
+        const st = runtime.fields.get(el)
+        const ordered = items.filter((item) => !isAdvisory(item)).sort((a, b) => b.cuStart - a.cuStart)
+        if (!st || ordered.length === 0) return 0
         closePopoverFor(el)
-        const ordered = [...st.items].sort((a, b) => b.cuStart - a.cuStart)
         const signaled = new Set<number>()
         // Single-level Undo slot: build a fresh batch during the loop and
         // commit it on success. (appendInverseEdit handles the higher-span
         // shift for the desc order, so a final batch lands ready to undo.)
         let batch: InverseEdit[] = []
         for (const item of ordered) {
-            if (!ctx.isValid) return
+            if (!ctx.isValid) return batch.length
+            const replacement = correctionReplacement(item)
+            if (replacement === undefined) continue
             if (!isSpanStillValid(getText(el), item)) continue
-            const replacement = item.replacements[0] ?? ''
             await applyEdit(el, { start: item.cuStart, end: item.cuEnd }, replacement)
             batch = appendInverseEdit(batch, {
                 start: item.cuStart,
@@ -2171,8 +2187,8 @@ function wireRuntime(
             await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
         }
         if (batch.length > 0) st.lastApplied = batch
-        if (!ctx.isValid) return
-        void rerunFor(el)(getText(el))
+        if (ctx.isValid) void rerunFor(el)(getText(el))
+        return batch.length
     }
 
     // Undo the field's last apply action: re-apply the recorded inverse edits
@@ -2199,92 +2215,14 @@ function wireRuntime(
         void rerunFor(el)(getText(el))
     }
 
-    // W3-1: accept every VISIBLE item whose confidence is at or above the
-    // view-model high-confidence threshold (0.90). The visible filter
-    // already applied informal-mutes-style + LLM-during-fast, so this is
-    // a strict subset of `applyAllFor`. Reuses the same per-item apply +
-    // rAF-yield + inverse-edit batching. Returns the list of items
-    // applied (used by the caller to fire a single toast + Undo).
-    async function applyHighConfFor(el: HTMLElement): Promise<RenderableItem[]> {
+    function applyHighConfFor(el: HTMLElement): Promise<number> {
         const st = runtime.fields.get(el)
-        if (!st) return []
-        const visible = visibleItems(st.items, st.phase, st.goals)
-        const high = highConfidenceItems(visible)
-        if (high.length === 0) return []
-        // Reuse the same last-to-first batched apply path as applyAllFor,
-        // but restricted to the high-conf subset. We re-run the loop
-        // here so the inverse-edit batch only covers the high items (a
-        // subsequent Undo should not also undo a future low-conf apply
-        // on the next pass — single-slot semantics).
-        const ordered = [...high].sort((a, b) => b.cuStart - a.cuStart)
-        let batch: InverseEdit[] = []
-        for (const item of ordered) {
-            if (!ctx.isValid) return batch.map((_b) => ({ id: -1 } as RenderableItem))
-            if (!isSpanStillValid(getText(el), item)) continue
-            const replacement = item.replacements[0] ?? ''
-            await applyEdit(el, { start: item.cuStart, end: item.cuEnd }, replacement)
-            batch = appendInverseEdit(batch, {
-                start: item.cuStart,
-                end: item.cuEnd,
-                replacement,
-                original: item.original,
-            })
-            if (typeof item.id === 'number' && item.id > 0) {
-                void signalQueue.enqueue({
-                    id: item.id,
-                    action: 'accepted',
-                    category: item.category,
-                    source: 'browser',
-                })
-            }
-            await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-        }
-        if (batch.length > 0) st.lastApplied = batch
-        if (!ctx.isValid) return batch.map((_b) => ({ id: -1 } as RenderableItem))
-        void rerunFor(el)(getText(el))
-        return high
+        return applyBatchFor(el, st ? highConfidenceItems(visibleItems(st.items, st.phase, st.goals)) : [])
     }
 
-    // W3-1: accept every VISIBLE item in a single category. Mirrors
-    // `applyHighConfFor` but filters on category; same rAF-yield + batch
-    // + lastApplied semantics.
-    async function applyCategoryFor(
-        el: HTMLElement,
-        cat: Category,
-    ): Promise<RenderableItem[]> {
+    function applyCategoryFor(el: HTMLElement, cat: Category): Promise<number> {
         const st = runtime.fields.get(el)
-        if (!st) return []
-        const visible = visibleItems(st.items, st.phase, st.goals).filter(
-            (it) => it.category === cat,
-        )
-        if (visible.length === 0) return []
-        const ordered = [...visible].sort((a, b) => b.cuStart - a.cuStart)
-        let batch: InverseEdit[] = []
-        for (const item of ordered) {
-            if (!ctx.isValid) return batch.map((_b) => ({ id: -1 } as RenderableItem))
-            if (!isSpanStillValid(getText(el), item)) continue
-            const replacement = item.replacements[0] ?? ''
-            await applyEdit(el, { start: item.cuStart, end: item.cuEnd }, replacement)
-            batch = appendInverseEdit(batch, {
-                start: item.cuStart,
-                end: item.cuEnd,
-                replacement,
-                original: item.original,
-            })
-            if (typeof item.id === 'number' && item.id > 0) {
-                void signalQueue.enqueue({
-                    id: item.id,
-                    action: 'accepted',
-                    category: item.category,
-                    source: 'browser',
-                })
-            }
-            await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-        }
-        if (batch.length > 0) st.lastApplied = batch
-        if (!ctx.isValid) return batch.map((_b) => ({ id: -1 } as RenderableItem))
-        void rerunFor(el)(getText(el))
-        return visible
+        return applyBatchFor(el, st ? visibleItems(st.items, st.phase, st.goals).filter((it) => it.category === cat) : [])
     }
 
     // W3-1: show a mutation toast (Undo + dismiss) for an applied batch.
@@ -2343,7 +2281,6 @@ function wireRuntime(
             runtime.panelHandle = null
         }
         const text = getText(el)
-        const visible = visibleItems(st.items, st.phase, st.goals)
         // Measure the field LIVE at open time. Never accept a captured
         // rect from across an async boundary (e.g. onAcceptItem
         // re-opening after applyItemPrimary + renderField reflowed the
@@ -2368,34 +2305,29 @@ function wireRuntime(
             // panel-disabled state always agree.
             disabled: isPaused(),
             onAcceptAll: () => {
-                void applyAllFor(el).then(() => {
-                    showMutationToast(el, 'Accepted all suggestions', visible.length)
-                    // Re-run the check so the panel refreshes (renderField
-                    // calls restoreReviewBody when the check resolves).
-                    void rerunFor(el)(getText(el))
+                void applyAllFor(el).then((count) => {
+                    if (count > 0) showMutationToast(el, `Accepted ${String(count)}`, count)
                 })
             },
             onAcceptHighConf: () => {
                 void applyHighConfFor(el).then((applied) => {
-                    if (applied.length > 0) {
+                    if (applied > 0) {
                         showMutationToast(
                             el,
-                            `Accepted ${String(applied.length)} high-confidence`,
-                            applied.length,
+                            `Accepted ${String(applied)} high-confidence`,
+                            applied,
                         )
-                        void rerunFor(el)(getText(el))
                     }
                 })
             },
             onAcceptCategory: (cat) => {
                 void applyCategoryFor(el, cat).then((applied) => {
-                    if (applied.length > 0) {
+                    if (applied > 0) {
                         showMutationToast(
                             el,
-                            `Accepted ${String(applied.length)} ${cat}`,
-                            applied.length,
+                            `Accepted ${String(applied)} ${cat}`,
+                            applied,
                         )
-                        void rerunFor(el)(getText(el))
                     }
                 })
             },
@@ -2625,6 +2557,7 @@ function wireRuntime(
         // Build options once; reused for both initial render and update path.
         const statusOptions: StatusButtonOptions = {
             count: visible.length,
+            fixCount: visible.filter((item) => !isAdvisory(item)).length,
             byCategory: tallyByCategory(visible),
             anchorRect: anchor,
             disabled: false,
@@ -2787,6 +2720,7 @@ function wireRuntime(
                         cuStart: it.hlStart,
                         cuEnd: it.hlEnd,
                         category: it.category,
+                        advisory: it.applyable === false,
                     })),
                 )
                 debugLog('highlight', 'native setFieldHighlights', { count: state.items.length })
@@ -2797,7 +2731,7 @@ function wireRuntime(
                 for (let i = 0; i < state.items.length; i++) {
                     const item = state.items[i]!
                     for (const rect of allRects[i] ?? []) {
-                        specs.push({ rect, category: item.category, itemIndex: i })
+                        specs.push({ rect, category: item.category, itemIndex: i, advisory: item.applyable === false })
                     }
                 }
                 if (!state.highlightLayer) state.highlightLayer = createHighlightLayer(root)

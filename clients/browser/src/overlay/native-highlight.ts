@@ -37,6 +37,13 @@ export interface NativeHighlightItem {
     cuStart: number
     cuEnd: number
     category: Category
+    advisory?: boolean
+}
+
+type HighlightBucket = Category | 'advisory'
+
+function highlightBucket(item: NativeHighlightItem): HighlightBucket {
+    return item.advisory ? 'advisory' : item.category
 }
 
 interface FieldEntry {
@@ -119,6 +126,7 @@ function buildStyleSheet(): string {
         .join('\n')
     return [
         light.join('\n'),
+        `::highlight(gf-advisory), ::highlight(gf-advisory-strong) { text-decoration: underline dotted ${CATEGORY_META.spelling.badge}; }`,
         hoverRule,
         `@media (prefers-color-scheme: dark) {\n${darkIdle}\n${hoverRuleDark}\n}`,
     ].join('\n')
@@ -138,7 +146,7 @@ function makeHighlighter(doc: Document): NativeHighlighter {
     // buckets for categories NOT in the set keep their existing Highlight
     // object identity (P3/P4 perf plan consumes this — a single-item update
     // must not churn every other category's Highlight).
-    const rebuildCategories = (touched?: ReadonlySet<Category>): void => {
+    const rebuildCategories = (touched?: ReadonlySet<HighlightBucket>): void => {
         if (!isNativeHighlightSupported()) return
         ensureStyleInjected(doc)
         const reg = registry()
@@ -167,18 +175,19 @@ function makeHighlighter(doc: Document): NativeHighlighter {
 
         // Bucket ranges by (category, isFocused). A field's ranges go into the
         // idle bucket (or -strong if it IS the focused field).
-        const idleByCat = new Map<Category, Range[]>()
-        const strongByCat = new Map<Category, Range[]>()
+        const idleByCat = new Map<HighlightBucket, Range[]>()
+        const strongByCat = new Map<HighlightBucket, Range[]>()
         for (const [el, entry] of fields) {
             const isFoc = el === focused
             for (const { item, range } of entry.items) {
                 if (!range) continue
-                if (touched && !touched.has(item.category)) continue
+                const category = highlightBucket(item)
+                if (touched && !touched.has(category)) continue
                 const bucket = isFoc ? strongByCat : idleByCat
-                let arr = bucket.get(item.category)
+                let arr = bucket.get(category)
                 if (!arr) {
                     arr = []
-                    bucket.set(item.category, arr)
+                    bucket.set(category, arr)
                 }
                 arr.push(range)
             }
@@ -263,19 +272,15 @@ function makeHighlighter(doc: Document): NativeHighlighter {
             if (!entry) return
             const existing = entry.items[itemIndex]
             if (!existing) return
-            const oldCat = existing.item.category
+            const oldCat = highlightBucket(existing.item)
             // Build the new range; if it resolves to null, treat as a clear
             // (mirrors the null range path setFieldHighlights already handles).
             const newRange = codeUnitSpanToRange(el, { start: partial.cuStart, end: partial.cuEnd })
-            existing.item = {
-                cuStart: partial.cuStart,
-                cuEnd: partial.cuEnd,
-                category: partial.category,
-            }
+            existing.item = partial
             existing.range = newRange
             // Touched set: the old bucket (to drop) and the new bucket (to
             // add) — when the category didn't change, only the one.
-            const touched = new Set<Category>([oldCat, partial.category])
+            const touched = new Set([oldCat, highlightBucket(partial)])
             rebuildCategories(touched)
             // Hover re-validate (an update could have moved the hovered range).
             if (hover && hover.el === el && hover.index === itemIndex) {
@@ -290,9 +295,9 @@ function makeHighlighter(doc: Document): NativeHighlighter {
             if (!entry) return
             const existing = entry.items[itemIndex]
             if (!existing) return
-            const cat = existing.item.category
+            const cat = highlightBucket(existing.item)
             existing.range = null
-            const touched = new Set<Category>([cat])
+            const touched = new Set([cat])
             rebuildCategories(touched)
             if (hover && hover.el === el && hover.index === itemIndex) {
                 hoverRange = null

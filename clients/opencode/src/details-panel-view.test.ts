@@ -1,5 +1,29 @@
 import { describe, expect, test } from "vitest";
-import { createDetailsPanelController, type PanelView } from "./details-panel-view";
+import { advisoryCardLines, createDetailsPanelController, type PanelView, type SuggestionPanelView } from "./details-panel-view";
+
+describe("advisoryCardLines", () => {
+    const card: SuggestionPanelView = {
+        kind: "suggestion",
+        item: { category: "spelling", original: "wrod", replacement: "", message: "Spelling may be incorrect." },
+        index: 0, total: 1, displayStart: 0, applyKey: "alt+.", ignoreKey: "alt+x",
+        cycleNextKey: "alt+n", cyclePrevKey: "alt+p",
+    };
+    const actions = { dictionaryKey: "alt+shift+d" };
+    test("shows the message and only Ignore and dictionary for a candidate-free advisory", () => {
+        expect(advisoryCardLines({ ...card, advisory: { ...actions, candidates: [] } })).toEqual([
+            "Spelling may be incorrect.", "alt+x ignore", "alt+shift+d add to dictionary",
+        ]);
+    });
+    test("shows all candidates with none selected until the user selects one", () => {
+        const advisory = { ...actions, candidates: ["wood", "word"] };
+        expect(advisoryCardLines({ ...card, advisory })).toEqual([
+            "Spelling may be incorrect.", "wood", "word", "alt+n/alt+p select candidate", "alt+x ignore", "alt+shift+d add to dictionary",
+        ]);
+        expect(advisoryCardLines({ ...card, advisory: { ...advisory, selectedIndex: 1 } })).toEqual([
+            "Spelling may be incorrect.", "wood", "[word]", "alt+n/alt+p select candidate · alt+. apply", "alt+x ignore", "alt+shift+d add to dictionary",
+        ]);
+    });
+});
 
 describe("createDetailsPanelController", () => {
     test("starts with no subscribers (no fanout)", () => {

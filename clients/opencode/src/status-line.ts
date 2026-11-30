@@ -10,6 +10,7 @@ export interface StatusLineInput {
         | "clear"
         | "checking";
     issueCount?: number;
+    fixCount?: number;
     categories?: string[];
     pinnedIndex?: number;
     nextIssueKey?: string;
@@ -35,6 +36,11 @@ const CATEGORY_TICK: Record<string, string> = {
     unknown: "▆",
 };
 
+export function issueFixCounts(issues: number, fixes?: number): string {
+    const issueText = `${issues} ${issues === 1 ? "issue" : "issues"}`;
+    return fixes === undefined ? issueText : `${issueText} · ${fixes} ${fixes === 1 ? "fix" : "fixes"}`;
+}
+
 /**
  * Build the status-line text from state + bound keys. Pure function —
  * no I/O. Returns a single-line string with dim formatting.
@@ -51,8 +57,8 @@ export function buildStatusLine(input: StatusLineInput): string {
                 .map((c) => CATEGORY_TICK[c] ?? CATEGORY_TICK.unknown)
                 .join("");
             const n = input.issueCount ?? 0;
-            const noun = n === 1 ? "issue" : "issues";
-            return `▍ ${n} ${noun} · ${input.applyAllKey ?? composerHotkeyDefaults.applyAllHotkey} fix all  ${ticks}`;
+            const applyAll = input.fixCount === 0 ? "" : ` · ${input.applyAllKey ?? composerHotkeyDefaults.applyAllHotkey} fix all`;
+            return `▍ ${issueFixCounts(n, input.fixCount)}${applyAll}  ${ticks}`;
         }
         case "pinned": {
             // Terse for the same reason — the pinned card directly above shows
@@ -62,7 +68,8 @@ export function buildStatusLine(input: StatusLineInput): string {
             const total = input.issueCount ?? 0;
             const cn = input.cycleNextKey ?? composerHotkeyDefaults.cycleNextHotkey;
             const cp = input.cyclePrevKey ?? composerHotkeyDefaults.cyclePrevHotkey;
-            return `‹ ${idx}/${total} › · ${cn} ${cp} cycle`;
+            const counts = input.fixCount === undefined ? "" : `${issueFixCounts(total, input.fixCount)} · `;
+            return `${counts}‹ ${idx}/${total} › · ${cn} ${cp} cycle`;
         }
         case "rephrase-loading": {
             return "✎ rephrasing…";

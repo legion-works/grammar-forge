@@ -18,7 +18,7 @@
 
 import { BridgeClient, type BridgeFetch, type SignalEvent } from "@/api/client";
 import { verifyByteSpan } from "@/api/offset";
-import { buildRenderableItems, isSpanStillValid, type RenderableItem } from "@/lib/pipeline";
+import { buildRenderableItems, correctionReplacement, isAdvisory, isSpanStillValid, type RenderableItem } from "@/lib/pipeline";
 import { createSignalQueue } from "@/signal/queue";
 import { resolveCommonSettings } from "@/storage/settings-core";
 import type {
@@ -77,6 +77,8 @@ export interface GrammarForgeSettings {
     nextIssueHotkey: string;
     prevIssueHotkey: string;
     allowRemoteBridge: boolean;
+    advisorySuggestions: boolean;
+    addToDictionaryHotkey: string;
     /** Enable Copilot-style inline ghost-text completion. Default false
      *  (opt-in — the bridge /complete endpoint is also default-off). */
     completionEnabled: boolean;
@@ -134,6 +136,8 @@ export function resolveSettings(
         nextIssueHotkey,
         prevIssueHotkey,
         allowRemoteBridge: common.allowRemoteBridge,
+        advisorySuggestions: raw.advisorySuggestions === true,
+        addToDictionaryHotkey: typeof raw.addToDictionaryHotkey === "string" && raw.addToDictionaryHotkey.trim().toLowerCase() || composerHotkeyDefaults.addToDictionaryHotkey,
         completionEnabled,
         completionDebounceMs,
     };
@@ -383,7 +387,9 @@ export function startOrchestrator(
         if (!syntax) return null;
         const id = syntax.registerStyle(`extmark.grammarforge.${category}`, {
             underline: true,
-            fg: (CATEGORY_FG as Record<string, string>)[category] ?? CATEGORY_FG.unknown,
+            ...(category === "advisory" ? { italic: true, fg: CATEGORY_FG.typography } : {
+                fg: (CATEGORY_FG as Record<string, string>)[category] ?? CATEGORY_FG.unknown,
+            }),
         });
         styleIds.set(category, id);
         return id;
@@ -396,6 +402,9 @@ export function startOrchestrator(
     // interactive commands (apply/ignore/cycle/unpin) are only wired
     // when the cursor facade is present.
     const detailsState: DetailsState = createDetailsState();
+    let selectedCandidate: { item: RenderableItem; index: number } | undefined;
+    const resetCandidateOnPinChange = detailsState.subscribe(() => { selectedCandidate = undefined; });
+    let refreshDetails = (): void => undefined;
 
     // Feature-detect via the extracted helper (see feature-detect.ts).
     // One log line at startup captures the entire gate state for the
@@ -441,7 +450,8 @@ export function startOrchestrator(
         const decorations = suggestionsToDecorations(state.displaySpans, items, partRanges);
         const typeId = state.extmarkTypeId;
         for (const d of decorations) {
-            const styleId = getStyleId(d.category);
+            const advisory = items[d.itemIndex]?.applyable === false;
+            const styleId = getStyleId(advisory ? "advisory" : d.category);
             if (styleId === null) continue;
             const id = ref.extmarks.create({
                 start: d.start,
@@ -467,6 +477,7 @@ export function startOrchestrator(
                     start: d.start,
                     end: d.end,
                     category: d.category,
+                    advisory: it?.applyable === false,
                     itemIndex: d.itemIndex,
                     original: it?.original,
                     replacement: it?.replacements?.[0],
@@ -537,6 +548,7 @@ export function startOrchestrator(
             const res = await correctFn({
                 text: bridgeText,
                 source: SIGNAL_SOURCE,
+                ...(settings.advisorySuggestions ? { advisory: true } : {}),
             });
             // Stale-seq guard: the ref-swap path bumps state.checkSeq to
             // invalidate every in-flight check against the OLD ref.
@@ -571,6 +583,7 @@ export function startOrchestrator(
                 })
                 : res.suggestions;
             const builtItems = buildRenderableItems(text, suggestions === res.suggestions ? res : { ...res, suggestions }).items;
+            selectedCandidate = undefined;
             state.items = builtItems;
             state.checkedText = text;
             // Compute display spans ONCE here — O(text + items·log text) — so
@@ -603,6 +616,8 @@ export function startOrchestrator(
             // path; detailsState.itemsChanged takes the new count but
             // also gets a "signature" snapshot for the identity check.
             detailsState.itemsChanged(state.items.length, state.items.map(snapshotOfItem));
+            const pin = detailsState.pinnedIndex();
+            if (pin !== null && state.items[pin]?.applyable === false) refreshDetails();
         } catch (e) {
             if (seq === state.checkSeq && api.prompt?.ref() === ref && ref.text === text) {
                 deps?.onBridgeState?.("unavailable");
@@ -711,7 +726,7 @@ export function startOrchestrator(
         }
         if (text === "" && state.items.length > 0 && state.checkedText !== "") {
             for (const it of state.items) {
-                if (typeof it.id !== "number") continue;
+                if (it.applyable === false || typeof it.id !== "number") continue;
                 const ev: SignalEvent = { id: it.id, action: "ignored", source: SIGNAL_SOURCE };
                 signalQueue.enqueue(ev);
             }
@@ -760,15 +775,17 @@ export function startOrchestrator(
         return undefined;
     };
 
-    const applyAll = (): void => {
-        if (state.items.length === 0) return;
+    const applyAll = (): void | false => {
+        const sorted = state.items.filter((item) => !isAdvisory(item)).sort((a, b) => b.cuStart - a.cuStart);
+        if (sorted.length === 0) return false;
         const ref = checkedApplyRef();
         if (!ref) return;
         // Sort a copy descending by cuStart so higher-offset edits apply
         // first and never shift lower-offset spans.
-        const sorted = [...state.items].sort((a, b) => b.cuStart - a.cuStart);
         let count = 0;
         for (const item of sorted) {
+            const replacement = correctionReplacement(item);
+            if (replacement === undefined) continue;
             // Re-read live ref each iteration — replaceRange is synchronous
             // and the text object may be updated in place.
             const live = api.prompt?.ref();
@@ -779,7 +796,6 @@ export function startOrchestrator(
                 { start: item.cuStart, end: item.cuEnd },
                 displayWidthOf,
             );
-            const replacement = item.replacements[0] ?? "";
             if (live.replaceRange(ds.start, ds.end, replacement, item.original) === false) continue;
             if (typeof item.id === "number") {
                 const ev: SignalEvent = {
@@ -792,12 +808,11 @@ export function startOrchestrator(
             }
             count++;
         }
-        if (count > 0) {
-            api.ui.toast({
-                message: `Applied ${count} suggestion${count === 1 ? "" : "s"}`,
-                variant: "success",
-            });
-        }
+        if (count === 0) return false;
+        api.ui.toast({
+            message: `Applied ${count} suggestion${count === 1 ? "" : "s"}`,
+            variant: "success",
+        });
         // Clear stale underlines + state so the details card dismisses
         // immediately and the next onChange-scheduled re-check rebuilds
         // on the edited text. Do NOT call renderDecorations here —
@@ -1353,10 +1368,11 @@ export function startOrchestrator(
     // return/x/cycleNext/cyclePrev/escape stay free for the host's own
     // behavior. When a pin exists, the bindings become active.
     let disposeDetailsLayer: (() => void) | null = null;
+    let disposeAdvisoryLayer: (() => void) | null = null;
     // Holder references for the detail handler functions — defined inside
     // the cursorPinSupported gate below, wired into the panel controller
     // later for mouse support.
-    let applyPinned: () => void = () => undefined;
+    let applyPinned: () => void | false = () => undefined;
     let ignorePinned: () => void = () => undefined;
     let cycleNext: () => void = () => undefined;
     let cyclePrev: () => void = () => undefined;
@@ -1372,7 +1388,7 @@ export function startOrchestrator(
             bindings: [settings.applyPinnedHotkey, settings.ignorePinnedHotkey, settings.cycleNextHotkey, settings.cyclePrevHotkey],
             enabled: () => detailsState.pinnedIndex() !== null,
         });
-        applyPinned = (): void => {
+        applyPinned = (): void | false => {
             logDebug("keymap: applyPinned invoked", {
                 pinnedIndex: detailsState.pinnedIndex(),
             });
@@ -1382,11 +1398,23 @@ export function startOrchestrator(
             if (pinIndex === null) return;
             if (pinIndex >= state.items.length) return;
             const item = state.items[pinIndex]!;
+            const selection = selectedCandidate?.item === item ? selectedCandidate.index : undefined;
+            const replacement = correctionReplacement(item, selection);
+            if (replacement === undefined) {
+                if (!isAdvisory(item)) return false;
+                const label = (key: string) => key.replace(/(^|\+)([a-z])/g, (_, prefix: string, char: string) => prefix + char.toUpperCase());
+                api.ui.toast({
+                    message: item.replacements.length > 0
+                        ? `Pick a candidate first: ${label(settings.cycleNextHotkey)} / ${label(settings.cyclePrevHotkey)}`
+                        : "No replacement candidates",
+                    variant: "info",
+                });
+                return;
+            }
             if (!isSpanStillValid(ref.text, item)) {
                 scheduleCheck(ref);
                 return;
             }
-            const replacement = item.replacements[0] ?? "";
             const displaySpan = displaySpanFromCodeUnits(
                 ref.text,
                 { start: item.cuStart, end: item.cuEnd },
@@ -1397,6 +1425,7 @@ export function startOrchestrator(
                 const ev: SignalEvent = {
                     id: item.id,
                     action: "accepted",
+                    replacement: item.applyable === false ? replacement : undefined,
                     category: item.category,
                     source: SIGNAL_SOURCE,
                 };
@@ -1450,7 +1479,22 @@ export function startOrchestrator(
                 detailsState.itemsChanged(0);
             }
         };
+        const pinnedAdvisory = (): RenderableItem | undefined => {
+            const index = detailsState.pinnedIndex();
+            const item = index === null ? undefined : state.items[index];
+            return item && isAdvisory(item) ? item : undefined;
+        };
+        const cycleCandidate = (direction: 1 | -1): boolean => {
+            const item = pinnedAdvisory();
+            if (!item?.replacements.length || !checkedApplyRef()) return false;
+            const count = item.replacements.length;
+            const previous = selectedCandidate?.item === item ? selectedCandidate.index : direction === 1 ? -1 : 0;
+            selectedCandidate = { item, index: (previous + direction + count) % count };
+            refreshDetails();
+            return true;
+        };
         cycleNext = (): void => {
+            if (cycleCandidate(1)) return;
             logDebug("keymap: cycleNext invoked", {
                 pinnedIndex: detailsState.pinnedIndex(),
                 itemCount: state.items.length,
@@ -1466,6 +1510,7 @@ export function startOrchestrator(
             }
         };
         cyclePrev = (): void => {
+            if (cycleCandidate(-1)) return;
             logDebug("keymap: cyclePrev invoked", {
                 pinnedIndex: detailsState.pinnedIndex(),
                 itemCount: state.items.length,
@@ -1514,6 +1559,30 @@ export function startOrchestrator(
                 { key: settings.cycleNextHotkey, cmd: "grammarforge.details.cycleNext" },
                 { key: settings.cyclePrevHotkey, cmd: "grammarforge.details.cyclePrev" },
             ],
+        });
+        disposeAdvisoryLayer = api.keymap.registerLayer({
+            priority: 510,
+            enabled: () => pinnedAdvisory()?.category === "spelling",
+            commands: [{
+                name: "grammarforge.details.addToDictionary",
+                title: "GrammarForge: add word to dictionary",
+                run: () => {
+                    const item = pinnedAdvisory();
+                    const ref = checkedApplyRef();
+                    if (!ref || !item || item.category !== "spelling" || !isSpanStillValid(ref.text, item)) return false;
+                    const word = item.diffOriginal.trim();
+                    if (!word) return false;
+                    void client.dictionaryAdd(word).then(() => {
+                        api.ui.toast({ message: `Added to dictionary: ${word}`, variant: "success" });
+                        if (trackedRef !== ref || ref.text !== state.checkedText) return;
+                        state.checkedText = "";
+                        scheduleCheck(ref);
+                    }, () => {
+                        api.ui.toast({ message: "Could not add word to the dictionary", variant: "warning" });
+                    });
+                },
+            }],
+            bindings: [{ key: settings.addToDictionaryHotkey, cmd: "grammarforge.details.addToDictionary" }],
         });
     }
 
@@ -1649,6 +1718,7 @@ export function startOrchestrator(
 
         pushStatusLine = (): void => {
             const itemCount = state.items.length;
+            const fixCount = state.items.filter((item) => !isAdvisory(item)).length;
             const categories = [...new Set(state.items.map((it) => it.category))];
             const rephrase = state.rephrase;
             const pinnedIdx = detailsState.pinnedIndex();
@@ -1667,6 +1737,7 @@ export function startOrchestrator(
                     buildStatusLine({
                         state: "pinned",
                         issueCount: itemCount,
+                        fixCount,
                         pinnedIndex: pinnedIdx + 1,
                         cycleNextKey: settings.cycleNextHotkey,
                         cyclePrevKey: settings.cyclePrevHotkey,
@@ -1677,6 +1748,7 @@ export function startOrchestrator(
                     buildStatusLine({
                         state: "flagged",
                         issueCount: itemCount,
+                        fixCount,
                         categories,
                         nextIssueKey: settings.nextIssueHotkey,
                         applyAllKey: settings.applyAllHotkey,
@@ -1738,8 +1810,14 @@ export function startOrchestrator(
                     isDeletion: item.diffIsDeletion,
                     message: item.message,
                 },
+                advisory: item.applyable === false ? {
+                    candidates: item.replacements,
+                    selectedIndex: selectedCandidate?.item === item ? selectedCandidate.index : undefined,
+                    dictionaryKey: item.category === "spelling" ? settings.addToDictionaryHotkey : undefined,
+                } : undefined,
                 index,
                 total: state.items.length,
+                fixCount: state.items.filter((item) => !isAdvisory(item)).length,
                 displayStart: displaySpan.start,
                 cycleNextKey: settings.cycleNextHotkey,
                 cyclePrevKey: settings.cyclePrevHotkey,
@@ -1748,6 +1826,7 @@ export function startOrchestrator(
             });
             pushStatusLine();
         };
+        refreshDetails = pushFromDetailsState;
         unsubscribeDetailsTransition = detailsState.subscribe(pushFromDetailsState);
     }
 
@@ -1771,12 +1850,14 @@ export function startOrchestrator(
         state.rephrase = null;
         unsubscribeChange();
         if (unsubscribeDetailsTransition) unsubscribeDetailsTransition();
+        resetCandidateOnPinChange();
         if (unsubscribeCursorChange) unsubscribeCursorChange();
         disposeAcceptLayer();
         disposeRephraseLayer();
         disposeCompletionLayer();
         disposeReviewLayer();
         if (disposeDetailsLayer) disposeDetailsLayer();
+        if (disposeAdvisoryLayer) disposeAdvisoryLayer();
         onDispose();
         clearActiveExtmarks();
         void signalQueue.flush();
@@ -1789,5 +1870,5 @@ export function startOrchestrator(
  *  (hlStart, hlEnd, replacement) changed" — a re-check that produced
  *  different content for the same indices. */
 function snapshotOfItem(item: RenderableItem): string {
-    return `${item.hlStart}:${item.hlEnd}:${item.replacements[0] ?? ""}`;
+    return JSON.stringify([item.hlStart, item.hlEnd, item.applyable === false, item.replacements]);
 }

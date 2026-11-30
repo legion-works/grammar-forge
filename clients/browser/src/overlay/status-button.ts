@@ -36,6 +36,7 @@ export interface StatusButtonOptions {
     /** Number of issues; 0 = clean state. The orb's center glyph switches to
      *  "✓" when this is 0 (and to a pulsing AI pip when `phase === 'fast'`). */
     count: number
+    fixCount?: number
     /** Per-category breakdown. KEPT in the type for back-compat with the
      *  Vencord orchestrator's `buildPillOptions` (which always passes
      *  `tallyByCategory(st.items)`); the W2 orb no longer renders a
@@ -214,6 +215,7 @@ export function renderStatusButton(
             'aria-label',
             current.count === 0 ? 'No grammar issues' : `${current.count} grammar issues`,
         )
+        body.title = current.fixCount === undefined ? '' : `${current.count} issues · ${current.fixCount} available fixes`
         body.innerHTML = buildCenterHTML(s)
         // Ring color + dashoffset — arcOffset(0) = 153.9 (no ring), arcOffset(100) = 0 (full).
         arc.setAttribute('stroke', s.ringColor)

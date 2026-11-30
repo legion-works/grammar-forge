@@ -42,6 +42,7 @@ export interface PopoverOptions {
     diffIsDeletion: boolean
     /** Replacement strings, index 0 is primary. */
     replacements: string[]
+    applyable?: boolean
     /** Original text being replaced (used by Add to dictionary). */
     original?: string
     /** Bridge confidence in [0, 1]; drives the card's confidence bar
@@ -209,7 +210,7 @@ export function showPopover(root: ShadowRoot, options: PopoverOptions): PopoverH
             // to a nav button or an alternative chip — guard against the
             // preview frame via the same defense-in-depth as the click
             // handler.
-            if (options.preview) return
+            if (options.preview || options.applyable === false) return
             if (event.target instanceof HTMLButtonElement) return // native activation
             event.preventDefault()
             handle.hide()
@@ -327,7 +328,8 @@ function escapeText(text: string): string {
 }
 
 function renderInnerHTML(label: string, badge: string, opts: PopoverOptions): string {
-    const extras = opts.replacements.slice(1)
+    const advisory = opts.applyable === false
+    const extras = advisory ? opts.replacements : opts.replacements.slice(1)
     const hasExtras = extras.length > 0
     const showDict = opts.category === 'spelling' && typeof opts.onAddToDictionary === 'function'
     const wordAttr = escapeText(opts.original ?? '')
@@ -336,7 +338,8 @@ function renderInnerHTML(label: string, badge: string, opts: PopoverOptions): st
     const chipClass = chip.variant === 'ai' ? 'gf-chip-source gf-chip-source--ai' : 'gf-chip-source'
     const band = confidenceBand(opts.confidence)
     const barWidth = confidenceBarWidth(opts.confidence)
-    const nav = clampNavIndex(opts.navIndex, opts.navTotal)
+    const nav = advisory && !hasExtras ? null : clampNavIndex(opts.navIndex, opts.navTotal)
+    const message = opts.message || (advisory ? 'Possible misspelling' : '')
 
     return `
         <span class="gf-card__tail" aria-hidden="true"></span>
@@ -346,29 +349,29 @@ function renderInnerHTML(label: string, badge: string, opts: PopoverOptions): st
             <span style="flex:1"></span>
             <span class="${chipClass}">${chip.text}</span>
         </div>
-        <div class="gf-diff">${diffInnerHTML(opts.diffOriginal, opts.diffCorrected, opts.diffIsDeletion)}</div>
-        ${opts.message ? `<p class="gf-card__msg">${escapeText(opts.message)}</p>` : ''}
-        <div class="gf-card__conf">
+        ${advisory ? '' : `<div class="gf-diff">${diffInnerHTML(opts.diffOriginal, opts.diffCorrected, opts.diffIsDeletion)}</div>`}
+        ${message ? `<p class="gf-card__msg">${escapeText(message)}</p>` : ''}
+        ${advisory ? '' : `<div class="gf-card__conf">
             <span class="gf-card__conf-label">Confidence</span>
             <span class="gf-card__confbar"><i class="gf-card__confbar-fill gf-card__confbar-fill--${band}" style="width:${barWidth}%"></i></span>
             <span class="gf-card__conf-color gf-card__conf-color--${band}">${capitalize(band)}</span>
-        </div>
+        </div>`}
         <div class="gf-card__actions">
-            <button class="gf-btn-primary" data-action="apply" type="button"${opts.preview ? ' disabled' : ''} style="flex:1">
+            ${advisory ? '' : `<button class="gf-btn-primary" data-action="apply" type="button"${opts.preview ? ' disabled' : ''} style="flex:1">
                 ${opts.preview ? 'Checking…' : 'Accept'} <kbd class="gf-kbd">⏎</kbd>
-            </button>
+            </button>`}
             <button class="gf-btn-soft" data-action="dismiss" type="button">
-                Dismiss
+                ${advisory ? 'Ignore' : 'Dismiss'}
             </button>
         </div>
         ${
             hasExtras
                 ? `<div class="gf-card__alts">
-                    <span class="gf-card__alts-label">Or:</span>
+                    <span class="gf-card__alts-label">${advisory ? 'Choose a replacement:' : 'Or:'}</span>
                     ${extras
                         .map(
                             (alt, i) =>
-                                `<button class="gf-chip-alt" data-action="apply-alt" data-index="${i + 1}" type="button">${escapeText(alt)}</button>`,
+                                `<button class="gf-chip-alt" data-action="apply-alt" data-index="${i + (advisory ? 0 : 1)}" type="button">${escapeText(alt)}</button>`,
                         )
                         .join('')}
                 </div>`
@@ -409,14 +412,14 @@ function bindActions(panel: HTMLElement, opts: PopoverOptions, dismiss: () => vo
             // Defense in depth behind the disabled attribute: a preview frame
             // is display-only; the final frame re-renders the popover with
             // preview unset, at which point Apply becomes live.
-            if (opts.preview) return
+            if (opts.preview || opts.applyable === false) return
             dismiss()
             opts.onApply(0)
             return
         }
         if (action === 'apply-alt') {
             const idx = Number.parseInt(btn.dataset.index ?? '', 10)
-            if (Number.isInteger(idx) && idx >= 0) {
+            if (Number.isInteger(idx) && idx >= 0 && idx < opts.replacements.length) {
                 dismiss()
                 opts.onApply(idx)
             }

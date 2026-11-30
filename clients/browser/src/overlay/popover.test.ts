@@ -75,6 +75,28 @@ describe('showPopover (W1-3: correction card)', () => {
         removePopoverStub()
     })
 
+    it('has no default on an advisory and applies only the clicked candidate', () => {
+        const options = mkOptions({ applyable: false, replacements: ['help', 'hello'] })
+        showPopover(root, options)
+        const card = root.querySelector('.gf-card')!
+        card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+        expect(options.onApply).not.toHaveBeenCalled()
+        expect(card.querySelector('[data-action="apply"]')).toBeNull()
+        const candidates = [...card.querySelectorAll<HTMLButtonElement>('[data-action="apply-alt"]')]
+        expect(candidates.map((button) => button.textContent)).toEqual(['help', 'hello'])
+        candidates[1]!.click()
+        expect(options.onApply).toHaveBeenCalledExactlyOnceWith(1)
+    })
+
+    it('offers only Ignore and Add to dictionary for an advisory without candidates', () => {
+        showPopover(root, mkOptions({ applyable: false, original: 'helo', replacements: [] }))
+        const card = root.querySelector('.gf-card')!
+        expect(card.querySelector('.gf-card__msg')?.textContent).toBe('Misspelled word')
+        expect([...card.querySelectorAll('button')].map((button) => button.dataset.action)).toEqual([
+            'dismiss', 'dictionary',
+        ])
+    })
+
     it('renders a .gf-card with category label, message, source chip, and primary replacement', () => {
         showPopover(root, mkOptions({ model: 'harper' }))
         const card = root.querySelector('.gf-card')

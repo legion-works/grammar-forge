@@ -10,7 +10,7 @@
 
 import type { Band, Goals, Phase } from '@/api/types'
 import { BAND_COLOR as LEGION_BAND_COLOR, CONF_COLOR as LEGION_CONF_COLOR } from '@/lib/legion-tokens'
-import type { RenderableItem } from '@/lib/pipeline'
+import { isAdvisory, type RenderableItem } from '@/lib/pipeline'
 
 /** Penalty deducted from the 100-point score per open issue, by category.
  *  Spelling 5, grammar 4, punctuation 3, style 2, typography 1. Unknown /
@@ -138,7 +138,7 @@ export function orbState(input: OrbStateInput): OrbState {
  *  `confidence === undefined` (LLM suggestions the bridge did not score)
  *  are treated as 0 — never high. */
 export function highConfidenceItems(visible: readonly RenderableItem[]): RenderableItem[] {
-    return visible.filter((it) => (it.confidence ?? 0) >= 0.9)
+    return visible.filter((it) => !isAdvisory(it) && (it.confidence ?? 0) >= 0.9)
 }
 
 /** Muted style count for the "N style suggestions muted by your goals" note.

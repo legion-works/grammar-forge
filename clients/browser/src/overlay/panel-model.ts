@@ -22,7 +22,7 @@ import {
     scoreBand,
     visibleItems,
 } from '@/lib/view-model'
-import type { RenderableItem } from '@/lib/pipeline'
+import { isAdvisory, type RenderableItem } from '@/lib/pipeline'
 import type { Band, Goals, Phase } from '@/api/types'
 
 /** Stable ordering for the per-category groups (matches the reference DC
@@ -85,6 +85,7 @@ export interface PanelModel {
     visible: RenderableItem[]
     /** Number of visible items driving the "N suggestions as you type" line. */
     suggestionCount: number
+    fixCount: number
     /** Per-category groups (one section per category that has ≥ 1 visible
      *  item, in canonical CATEGORY_ORDER). */
     groups: PanelGroup[]
@@ -164,6 +165,7 @@ export function buildPanelModel(input: {
     const band = scoreBand(score)
     const insights = makeInsights(text)
     const hc = highConfidenceItems(visible)
+    const fixCount = visible.filter((item) => !isAdvisory(item)).length
     const muted = mutedStyleCount(items, goals)
     return {
         score,
@@ -181,9 +183,10 @@ export function buildPanelModel(input: {
         readSecs: insights.readSecs,
         visible,
         suggestionCount: visible.length,
+        fixCount,
         groups: groupItemsByCategory(visible),
         highConfCount: hc.length,
-        showHighConfButton: hc.length > 0 && hc.length < visible.length,
+        showHighConfButton: hc.length > 0 && hc.length < fixCount,
         mutedStyleCount: muted,
         showMutedNote: muted > 0,
         showStreamingBanner: phase === 'fast',

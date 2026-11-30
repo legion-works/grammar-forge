@@ -135,6 +135,10 @@ export const OVERLAY_CSS = `
   .gf-u--punctuation { --gf-hl: var(--gf-cat-punctuation); }
   .gf-u--style       { --gf-hl: var(--gf-cat-style); }
   .gf-u--typography  { --gf-hl: var(--gf-cat-typography); }
+  .gf-u--advisory::after {
+    height: 2px;
+    background: repeating-linear-gradient(to right, var(--gf-hl) 0 2px, transparent 2px 5px);
+  }
   .gf-u.is-on         { background: color-mix(in srgb, var(--gf-hl) 22%, transparent); }
   .gf-u--spelling.is-on    { background: color-mix(in srgb, var(--gf-cat-spelling) 22%, transparent); }
   .gf-u--grammar.is-on     { background: color-mix(in srgb, var(--gf-cat-grammar) 22%, transparent); }

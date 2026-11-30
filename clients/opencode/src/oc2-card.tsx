@@ -1,6 +1,6 @@
 import type { Color } from "@opentui/core";
-import { createMemo, createSignal, onCleanup } from "solid-js";
-import type { PanelController } from "./details-panel-view";
+import { createMemo, createSignal, For, onCleanup } from "solid-js";
+import { advisoryCardLines, type PanelController } from "./details-panel-view";
 import { composerHotkeyDefaults } from "./hotkey-defaults";
 
 export interface CardTheme {
@@ -18,6 +18,18 @@ export function renderCardSlot(controller: PanelController, readTheme: () => Car
         if (pinned?.kind !== "suggestion" || !isFocused()) return null;
         const theme = readTheme();
         const { item, total } = pinned;
+        if (pinned.advisory) {
+            const lines = advisoryCardLines(pinned);
+            return (
+                <box width="100%" height={lines.length + 2} flexShrink={0} flexDirection="column"
+                    border={["top", "left", "right"]} borderColor={theme?.border?.base}>
+                    <text fg={theme?.text.base} wrapMode="none" truncate height={1} flexShrink={0}>{item.original}</text>
+                    <For each={lines}>{(line) =>
+                        <text fg={theme?.text.muted} wrapMode="none" truncate height={1} flexShrink={0}>{line}</text>
+                    }</For>
+                </box>
+            );
+        }
         const replacement = item.isDeletion ? "(delete)" : item.replacement;
         const cycle = total > 1 ? `${pinned.cycleNextKey}/${pinned.cyclePrevKey} ` : "";
         const apply = pinned.applyKey ?? composerHotkeyDefaults.applyPinnedHotkey;

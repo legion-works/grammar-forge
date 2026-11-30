@@ -171,7 +171,7 @@ describe("OpenCode 2 setup", () => {
         const layers = context.keymap.layer.mock.calls.map(([read]) => read());
         const commands = layers.flatMap(({ commands }) => commands);
         expect(commands.map(({ bind }) => bind).sort()).toEqual([
-            "alt+.", "alt+;", "alt+j", "alt+k", "alt+n", "alt+p", "alt+x",
+            "alt+.", "alt+;", "alt+j", "alt+k", "alt+n", "alt+p", "alt+shift+d", "alt+x",
         ]);
         expect(commands.every((command) => !("id" in command))).toBe(true);
         expect(renderer.listenerCount("focused_editor")).toBe(1);
@@ -223,6 +223,47 @@ describe("OpenCode 2 setup", () => {
             expect(node.text).toContain("goes · ctrl+k apply");
         } finally {
             dispose();
+        }
+    });
+
+    it("consumes the apply key and explains how to choose an advisory candidate", async () => {
+        vi.stubEnv("no_proxy", "127.0.0.1");
+        const editor = fakeEditor("teh");
+        const renderer = new FakeRenderer(editor);
+        const context = host("2.4.2", { realtimeDelayMs: 5, advisorySuggestions: true }, renderer);
+        const blockedFetch = globalThis.fetch;
+        const originalBun = Reflect.get(globalThis, "Bun");
+        vi.stubGlobal("Bun", { stringWidth: (value: string) => value.length });
+        vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockImplementation(async () => Response.json({
+            original: "teh", score: 90, suggestions: [{
+                span: { start: 0, end: 3 }, replacement: "the", replacements: ["the", "ten"],
+                model: "harper", category: "spelling", applyable: false,
+            }],
+        })));
+        vi.useFakeTimers();
+        const stop = setupModule.setupOc2(context);
+        try {
+            await vi.advanceTimersByTimeAsync(5);
+            expect(context.ui.toast.show).not.toHaveBeenCalled();
+            expect(globalThis.fetch).toHaveBeenCalled();
+            editor.cursorOffset = 1;
+            editor.editBuffer.emit("cursor-changed");
+            await vi.advanceTimersByTimeAsync(0);
+            const layers = context.keymap.layer.mock.calls.map(([read]) => read());
+            const apply = layers.filter((layer) => layer.enabled?.())
+                .flatMap((layer) => layer.commands).find(({ bind }) => bind === "alt+.");
+            expect(apply).toBeDefined();
+            expect(apply?.run()).toBeUndefined();
+            expect(editor.plainText).toBe("teh");
+            expect(context.ui.toast.show).toHaveBeenCalledWith({
+                message: "Pick a candidate first: Alt+N / Alt+P", variant: "info",
+            });
+        } finally {
+            stop?.();
+            vi.useRealTimers();
+            vi.stubGlobal("fetch", blockedFetch);
+            if (originalBun === undefined) Reflect.deleteProperty(globalThis, "Bun");
+            else vi.stubGlobal("Bun", originalBun);
         }
     });
 

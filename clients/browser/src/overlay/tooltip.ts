@@ -30,6 +30,7 @@ export interface TooltipOptions {
     diffCorrected: string
     /** True when the correction removes the text (no green side). */
     diffIsDeletion: boolean
+    advisory?: boolean
     /** Quick-accept callback — fires when the user clicks the ✓ button in
      *  the hover pill. The orchestrator applies the primary replacement,
      *  shows the Undo toast, and hides the tooltip. Optional: omit to
@@ -170,12 +171,12 @@ function renderInnerHTML(badge: string, opts: TooltipOptions): string {
     // __new) by diffInnerHTML; the tip wraps it with the category dot,
     // an optional quick-accept button (DC: .gf-pillok, ✓ green button),
     // and the downward caret (gf-tip__tail).
-    const acceptBtn = opts.onAccept && !opts.diffIsDeletion
+    const acceptBtn = opts.onAccept && !opts.diffIsDeletion && !opts.advisory
         ? `<button class="gf-tip__accept" type="button" title="Accept suggestion" aria-label="Accept suggestion">&#x2713;</button>`
         : ''
     return (
         `<span class="gf-tip__dot" style="background:${badge}"></span>` +
-        diffInnerHTML(opts.diffOriginal, opts.diffCorrected, opts.diffIsDeletion) +
+        (opts.advisory ? '<span>Possible misspelling</span>' : diffInnerHTML(opts.diffOriginal, opts.diffCorrected, opts.diffIsDeletion)) +
         acceptBtn +
         `<span class="gf-tip__tail" aria-hidden="true"></span>`
     )

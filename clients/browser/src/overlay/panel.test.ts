@@ -57,6 +57,14 @@ function mkOptions(overrides: Partial<PanelOptions> = {}): PanelOptions {
 }
 
 describe('showPanel (W2b review panel)', () => {
+    it.each([
+        [undefined, '2 suggestions as you type'],
+        [false, '2 issues · 1 available fix'],
+    ] as const)('uses advisory counts only when needed (applyable %s)', (applyable, expected) => {
+        const root = mkRoot()
+        showPanel(root, mkOptions({ items: [item({ id: 1 }), item({ id: 2, applyable })] }))
+        expect(root.textContent).toContain(expected)
+    })
     it('mounts a .gf-panel-aside in the shadow root (NOT the W1 .gf-pill-panel)', () => {
         const root = mkRoot()
         showPanel(root, mkOptions())

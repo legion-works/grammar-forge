@@ -87,6 +87,7 @@ export function resolveOc2Options(options: unknown, version?: string) {
     const valid: Record<string, unknown> = {
         bridgeUrl: bridgeUrl(raw.bridgeUrl),
         allowRemoteBridge: raw.allowRemoteBridge === true,
+        advisorySuggestions: raw.advisorySuggestions === true,
         realtimeDelayMs: typeof delay === "number" && Number.isSafeInteger(delay) && delay >= 0 && delay <= 2_147_483_647
             ? delay : undefined,
     };
@@ -180,7 +181,7 @@ export function setupOc2(context: Oc2Context): (() => void) | undefined {
                             try {
                                 if (!enabled()) return false;
                                 logDebug("OC2 hotkey", { command: name, binding: bind });
-                                run();
+                                if (run() === false) return false;
                             } catch {
                                 stopWithToast("a key handler failed");
                                 return false;

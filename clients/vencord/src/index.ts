@@ -88,6 +88,11 @@ const settings = definePluginSettings({
         description: 'Verbose console logging ([GrammarForge] prefix) for debugging',
         default: false,
     },
+    advisorySuggestions: {
+        type: OptionType.BOOLEAN,
+        description: 'Advisory suggestions',
+        default: false,
+    },
     goals: {
         type: OptionType.CUSTOM,
         description:
