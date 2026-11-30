@@ -80,6 +80,8 @@ var defaultDisabledRules = [...]string{
 	"Wanna",
 }
 
+var warnMissingHarperRuleKey sync.Once
+
 // Options configures the Harper corrector.
 type Options struct {
 	// Markdown parses input as Markdown so code spans, fenced code blocks, math,
@@ -356,8 +358,15 @@ func (h *Harper) Correct(_ context.Context, req correction.Request) ([]correctio
 		primary := variants[0]
 		replacements := buildReplacementsFromVariants(variants, 5)
 		crule := C.harper_get_lint_rule_key(lint)
-		ruleID := C.GoString(crule)
-		freeCString(crule)
+		var ruleID string
+		if crule == nil {
+			warnMissingHarperRuleKey.Do(func() {
+				slog.Warn("Harper lint rule key is unavailable; using HARPER_UNKNOWN")
+			})
+		} else {
+			ruleID = C.GoString(crule)
+			freeCString(crule)
+		}
 		if ruleID == "" {
 			ruleID = "HARPER_UNKNOWN"
 		}

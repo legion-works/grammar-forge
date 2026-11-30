@@ -11,11 +11,13 @@ func TestSuggestionToMatch(t *testing.T) {
 	s := correction.Suggestion{
 		Span: correction.Span{Start: 2, End: 5}, Replacement: "have",
 		Message: "subject-verb agreement", Model: correction.ModelGECToR, Confidence: 0.9,
+		RuleID: "GECTOR_TRANSFORM_VERB_VBZ_VB",
 	}
 	m := suggestionToMatch("he have it", s)
 	require.Equal(t, uint32(2), m.GetOffset())
 	require.Equal(t, uint32(3), m.GetLength()) // 5-2
 	require.Equal(t, "GF_GECTOR", m.GetId())
+	require.Equal(t, "GECTOR_TRANSFORM_VERB_VBZ_VB", m.GetSubId())
 	require.NotEmpty(t, m.GetSuggestedReplacements())
 	require.Equal(t, "have", m.GetSuggestedReplacements()[0].GetReplacement())
 }

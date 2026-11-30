@@ -252,7 +252,7 @@ See [Harper fast path](ARCHITECTURE.md#harper-fast-path) for the rules that the 
 The optional `ruleId` field in `/correct` and `/correct/stream` identifies the rule for a suggestion:
 
 - Harper: the case-sensitive rule key, such as `SpellCheck`. Use this same key in `GF_HARPER_DISABLED_RULES`. `HARPER_UNKNOWN` means the rule key was not available.
-- GECToR: the tag family with a `GECTOR_` prefix, such as `GECTOR_REPLACE`, `GECTOR_APPEND`, `GECTOR_DELETE`, or `GECTOR_TRANSFORM_VERB_VB_VBZ`. For replacement and append tags, the ID does not include the text from the tag.
+- GECToR: `GECTOR_REPLACE`, `GECTOR_APPEND`, and `GECTOR_DELETE` identify edits without a token in the ID. Transform IDs use the full transform tag after `GECTOR_`, without the initial `$`, for example `GECTOR_TRANSFORM_VERB_VB_VBZ`. The model's vocabulary of tags limits the set of IDs.
 - Bridge: `GF_PAIRED_CAPITALIZATION` for a paired edit, or `GF_IRREGULAR_PLURAL_POSSESSIVE` for a plural repair.
 - LLM: no rule ID.
 

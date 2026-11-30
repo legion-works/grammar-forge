@@ -116,13 +116,12 @@ int32_t harper_lint_group_rule_state(const LintGroup* lint_group, const char* ke
 // Free a lint group created by harper_create_lint_group[_with_dialect]
 void harper_free_lint_group(LintGroup* lint_group);
 
-// Get all lints for a document using a lint group
-// Returns an array of Lint pointers, and sets count to the number of lints
-// The caller is responsible for freeing both the array and each Lint using harper_free_lints
-// Returns NULL on error
+// Get all lints for a document. The function sets count to the number of lints.
+// If count is 0, the result is NULL and there is no array to free.
+// Pass a non-NULL result and its count to harper_free_lints. Returns NULL on error.
 Lint** harper_get_lints(const Document* doc, LintGroup* lint_group, int32_t* count);
 
-// Free an array of lints created by harper_get_lints
+// Free the array and its lints. This function does nothing when count is 0.
 void harper_free_lints(Lint** lints, int32_t count);
 
 // Get the message for a lint

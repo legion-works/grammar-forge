@@ -370,7 +370,7 @@ pub extern "C" fn harper_free_lint_group(lint_group: *mut LintGroup) {
 /// Gets all lints for a document using a lint group.
 /// Returns a pointer to an array of Lint pointers, and sets count to the number of lints.
 /// The caller is responsible for freeing both the array and each Lint using harper_free_lints.
-/// Returns NULL if any pointer is NULL or if memory allocation fails.
+/// Returns NULL on invalid input or when the lint count is zero.
 #[no_mangle]
 pub extern "C" fn harper_get_lints(
     doc: *const Document,
@@ -400,6 +400,10 @@ pub extern "C" fn harper_get_lints(
     }
     unsafe {
         *count = raw_lints.len() as c_int;
+    }
+    // Go does not accept the dangling pointer from an empty boxed slice.
+    if raw_lints.is_empty() {
+        return ptr::null_mut();
     }
     Box::into_raw(raw_lints.into_boxed_slice()).cast()
 }

@@ -166,8 +166,9 @@ func TestHarperSuggestionRuleIDs(t *testing.T) {
 		{"spelling", "I recieve letters.", "receive", "SpellCheck"}, //nolint:misspell // intentional fixture
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := New()
+			h := NewWithOptions(Options{Markdown: true, EnabledRules: []string{tc.rule}})
 			t.Cleanup(h.Close)
+			require.Equal(t, 1, h.ruleState(tc.rule))
 			got, err := h.Correct(t.Context(), correction.Request{Text: tc.text})
 			require.NoError(t, err)
 			var ids []string
@@ -185,9 +186,18 @@ func TestHarperSuggestionRuleIDs(t *testing.T) {
 			require.NoError(t, err)
 			for _, s := range got {
 				require.NotEqual(t, tc.rule, s.RuleID)
+				require.NotEqual(t, tc.replacement, s.Replacement)
 			}
 		})
 	}
+}
+
+func TestHarperZeroLintsReturnsNoSuggestions(t *testing.T) {
+	h := New()
+	t.Cleanup(h.Close)
+	got, err := h.Correct(t.Context(), correction.Request{Text: "The cat sat on the mat."})
+	require.NoError(t, err)
+	require.Nil(t, got)
 }
 
 // flagsWord reports whether any suggestion's span overlaps the byte range

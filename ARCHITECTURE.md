@@ -87,11 +87,13 @@ Harper alone used 2.195 ms of CPU time for each CoNLL-14 sentence, compared with
 - Depends on: `correction` (implements `correction.Corrector`).
 - Used by: `bridge/cmd/grammarforge/main.go` via `buildFastPath(cfg)`.
 
-Harper's `LintGroup::organized_lints` groups lints by the same keys that the rule settings use. The C interface keeps the rule key with each lint and keeps the standard lint order. The rule-key getter does not use the lint type. GECToR uses the winning tag of the first subword. It keeps the transform name but drops the text from replacement and append tags.
+Harper's `LintGroup::organized_lints` groups lints by the same keys that the rule settings use. The C interface keeps the rule key with each lint. A 6,006-request parity run showed that suggestion order did not change. The rule-key getter does not use the lint type.
+
+GECToR uses the winning tag of the first subword. The decoder uses `GECTOR_REPLACE`, `GECTOR_APPEND`, and `GECTOR_DELETE` without a token in the ID. For transforms, it removes the initial `$` and adds `GECTOR_` to the full tag, for example `GECTOR_TRANSFORM_VERB_VB_VBZ`. The model's vocabulary of tags limits the set of IDs.
 
 Paired capitalization and irregular plural repair set their own IDs because the bridge changes the edit. The dialect spelling revert has the internal ID `dialect_spelling_revert`. It puts back input text before the LLM diff and does not make a suggestion. LLM diff suggestions have no rule ID.
 
-The correction service writes the rule ID of each suggestion to `edits.rule_id`. The REST adapter uses `ruleId`. The two LanguageTool adapters use the sub-ID field. The LanguageTool rule ID stays at the model level.
+The correction service writes the rule ID of each suggestion to `edits.rule_id`. The REST adapter uses `ruleId`. The LanguageTool HTTP adapter uses `rule.subId`, and the gRPC adapter uses `Match.SubId`. The LanguageTool rule ID stays at the model level.
 
 **Semantic verifier (optional, ORT-gated):**
 - Purpose: Optional post-LLM `correction.SemanticVerifier` gate. After the LLM output is repaired by `repairOverEdits` (and the a/an article fix), the verifier embeds both texts with all-MiniLM-L6-v2 (mean-pooled, L2-normalized) and rejects the rewrite when cosine similarity to the original falls below the threshold. OFF by default (`GF_SEMANTIC_VERIFIER`); enabling is an eval-gated operator action. The service fails OPEN on every error condition (nil verifier, non-positive threshold, verifier error, identical text); the gate only ever blocks on a confident low-similarity score.
