@@ -29,7 +29,7 @@ jobs:
         run: gh workflow run release-artifacts.yml -R "${{ github.repository }}" -f tag="${{ steps.rp.outputs.tag_name }}"
 
       - name: Dispatch CI for the release pull request
-        if: ${{ !cancelled() && steps.rp.outputs.prs_created == 'true' }}
+        if: ${{ !cancelled() && steps.rp.outputs.pr != '' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_PR_BRANCH: ${{ fromJSON(steps.rp.outputs.pr).headBranchName }}
