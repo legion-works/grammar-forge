@@ -16,16 +16,13 @@
 #                       (default: repo root, one level up from eval/)
 #   GF_SKIP_BENCHMARKS=1  skip conll14/bea19 (their gitignored corpora are
 #                       often not fetched in a quick smoke run)
-#   GF_GATE=1           exit nonzero if ANY step's gate is "fail" or "error"
-#                       ("skipped" alone never fails — skips are declared,
-#                       errors are not). Default: report-only, exit 0.
+#   GF_GATE=1           require each requested step to pass.
+#                       Default: report-only, exit 0 after the report.
 #
 # Every step is best-effort: a missing corpus (conll14/bea19/jfleg data is
 # gitignored, jfleg needs a manual fetch, get_benchmarks.sh needs a one-time
-# run) is REPORTED, not fatal — the run continues and the summary marks that
-# step SKIPPED. A step's own failure (bridge unreachable, non-zero exit) is
-# recorded but does not abort later steps either, so one bad step doesn't
-# blind you to the rest of the run.
+# run) is reported, and the run continues. In gate mode a missing corpus
+# fails the gate. Later steps still run after a failure.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -40,8 +37,10 @@ fi
 
 # Per-step stdout+stderr captures — lib_summary.py parses THESE files (never
 # the live terminal) to extract headline metrics + gate states.
-LOGDIR="$HERE/logs/run_all"
-mkdir -p "$LOGDIR"
+LOGROOT="$HERE/logs/run_all"
+mkdir -p "$LOGROOT" || exit 1
+LOGDIR="$(mktemp -d "$LOGROOT/run.XXXXXXXX")" || exit 1
+: > "$LOGDIR/started" || exit 1
 
 TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 BRIDGE_COMMIT="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
@@ -85,7 +84,7 @@ run_step() { # run_step <name> <cmd...>
   echo "--- $name ---"
   # tee stdout+stderr to $LOGDIR/<name>.out; `set -o pipefail` (top of file)
   # makes the if-condition the command's own exit status, not tee's.
-  if "$@" 2>&1 | tee "$LOGDIR/$name.out"; then
+  if GF_EVAL_CASE_LOG="$LOGDIR/$name.cases" "$@" 2>&1 | tee "$LOGDIR/$name.out"; then
     record "$name" ok ""
   else
     local rc=$?
@@ -108,11 +107,16 @@ print(f"{round(j[\"fp_rate\"] * 100, 1) + 2:.1f}")
 ' "$HERE/clean_baseline.json" 2>/dev/null || echo 13.6)"
 
 # ---- Step 1: golden ----
-run_step golden "$PY" "$HERE/run_eval.py" "$BRIDGE" --require-exact
+run_step golden "$PY" "$HERE/run_eval.py" "$BRIDGE" --require-exact \
+  --results-out "$LOGDIR/results.json"
+if [ -f "$LOGDIR/results.latency.json" ] &&
+   ! cp "$LOGDIR/results.json" "$LOGDIR/results.latency.json" "$HERE/"; then
+  record golden "fail(rc=1)" "cannot copy golden results to $HERE"
+fi
 
 # ---- Step 2: clean ----
 run_step clean "$PY" "$HERE/clean_eval.py" "$BRIDGE" "$HERE/clean_corpus.jsonl" \
-  --max-fp-rate "$MAX_FP_RATE"
+  --max-fp-rate "$MAX_FP_RATE" --out "$HERE/clean_corpus.runs.json"
 
 if [ "${GF_SKIP_BENCHMARKS:-0}" != "1" ]; then
   # ---- Step 3: CoNLL-2014 ----
@@ -144,9 +148,10 @@ else
   record jfleg skipped "data missing"
 fi
 
-# ---- Step 6: calibration (offline, needs golden's results.json) ----
-if [ -f "$HERE/results.json" ]; then
-  run_step calibration "$PY" "$HERE/calibration_eval.py" "$HERE/results.json"
+# Use this run's results. The default results.json can contain an earlier run.
+if [ -f "$LOGDIR/results.json" ]; then
+  run_step calibration "$PY" "$HERE/calibration_eval.py" "$LOGDIR/results.json" \
+    --fresh-after "$LOGDIR/started"
 else
   echo; echo "--- calibration: SKIPPED (results.json missing — golden step must run first) ---"
   record calibration skipped "results.json missing"
@@ -165,13 +170,12 @@ echo "======================================================================"
 
 # Hand the per-step statuses + tee'd logs to lib_summary.py: it extracts the
 # headline metrics, derives each step's gate (pass|fail|skipped|error), and
-# writes run_all_summary.json. With GF_GATE=1 its --gate mode exits nonzero
-# on any "fail"/"error" step and we propagate that exit code.
+# writes run_all_summary.json. In gate mode every requested step must pass.
 STATUS_TSV="$LOGDIR/steps.tsv"
-: > "$STATUS_TSV"
+: > "$STATUS_TSV" || exit 1
 for step in restart golden clean conll14 bea19 jfleg calibration; do
   [ -n "${STATUS[$step]:-}" ] || continue
-  printf '%s\t%s\t%s\n' "$step" "${STATUS[$step]}" "${DETAIL[$step]:-}" >> "$STATUS_TSV"
+  printf '%s\t%s\t%s\n' "$step" "${STATUS[$step]}" "${DETAIL[$step]:-}" >> "$STATUS_TSV" || exit 1
 done
 
 GATE_ARGS=()

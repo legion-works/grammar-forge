@@ -39,6 +39,7 @@ import urllib.request
 from collections import Counter
 from pathlib import Path
 
+from lib_eval_run import record_case_attempt, request_errors_fail_gate
 from lib_latency import format_latency_line, summarize_latencies
 
 HERE = Path(__file__).parent
@@ -64,6 +65,7 @@ def correct(text):
     req = urllib.request.Request(
         BRIDGE + "/correct", data=body, headers={"Content-Type": "application/json"}
     )
+    record_case_attempt()
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.loads(r.read())
 
@@ -133,13 +135,14 @@ def collect_items(cases):
         t0 = time.perf_counter()
         try:
             resp = correct(c["input"])
+            elapsed = time.perf_counter() - t0
+            hyp = apply_suggestions(c["input"], resp.get("suggestions") or [])
         except Exception as e:  # noqa: BLE001
             print(f"[{c['id']}] request error: {e!r}", file=sys.stderr)
             request_errors += 1
             latencies.append(time.perf_counter() - t0)
             continue
-        latencies.append(time.perf_counter() - t0)
-        hyp = apply_suggestions(c["input"], resp.get("suggestions") or [])
+        latencies.append(elapsed)
         if hyp == c["input"]:
             unchanged += 1
         items.append((c["input"].split(), hyp.split(), [r.split() for r in c["refs"]]))
@@ -222,6 +225,7 @@ def main():
         items, unchanged, latencies, request_errors = collect_items(cases)
         n = len(items)
         if n == 0:
+            request_errors_fail_gate(request_errors + sum(r["request_errors"] for r in run_reports))
             print("no sentences scored", file=sys.stderr)
             return 1
         mean, std, per_iter = compute_gleu(items)
@@ -281,7 +285,7 @@ def main():
             indent=2,
         )
     )
-    return 0
+    return int(request_errors_fail_gate(sum(r["request_errors"] for r in run_reports)))
 
 
 if __name__ == "__main__":

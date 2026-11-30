@@ -1,6 +1,6 @@
 """Summary/gate builder for run_all.sh — pure functions, unit-testable.
 
-run_all.sh tees every step's stdout+stderr to eval/logs/run_all/<step>.out
+run_all.sh captures each step's output in a separate directory for each run
 and records each step's shell status. This module parses THOSE log files
 (never the live terminal) into headline metric values and derives a
 four-state gate per step:
@@ -15,8 +15,8 @@ four-state gate per step:
               or its metrics could not be parsed from its log
 
 A missing/unparseable metric on a step that ran is "error", NEVER "skipped".
-overall_gate is the GF_GATE=1 predicate: any "fail" or "error" fails the
-run; "skipped" alone never does (skips are declared, errors are not).
+The gate requires every requested step to pass. Only the documented operator
+opt-outs remove a step from the requested set.
 
 CLI (invoked by run_all.sh):
   python3 lib_summary.py <status_tsv> <log_dir> <out_json> \
@@ -32,6 +32,32 @@ import json
 import re
 import sys
 from pathlib import Path
+
+from lib_m2 import read_m2_sources
+
+EXPECTED_STEPS = (
+    "restart",
+    "golden",
+    "clean",
+    "conll14",
+    "bea19",
+    "jfleg",
+    "calibration",
+)
+_OPT_OUTS = {
+    "restart": "GF_SKIP_RESTART=1",
+    "conll14": "GF_SKIP_BENCHMARKS=1",
+    "bea19": "GF_SKIP_BENCHMARKS=1",
+}
+
+# Keep the expected count for each public benchmark when the corpus is absent.
+_CASE_CORPORA = {
+    "golden": ("golden.jsonl", None),
+    "clean": ("clean_corpus.jsonl", None),
+    "conll14": ("benchmarks/conll14/official-2014.combined.m2", 1312),
+    "bea19": ("benchmarks/bea19/ABCN.dev.gold.bea19.m2", 4384),
+    "jfleg": ("jfleg_dev.jsonl", 754),
+}
 
 # Steps that carry no metrics by design (infrastructure, not instruments).
 _INFRA_STEPS = {"restart"}
@@ -49,6 +75,10 @@ _THRESHOLD_FAIL_MARKERS = {
 # summary line + the --require-exact verdict).
 _REQUEST_ERROR_MARKERS = {
     "golden": "] ERROR ",
+    "clean": " request errors —",
+    "conll14": "Request errors: ",
+    "bea19": "Request errors: ",
+    "jfleg": "Request errors: ",
 }
 
 _ARTIFACTS = [
@@ -127,7 +157,7 @@ def _read_log(info: dict) -> str:
     return p.read_text(errors="replace")
 
 
-def _gate_step(name: str, info: dict) -> tuple[str, dict | None]:
+def _gate_step(name: str, info: dict, text: str) -> tuple[str, dict | None]:
     """Return (gate, metrics) for one step."""
     status = info.get("status", "")
     if status == "skipped":
@@ -137,44 +167,96 @@ def _gate_step(name: str, info: dict) -> tuple[str, dict | None]:
     if name in _INFRA_STEPS:
         return ("pass", None) if ran_ok else ("error", None)
 
-    text = _read_log(info)
     parser = _PARSERS.get(name)
     metrics = parser(text) if parser else None
     if parser and metrics is None:
         # The step ran but its headline never made it to the log.
         return "error", None
-    if ran_ok:
-        return "pass", metrics
     error_marker = _REQUEST_ERROR_MARKERS.get(name)
     if error_marker and error_marker in text:
         return "error", metrics
+    if ran_ok:
+        return "pass", metrics
     marker = _THRESHOLD_FAIL_MARKERS.get(name)
     if marker and marker in text:
         return "fail", metrics
     return "error", metrics
 
 
-def build_summary(steps: dict) -> dict:
-    """steps: {name: {"status": str, "detail": str, "log": path|None}}."""
-    out: dict = {"steps": {}}
-    for name, info in steps.items():
-        gate, metrics = _gate_step(name, info)
+def _corpus_sizes(root: Path) -> dict[str, int | None]:
+    counts = {}
+    for name, (relative, default) in _CASE_CORPORA.items():
+        corpus = root / relative
+        try:
+            if corpus.suffix == ".m2":
+                counts[name] = len(read_m2_sources(str(corpus)))
+            else:
+                with corpus.open(encoding="utf-8") as cases:
+                    counts[name] = sum(bool(line.strip()) for line in cases)
+        except FileNotFoundError:
+            counts[name] = default
+        except (OSError, UnicodeError):
+            counts[name] = None
+    return counts
+
+
+def build_summary(steps: dict, case_sizes: dict[str, int | None] | None = None) -> dict:
+    out: dict = {
+        "steps": {},
+        "requested_steps": [],
+        "opt_outs": {},
+        "unexpected_steps": sorted(steps.keys() - set(EXPECTED_STEPS)),
+    }
+    reached = attempted = expected = 0
+    unknown_case_counts = []
+    for name in EXPECTED_STEPS:
+        info = steps.get(name, {})
+        status = info.get("status", "not run")
+        detail = info.get("detail", "")
+        text = _read_log(info) if status not in ("not run", "skipped") else ""
+        gate, metrics = _gate_step(name, info, text)
         entry: dict = {
-            "status": info.get("status", ""),
-            "detail": info.get("detail", ""),
+            "status": status,
+            "detail": detail,
             "gate": gate,
         }
+        if status == "skipped" and _OPT_OUTS.get(name) == detail:
+            out["opt_outs"][name] = detail
+        else:
+            out["requested_steps"].append(name)
+            if status in ("ok", "warn") or status.startswith("fail(rc="):
+                reached += 1
+            if case_sizes is not None and name in _CASE_CORPORA:
+                count = info.get("attempted", 0)
+                size = case_sizes.get(name)
+                entry["cases"] = {"attempted": count, "expected": size}
+                attempted += count
+                if size is None:
+                    unknown_case_counts.append(name)
+                else:
+                    expected += size
+                if gate == "pass" and (not size or count != size):
+                    entry["gate"] = "error"
+                    entry["detail"] = "case coverage incomplete"
         if metrics is not None:
             entry["metrics"] = metrics
         if info.get("log"):
             entry["log"] = info["log"]
         out["steps"][name] = entry
+    out["coverage"] = {
+        "stages_reached": reached,
+        "stages_expected": len(out["requested_steps"]),
+        "cases_attempted": attempted,
+        "cases_expected": expected,
+        "unknown_case_counts": unknown_case_counts,
+    }
     return out
 
 
 def overall_gate(summary: dict) -> bool:
-    """True iff no step gate is "fail" or "error" ("skipped" never fails)."""
-    return all(s["gate"] not in ("fail", "error") for s in summary["steps"].values())
+    return not summary["unexpected_steps"] and all(
+        summary["steps"][name]["gate"] == "pass" for name in summary["requested_steps"]
+    )
 
 
 def _main(argv: list[str]) -> int:
@@ -191,6 +273,12 @@ def _main(argv: list[str]) -> int:
             continue
         parts = line.split("\t", 2)
         name = parts[0]
+        if name in steps:
+            steps[name] = {"status": "invalid", "detail": "duplicate status rows"}
+            continue
+        if name not in EXPECTED_STEPS:
+            steps[name] = {"status": "invalid"}
+            continue
         status = parts[1] if len(parts) > 1 else ""
         detail = parts[2] if len(parts) > 2 else ""
         log_path = Path(log_dir) / f"{name}.out"
@@ -199,18 +287,33 @@ def _main(argv: list[str]) -> int:
             "detail": detail,
             "log": str(log_path) if log_path.exists() else None,
         }
+    for name in _CASE_CORPORA:
+        case_log = Path(log_dir) / f"{name}.cases"
+        if case_log.exists():
+            steps.setdefault(name, {})["attempted"] = len(case_log.read_bytes())
 
-    summary = build_summary(steps)
+    summary = build_summary(steps, _corpus_sizes(Path(__file__).parent))
     ok = overall_gate(summary)
     payload = {
         "timestamp": timestamp,
         "bridge_commit": bridge_commit,
         "bridge_url": bridge_url,
         "artifacts": _ARTIFACTS,
-        "steps": summary["steps"],
+        **summary,
         "overall_gate": "pass" if ok else "fail",
     }
     Path(out_json).write_text(json.dumps(payload, indent=2) + "\n")
+    coverage = summary["coverage"]
+    cases_expected = str(coverage["cases_expected"])
+    if coverage["unknown_case_counts"]:
+        cases_expected += (
+            "+? (unknown: " + ", ".join(coverage["unknown_case_counts"]) + ")"
+        )
+    print("Requested stages: " + ", ".join(summary["requested_steps"]))
+    print(
+        f"STAGES reached {coverage['stages_reached']}/{coverage['stages_expected']}; "
+        f"CASES ran {coverage['cases_attempted']}/{cases_expected}"
+    )
     print(f"overall gate: {'pass' if ok else 'FAIL'}")
     if gate_mode and not ok:
         return 1

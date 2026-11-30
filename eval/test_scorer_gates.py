@@ -1,0 +1,205 @@
+import io
+import json
+import os
+import sys
+import urllib.request
+
+import pytest
+
+import bea19_eval
+import calibration_eval
+import clean_eval
+import conll14_eval
+import jfleg_eval
+
+
+@pytest.fixture
+def fake_bridge(monkeypatch):
+    calls = []
+
+    def urlopen(request, timeout):
+        assert request.full_url == "http://fixture.invalid/correct"
+        body = json.loads(request.data)
+        calls.append(body)
+        if body["text"].startswith("Broken"):
+            raise TimeoutError("fixture request error")
+        response = {"original": body["text"], "suggestions": [], "score": 100}
+        return io.BytesIO(json.dumps(response).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    return calls
+
+
+def _prepare_scorer(scorer, tmp_path, monkeypatch, second_sentence):
+    monkeypatch.setattr(sys, "argv", [scorer.__file__, "http://fixture.invalid"])
+    monkeypatch.setitem(sys.modules, "errant", None)
+    monkeypatch.setattr(scorer, "HERE", tmp_path)
+    monkeypatch.setattr(scorer, "RESULTS_FILE", tmp_path / "scores.json")
+    good = "This is a good sentence."
+    if scorer is jfleg_eval:
+        (tmp_path / "jfleg_dev.jsonl").write_text(
+            "".join(
+                json.dumps({"id": i, "input": text, "refs": [text]}) + "\n"
+                for i, text in enumerate([good, second_sentence])
+            )
+        )
+    else:
+        gold = tmp_path / "gold.m2"
+        gold.write_text(f"S {good}\n\nS {second_sentence}\n\n")
+        monkeypatch.setattr(scorer, "GOLD", gold)
+        tool = tmp_path / "compare"
+        if scorer is conll14_eval:
+            tool.write_text("#!/bin/sh\nprintf 'Precision: 1\nRecall: 1\nF_0.5: 1\n'\n")
+            monkeypatch.setattr(scorer, "M2SCORER", tool)
+            monkeypatch.setattr(scorer, "word_tokenize", str.split)
+            (tmp_path / "benchmarks" / "conll14").mkdir(parents=True)
+        else:
+            tool.write_text("#!/bin/sh\nprintf 'TP FP FN P R F0.5\n1 0 0 1 1 1\n'\n")
+            monkeypatch.setattr(scorer, "BEA", tmp_path)
+            monkeypatch.setattr(scorer, "ERRANT_PARALLEL", "/bin/true")
+            monkeypatch.setattr(scorer, "ERRANT_COMPARE", tool)
+            sys.argv.append("--legacy-gold")
+        tool.chmod(0o755)
+
+
+@pytest.mark.parametrize("scorer", [conll14_eval, bea19_eval, jfleg_eval])
+@pytest.mark.parametrize("gate_mode", [False, True])
+def test_scorer_rejects_partial_measurement_only_in_gate(
+    scorer, gate_mode, tmp_path, monkeypatch, capsys, fake_bridge
+):
+    monkeypatch.setenv("GF_GATE", str(int(gate_mode)))
+    _prepare_scorer(scorer, tmp_path, monkeypatch, "Broken request for this sentence.")
+    assert scorer.main() == int(gate_mode)
+    assert len(fake_bridge) == 2
+    captured = capsys.readouterr()
+    assert "Request errors: 1" in captured.out + captured.err
+
+
+@pytest.mark.parametrize(
+    "scorer,headline",
+    [
+        (
+            conll14_eval,
+            "GrammarForge  CoNLL-2014-test  F0.5 = 100.00  (P=100.00 R=100.00)  over 2 sents",
+        ),
+        (
+            bea19_eval,
+            "GrammarForge  BEA-2019-dev  F0.5 = 100.00  (P=100.00 R=100.00)  over 2 sents"
+            "  [LEGACY-GOLD (errant 2.0.0 vs 3.0.2, non-comparable)]",
+        ),
+        (
+            jfleg_eval,
+            "JFLEG dev  —  corpus GLEU = 1.0000  (+/- 0.0000)  95% CI [1.0000, 1.0000]  over 2 sentences",
+        ),
+    ],
+)
+def test_clean_scorer_report_metrics_bytes(
+    scorer, headline, tmp_path, monkeypatch, capsys, fake_bridge
+):
+    monkeypatch.delenv("GF_GATE", raising=False)
+    _prepare_scorer(scorer, tmp_path, monkeypatch, "This is also a good sentence.")
+    assert scorer.main() == 0
+    captured = capsys.readouterr()
+    line = next(
+        line
+        for line in captured.out.splitlines()
+        if line.startswith(headline.split("=")[0])
+    )
+    assert line.encode() == headline.encode()
+    assert "Request errors:" not in captured.out + captured.err
+    assert len(fake_bridge) == 2
+
+
+def test_clean_gate_rejects_empty_corpus(tmp_path, monkeypatch, fake_bridge):
+    corpus = tmp_path / "clean.jsonl"
+    corpus.write_text("\n")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            clean_eval.__file__,
+            "http://fixture.invalid",
+            str(corpus),
+            "--max-fp-rate",
+            "13.6",
+            "--out",
+            str(tmp_path / "clean.json"),
+        ],
+    )
+    assert clean_eval.main() == 1
+    assert fake_bridge == []
+
+
+def test_clean_fp_report_bytes_with_no_request_errors(
+    tmp_path, monkeypatch, capsys, fake_bridge
+):
+    corpus = tmp_path / "clean.jsonl"
+    corpus.write_text('{"id":"c1", "register":"golden", "text":"Fine."}\n')
+    monkeypatch.delenv("GF_GATE", raising=False)
+    monkeypatch.setattr(clean_eval.time, "perf_counter", iter([0.0, 0.005]).__next__)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            clean_eval.__file__,
+            "http://fixture.invalid",
+            str(corpus),
+            "--out",
+            str(tmp_path / "clean.json"),
+        ],
+    )
+    assert clean_eval.main() == 0
+    expected = (
+        "Clean-text FP eval — 0/1 flagged (0.0%)\n"
+        "  golden     0/1\n"
+        "  by model:    {}\n"
+        "  by category: {}\n"
+        "Latency (n=1): mean=5.0ms p50=5.0ms p95=5.0ms p99=5.0ms min=5.0ms max=5.0ms\n"
+    )
+    assert capsys.readouterr().out.encode() == expected.encode()
+    assert len(fake_bridge) == 1
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [],
+        [{"score": 100, "pass": True}],
+        [{"suggestions": []}],
+        [{"suggestions": [{"correct": True}]}],
+    ],
+)
+def test_calibration_gate_rejects_unmeasurable_input(
+    rows, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("GF_GATE", "1")
+    start = tmp_path / "start"
+    start.touch()
+    results = tmp_path / "results.json"
+    results.write_text(json.dumps(rows))
+    output = tmp_path / "calibration.json"
+    monkeypatch.setattr(calibration_eval, "DEFAULT_OUT", output)
+    assert calibration_eval.main([str(results), "--fresh-after", str(start)]) == 1
+    assert not output.exists()
+    assert "ECE =" not in capsys.readouterr().out
+
+
+def test_calibration_gate_accepts_measured_zero_ece_but_not_stale_data(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("GF_GATE", "1")
+    start = tmp_path / "start"
+    start.touch()
+    results = tmp_path / "results.json"
+    results.write_text(
+        '[{"suggestions":[{"confidence":1,"correct":true,"model":"fixture"}]}]'
+    )
+    output = tmp_path / "calibration.json"
+    monkeypatch.setattr(calibration_eval, "DEFAULT_OUT", output)
+    args = [str(results), "--fresh-after", str(start)]
+    assert calibration_eval.main(args) == 0
+    assert json.loads(output.read_text())["ece"] == 0
+    assert "ECE = 0.0000" in capsys.readouterr().out
+    os.utime(results, ns=(1, 1))
+    assert calibration_eval.main(args) == 1
+    assert "ECE =" not in capsys.readouterr().out

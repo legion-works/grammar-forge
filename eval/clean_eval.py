@@ -19,12 +19,14 @@ All individual runs are persisted (not just the aggregate) to --out
 
 import argparse
 import json
+import os
 import statistics
 import sys
 import time
 import urllib.request
 from pathlib import Path
 
+from lib_eval_run import record_case_attempt
 from lib_latency import format_latency_line, summarize_latencies
 
 
@@ -73,6 +75,7 @@ def run(bridge_url: str, corpus_file: str) -> list[dict]:
                     ).encode("utf-8"),
                     headers={"Content-Type": "application/json"},
                 )
+                record_case_attempt()
                 with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310 - operator-supplied local bridge URL
                     body = json.load(resp)
                 latency_ms = round((time.perf_counter() - t0) * 1000, 2)
@@ -144,8 +147,7 @@ def main() -> int:
     p.add_argument(
         "--max-fp-rate",
         type=float,
-        default=100.0,
-        help="max acceptable FP rate in PERCENT; default 100 = report-only",
+        help="max acceptable FP rate in PERCENT; omit for report-only",
     )
     p.add_argument(
         "--runs",
@@ -235,7 +237,12 @@ def main() -> int:
         )
     )
 
-    if gate_pct > args.max_fp_rate:
+    if (args.max_fp_rate is not None or os.environ.get("GF_GATE") == "1") and any(
+        not results for results in all_results
+    ):
+        print("No cases in the clean corpus", file=sys.stderr)
+        return 1
+    if args.max_fp_rate is not None and gate_pct > args.max_fp_rate:
         print(f"FAIL: fp_rate {gate_pct:.1f}% > max {args.max_fp_rate:.1f}%")
         return 1
     if n_errors:

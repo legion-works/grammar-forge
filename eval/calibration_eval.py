@@ -230,9 +230,10 @@ def format_model_category_table(table: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def _parse_args(argv=None) -> tuple[Path, bool]:
+def _parse_args(argv=None) -> tuple[Path, bool, Path | None]:
     parser = argparse.ArgumentParser()
     parser.add_argument("results_path", nargs="?", default=None)
+    parser.add_argument("--fresh-after", type=Path, help="start marker for the golden run")
     parser.add_argument(
         "--per-case",
         action="store_true",
@@ -241,7 +242,7 @@ def _parse_args(argv=None) -> tuple[Path, bool]:
     )
     ns = parser.parse_args(argv)
     results_path = Path(ns.results_path) if ns.results_path else DEFAULT_RESULTS
-    return results_path, ns.per_case
+    return results_path, ns.per_case, ns.fresh_after
 
 
 def _run_per_case(rows: list[dict], results_path: Path) -> dict:
@@ -308,12 +309,56 @@ def _run_per_edit(rows: list[dict], results_path: Path) -> dict:
     }
 
 
+def _valid_measurement(row: dict, score_key: str, verdict_key: str, maximum: int) -> bool:
+    score = row.get(score_key)
+    return (
+        type(score) in (int, float)
+        and 0 <= score <= maximum
+        and type(row.get(verdict_key)) is bool
+    )
+
+
+def _has_calibration_data(rows: list[dict], per_case: bool) -> bool:
+    if (
+        not isinstance(rows, list)
+        or not rows
+        or any(not isinstance(row, dict) for row in rows)
+    ):
+        return False
+    if per_case:
+        return all(_valid_measurement(row, "score", "pass", 100) for row in rows)
+    if any(not isinstance(row.get("suggestions"), list) for row in rows):
+        return False
+    suggestions, _ = extract_all_suggestions(rows)
+    return bool(suggestions) and all(
+        isinstance(edit, dict) and _valid_measurement(edit, "confidence", "correct", 1)
+        for edit in suggestions
+    )
+
+
 def main(argv=None) -> int:
-    results_path, per_case = _parse_args(argv)
+    results_path, per_case, fresh_after = _parse_args(argv)
     if not results_path.exists():
         print(f"Missing {results_path}. Run eval/run_eval.py first.", file=sys.stderr)
         return 2
+    gate_mode = os.environ.get("GF_GATE") == "1"
+    if gate_mode:
+        if fresh_after is None or not fresh_after.is_file():
+            print(
+                "The calibration gate needs a run start marker (--fresh-after).",
+                file=sys.stderr,
+            )
+            return 1
+        if results_path.stat().st_mtime_ns < fresh_after.stat().st_mtime_ns:
+            print(
+                f"Stale golden results: {results_path} is older than {fresh_after}.",
+                file=sys.stderr,
+            )
+            return 1
     rows = json.loads(results_path.read_text())
+    if gate_mode and not _has_calibration_data(rows, per_case):
+        print("Calibration input has missing measurements or no data to score.", file=sys.stderr)
+        return 1
 
     out = (
         _run_per_case(rows, results_path)

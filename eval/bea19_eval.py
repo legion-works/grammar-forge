@@ -60,6 +60,7 @@ import sys
 import time
 from pathlib import Path
 
+from lib_eval_run import record_case_attempt, request_errors_fail_gate
 from lib_latency import format_latency_line, summarize_latencies
 
 HERE = Path(__file__).parent
@@ -105,6 +106,7 @@ def correct(text):
     req = urllib.request.Request(
         BRIDGE + "/correct", data=body, headers={"Content-Type": "application/json"}
     )
+    record_case_attempt()
     with urllib.request.urlopen(req, timeout=120) as r:
         return json.loads(r.read())
 
@@ -224,6 +226,8 @@ def main():
             latencies.append(time.perf_counter() - t0)
             fs.write(src.replace("\n", " ") + "\n")
             fh.write(hyp.replace("\n", " ") + "\n")
+    if request_errors_fail_gate(request_errors):
+        return 1
 
     subprocess.run(
         [str(ERRANT_PARALLEL), "-orig", str(src_txt), "-cor", str(hyp_txt), "-out", str(hyp_m2)],

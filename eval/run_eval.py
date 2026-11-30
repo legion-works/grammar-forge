@@ -21,6 +21,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 from lib_edit_match import edit_is_correct, golden_edit_spans
+from lib_eval_run import record_case_attempt
 from lib_latency import format_latency_line, summarize_latencies
 
 # NOTE: argv/cases-file parsing below only runs when this module is executed
@@ -36,6 +37,7 @@ def correct(text, source="eval"):
     req = urllib.request.Request(
         BRIDGE + "/correct", data=body, headers={"Content-Type": "application/json"}
     )
+    record_case_attempt()
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.loads(r.read())
 
@@ -210,6 +212,7 @@ if __name__ == "__main__":
     # Parse known flags before positional args so module-level code works.
     _parser = argparse.ArgumentParser(add_help=True)
     _parser.add_argument("--require-exact", action="store_true", default=False)
+    _parser.add_argument("--results-out", type=Path)
     _known, _rest = _parser.parse_known_args()
     REQUIRE_EXACT = _known.require_exact
 
@@ -220,7 +223,7 @@ if __name__ == "__main__":
     ]
     # Default golden run writes results.json (errant_score.py reads that); a
     # custom cases file writes <stem>.results.json so multiple sets coexist.
-    RESULTS_FILE = (
+    RESULTS_FILE = _known.results_out or (
         (HERE / "results.json")
         if len(_rest) <= 1
         else CASES_FILE.with_suffix(".results.json")

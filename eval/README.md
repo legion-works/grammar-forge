@@ -327,30 +327,30 @@ Rollback changes only the configuration.
 
 ## 8. Optional local thresholds (`GF_GATE=1`)
 
-`run_all.sh` is report-only by default (exit 0 regardless of step outcomes).
-Two additions make it machine-enforceable:
+`run_all.sh` reports results and exits 0 by default. With `GF_GATE=1`, all
+requested steps must give a `"pass"` result.
 
-- The golden step runs with `--require-exact`; the clean step runs with
+- The golden step runs with `--require-exact`. The clean step runs with
   `--max-fp-rate` derived from `clean_baseline.json` (`fp_rate`×100 rounded
   to one decimal + 2pp — currently 11.6% + 2pp = 13.6, PERCENT units).
-- Every step's stdout+stderr is tee'd to `eval/logs/run_all/<step>.out`
-  (gitignored). `lib_summary.py` parses THOSE files — never the live
-  terminal — into `eval/run_all_summary.json`, which now carries per-step
-  headline metric values (golden `passed/total`, conll14/bea19 `p/r/f05`,
-  jfleg `gleu`, clean `fp_count/total/rate`, calibration `ece`) plus a
-  `"gate"` field with FOUR states:
-  - `"pass"` — ran, exit 0, metrics parsed
-   - `"fail"` — ran, its own threshold said no (`--require-exact` failures,
-     FP rate over `--max-fp-rate`)
-   - `"skipped"`: the script did not start the step because data was missing or a flag disabled the step.
-  - `"error"` — the step RAN but exited nonzero without a threshold
-    verdict, or its metrics could not be parsed from its log. A
-    missing/unparseable metric on a step that ran is `"error"`, NEVER
-    `"skipped"`.
+- Each run has a different log directory in `eval/logs/run_all/`.
+  `lib_summary.py` reads these logs and writes `eval/run_all_summary.json`.
+  The file contains the scores and one of four gate states for each step:
+  - `"pass"` — exit 0 with correct metrics and case counts.
+  - `"fail"` — the golden or clean score was outside its permitted range.
+  - `"skipped"` — the script did not start the step because of missing data or a flag.
+  - `"error"` — no status, an error exit, a request error, or missing or
+    invalid metrics or case counts.
 
-With `GF_GATE=1`, `run_all.sh` exits nonzero if ANY step's gate is `"fail"`
-OR `"error"`; `"skipped"` alone never fails (skips are declared, errors are
-not). Default behavior is unchanged: report-only, exit 0.
+The summary lists the requested steps and explicit opt-outs. `GF_SKIP_RESTART=1`
+removes restart from the list. `GF_SKIP_BENCHMARKS=1` removes CoNLL and BEA.
+Other skips cause a gate failure. This includes a missing corpus.
+Each mode gives a count of the steps the run started and the requests it tried.
+The request count includes errors. An error does not supply a measurement.
+
+Calibration uses golden results from the same run. To gate calibration on its
+own, make a marker file before the golden run. Give the file to calibration
+with `--fresh-after`. Missing measurements or empty input cause a gate failure.
 
 ```bash
 GF_GATE=1 GF_SKIP_RESTART=1 eval/run_all.sh http://127.0.0.1:8001
@@ -534,18 +534,15 @@ GF_SKIP_RESTART=1 eval/run_all.sh http://127.0.0.1:8001
   docker-compose deployment).
 - Records the time and checkout revision. It adds `-dirty` if `bridge/` has uncommitted changes. This does not identify the revision on a remote server.
 - Uses `python3` if `eval/.venv/bin/python` is missing or not executable.
-- Each step is best-effort: a missing gitignored corpus (conll14/bea19 need
-  `get_benchmarks.sh`; jfleg needs its manual fetch recipe in §2) is reported as SKIPPED,
-  not fatal, so a quick smoke run without the academic corpora still exercises
-  golden/clean/calibration. Set `GF_SKIP_BENCHMARKS=1` to skip conll14/bea19 on purpose.
+- Steps continue after a failure. The script marks missing corpora as skipped.
+  Run `get_benchmarks.sh` for CoNLL and BEA. See §2 for the JFLEG corpus.
 - Prints a per-step status table (`ok` / `fail(rc=N)` / `skipped`) and writes
   `eval/run_all_summary.json` (timestamp, bridge commit, bridge URL, per-step headline
-  metrics + gate state — see §8 — and the list of per-step artifact files to inspect:
-  `results.json`, `results.latency.json`, `clean_corpus.runs.json` (in the current directory),
+  metrics + gate state — see §8 — and the list of per-step artifact files:
+  `results.json`, `results.latency.json`, `clean_corpus.runs.json`,
   `benchmarks/conll14/conll14_results.json`, `benchmarks/bea19/bea19_results.json`,
   `jfleg_results.json`, `calibration_results.json`).
-- Set `GF_GATE=1` to turn the report into an enforced gate (§8).
+- Set `GF_GATE=1` to use the gate (§8).
 
-This is orchestration over already-tested scripts (each step's own logic has its own unit
-tests) — `run_all.sh` itself needs a live bridge + docker to verify end to end; it was only
-syntax-checked (`bash -n`) in an environment with no bridge/LLM.
+`test_run_all_summary.py` uses a fake bridge to test the summary and request counts.
+Use an isolated deployment to test the bridge and Docker together.

@@ -30,6 +30,7 @@ import time
 import urllib.request
 from pathlib import Path
 
+from lib_eval_run import record_case_attempt, request_errors_fail_gate
 from lib_latency import format_latency_line, summarize_latencies
 from lib_m2 import detokenize
 
@@ -63,6 +64,7 @@ def correct(text):  # same pattern as jfleg_eval.py
     req = urllib.request.Request(
         BRIDGE + "/correct", data=body, headers={"Content-Type": "application/json"}
     )
+    record_case_attempt()
     with urllib.request.urlopen(req, timeout=120) as r:
         return json.loads(r.read())
 
@@ -137,6 +139,8 @@ def main():
             natural_hyps.append(hyp)
             hyp_tokenized = " ".join(word_tokenize(hyp))
             f.write(hyp_tokenized.replace("\n", " ") + "\n")
+    if request_errors_fail_gate(request_errors):
+        return 1
     # m2scorer scores the first LIMIT sentences only if we also subset the gold;
     # for a true number run the FULL set (LIMIT=None). For a subset, build a
     # truncated gold copy.

@@ -1,13 +1,13 @@
-"""Tests for lib_summary.py — the run_all.sh summary/gate builder.
+"""Tests for the run_all.sh reports and gate."""
 
-build_summary consumes the per-step status map produced by run_all.sh plus
-each step's tee'd log file, extracts headline metrics, and derives the
-four-state gate ("pass" | "fail" | "skipped" | "error"). overall_gate is the
-GF_GATE=1 predicate: any "fail" OR "error" step fails the run; "skipped"
-alone never does (skips are declared, errors are not).
-"""
-
+import json
+import os
+import shutil
+import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 from lib_summary import build_summary, overall_gate
 
@@ -73,6 +73,7 @@ def _step(
 
 def test_build_summary_extracts_metrics_and_gates(tmp_path):
     steps = {
+        "restart": _step(tmp_path, "restart", "ok", None),
         "golden": _step(tmp_path, "golden", "ok", GOLDEN_PASS_LOG),
         "clean": _step(tmp_path, "clean", "ok", CLEAN_PASS_LOG),
         "conll14": _step(tmp_path, "conll14", "ok", CONLL14_LOG),
@@ -150,6 +151,22 @@ def test_nonzero_exit_without_threshold_marker_is_error(tmp_path):
     assert s["conll14"]["gate"] == "error"
 
 
+def test_report_marks_partial_measurements_as_error_even_with_a_score(tmp_path):
+    log = CONLL14_LOG + "Request errors: 1\n"
+    steps = {"conll14": _step(tmp_path, "conll14", "ok", log)}
+    score = build_summary(steps)["steps"]["conll14"]
+    assert score["gate"] == "error"
+    assert score["metrics"]["f05"] == 60.53
+
+
+def test_gate_rejects_incomplete_case_coverage_even_with_a_score(tmp_path):
+    clean = _step(tmp_path, "clean", "ok", CLEAN_PASS_LOG)
+    clean["attempted"] = 154
+    summary = build_summary({"clean": clean}, {"clean": 155})
+    assert summary["steps"]["clean"]["cases"] == {"attempted": 154, "expected": 155}
+    assert summary["steps"]["clean"]["gate"] == "error"
+
+
 def test_restart_step_has_no_metrics_requirement(tmp_path):
     steps = {
         "restart": _step(tmp_path, "restart", "ok", "restarted\n"),
@@ -173,22 +190,216 @@ def test_jfleg_multi_run_takes_last_gleu(tmp_path):
     assert s["jfleg"]["metrics"] == {"gleu": 0.4109}
 
 
-def test_overall_gate_pass_with_skips(tmp_path):
+def test_overall_gate_pass_with_explicit_opt_outs(tmp_path):
     steps = {
+        "restart": _step(tmp_path, "restart", "skipped", None, "GF_SKIP_RESTART=1"),
         "golden": _step(tmp_path, "golden", "ok", GOLDEN_PASS_LOG),
         "clean": _step(tmp_path, "clean", "ok", CLEAN_PASS_LOG),
         "conll14": _step(tmp_path, "conll14", "skipped", None, "GF_SKIP_BENCHMARKS=1"),
         "bea19": _step(tmp_path, "bea19", "skipped", None, "GF_SKIP_BENCHMARKS=1"),
+        "jfleg": _step(tmp_path, "jfleg", "ok", JFLEG_LOG),
+        "calibration": _step(tmp_path, "calibration", "ok", CALIBRATION_LOG),
     }
     assert overall_gate(build_summary(steps)) is True
+    del steps["jfleg"]
+    assert overall_gate(build_summary(steps)) is False
+    steps["jfleg"] = _step(tmp_path, "jfleg", "skipped", None, "data missing")
+    assert overall_gate(build_summary(steps)) is False
+
+
+def test_empty_status_map_does_not_pass():
+    assert overall_gate(build_summary({})) is False
+
+
+@pytest.mark.parametrize("gate_mode", [False, True])
+def test_cli_reports_reached_stages_and_attempted_cases(tmp_path, gate_mode):
+    status = tmp_path / "steps.tsv"
+    status.write_text("golden\tok\t\n")
+    _step(tmp_path, "golden", "ok", GOLDEN_PASS_LOG)
+    (tmp_path / "golden.cases").write_bytes(b"\n" * 125)
+    output = tmp_path / "summary.json"
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(Path(__file__).with_name("lib_summary.py")),
+            str(status),
+            str(tmp_path),
+            str(output),
+            "timestamp",
+            "commit",
+            "fixture",
+            *(["--gate"] if gate_mode else []),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == int(gate_mode)
+    assert "STAGES reached 1/7; CASES ran 125/" in result.stdout
+    summary = json.loads(output.read_text())
+    assert summary["steps"]["clean"]["status"] == "not run"
+
+
+def test_run_all_does_not_calibrate_a_previous_golden_result(tmp_path):
+    eval_dir = tmp_path / "eval"
+    eval_dir.mkdir()
+    source = Path(__file__).parent
+    for name in ("run_all.sh", "lib_summary.py", "lib_m2.py", "calibration_eval.py"):
+        shutil.copy(source / name, eval_dir / name)
+    (eval_dir / "run_eval.py").write_text("raise SystemExit(7)\n")
+    (eval_dir / "clean_eval.py").write_text("raise SystemExit(7)\n")
+    stale = [
+        {
+            "suggestions": [
+                {"confidence": 1, "correct": True, "model": "fixture", "category": ""}
+            ]
+        }
+    ]
+    (eval_dir / "results.json").write_text(json.dumps(stale))
+    result = subprocess.run(
+        ["bash", str(eval_dir / "run_all.sh"), "http://fixture.invalid"],
+        cwd=eval_dir,
+        env={
+            **os.environ,
+            "GF_GATE": "1",
+            "GF_SKIP_RESTART": "1",
+            "GF_SKIP_BENCHMARKS": "1",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    summary = json.loads((eval_dir / "run_all_summary.json").read_text())
+    assert summary["steps"]["calibration"]["gate"] != "pass"
+    assert "ECE =" not in result.stdout
 
 
 def test_overall_gate_fails_on_any_fail_or_error(tmp_path):
     base = {
+        "restart": _step(tmp_path, "restart", "ok", None),
         "golden": _step(tmp_path, "golden", "ok", GOLDEN_PASS_LOG),
-        "clean": _step(tmp_path, "clean", "fail(rc=1)", CLEAN_FAIL_LOG),
+        "clean": _step(tmp_path, "clean", "ok", CLEAN_PASS_LOG),
+        "conll14": _step(tmp_path, "conll14", "ok", CONLL14_LOG),
+        "bea19": _step(tmp_path, "bea19", "ok", BEA19_LOG),
+        "jfleg": _step(tmp_path, "jfleg", "ok", JFLEG_LOG),
+        "calibration": _step(tmp_path, "calibration", "ok", CALIBRATION_LOG),
     }
+    assert overall_gate(build_summary(base)) is True
+    base["clean"] = _step(tmp_path, "clean", "fail(rc=1)", CLEAN_FAIL_LOG)
     assert overall_gate(build_summary(base)) is False
 
     base["clean"] = _step(tmp_path, "clean", "fail(rc=2)", "boom, no metrics\n")
     assert overall_gate(build_summary(base)) is False
+
+
+def _run_fake_bridge(tmp_path, gate_mode, fail_request=""):
+    eval_dir = tmp_path / "eval"
+    eval_dir.mkdir()
+    source = Path(__file__).parent
+    for name in (
+        "run_all.sh",
+        "lib_summary.py",
+        "lib_eval_run.py",
+        "lib_m2.py",
+        "lib_edit_match.py",
+        "lib_latency.py",
+        "run_eval.py",
+        "clean_eval.py",
+        "jfleg_eval.py",
+        "calibration_eval.py",
+    ):
+        shutil.copy(source / name, eval_dir / name)
+
+    (eval_dir / "golden.jsonl").write_text(
+        '{"id":1,"cat":"sva","input":"She go home every day.","golden":"She goes home every day."}\n'
+    )
+    (eval_dir / "clean_corpus.jsonl").write_text(
+        '{"id":"c1","register":"golden","text":"Fine."}\n'
+    )
+    (eval_dir / "jfleg_dev.jsonl").write_text(
+        '{"id":1,"input":"The cat sat on the mat.","refs":["The cat sat on the mat."]}\n'
+    )
+    (eval_dir / "sitecustomize.py").write_text("""\
+import io
+import json
+import os
+import urllib.request
+
+def fake_bridge(request, timeout):
+    assert request.full_url == "http://fixture.invalid/correct"
+    payload = json.loads(request.data)
+    with open("requests.jsonl", "a") as log:
+        log.write(json.dumps(payload) + "\\n")
+    suggestions = []
+    if payload["text"] == "She go home every day.":
+        if os.environ["FIXTURE_FAIL_REQUEST"] == "exit":
+            os._exit(7)
+        if os.environ["FIXTURE_FAIL_REQUEST"] == "timeout":
+            raise TimeoutError("fixture request error")
+        suggestions = [{"span": {"start": 4, "end": 6}, "replacement": "goes",
+                        "model": "fixture", "confidence": 0.9}]
+    result = {"original": payload["text"], "suggestions": suggestions, "score": 100}
+    return io.BytesIO(json.dumps(result).encode())
+
+urllib.request.urlopen = fake_bridge
+""")
+    result = subprocess.run(
+        ["bash", str(eval_dir / "run_all.sh"), "http://fixture.invalid"],
+        cwd=eval_dir,
+        env={
+            **os.environ,
+            "PYTHONPATH": str(eval_dir),
+            "GF_GATE": gate_mode,
+            "GF_SKIP_RESTART": "1",
+            "GF_SKIP_BENCHMARKS": "1",
+            "FIXTURE_FAIL_REQUEST": fail_request,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    summary = json.loads((eval_dir / "run_all_summary.json").read_text())
+    requests = (eval_dir / "requests.jsonl").read_text().splitlines()
+    return result, summary, requests
+
+
+def test_run_all_fake_bridge_report_metrics_snapshot(tmp_path):
+    result, summary, _ = _run_fake_bridge(tmp_path, "0")
+    assert result.returncode == 0, result.stdout + result.stderr
+    metrics = {
+        name: step["metrics"]
+        for name, step in summary["steps"].items()
+        if "metrics" in step
+    }
+    assert json.dumps(metrics, sort_keys=True).encode() == (
+        b'{"calibration": {"ece": 0.1}, "clean": {"fp_count": 0, "rate": 0.0, "total": 1}, '
+        b'"golden": {"passed": 1, "total": 1}, "jfleg": {"gleu": 1.0}}'
+    )
+
+
+@pytest.mark.parametrize("gate_mode", ["0", "1"])
+def test_run_all_fake_bridge_counts_requests_in_both_modes(tmp_path, gate_mode):
+    result, summary, requests = _run_fake_bridge(tmp_path, gate_mode)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert summary["overall_gate"] == "pass"
+    assert summary["requested_steps"] == ["golden", "clean", "jfleg", "calibration"]
+    assert summary["opt_outs"] == {
+        "restart": "GF_SKIP_RESTART=1",
+        "conll14": "GF_SKIP_BENCHMARKS=1",
+        "bea19": "GF_SKIP_BENCHMARKS=1",
+    }
+    assert "STAGES reached 4/4; CASES ran 3/3" in result.stdout
+    assert len(requests) == 3
+
+
+@pytest.mark.parametrize("failure", ["timeout", "exit"])
+def test_run_all_counts_failed_requests_and_runs_later_stages(tmp_path, failure):
+    result, summary, requests = _run_fake_bridge(tmp_path, "1", fail_request=failure)
+    assert result.returncode == 1, result.stdout + result.stderr
+    reached = 4 if failure == "timeout" else 3
+    assert f"STAGES reached {reached}/4; CASES ran 3/3" in result.stdout
+    assert len(requests) == 3
+    assert summary["steps"]["golden"]["gate"] == "error"
+    assert summary["steps"]["clean"]["gate"] == "pass"
+    assert summary["steps"]["calibration"]["gate"] != "pass"
