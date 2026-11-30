@@ -16,6 +16,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.10.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.9.0...grammar-forge-v0.10.0) (2026-11-30)
+
+
+### Features
+
+* **eval:** measure advisory spelling detection ([fe22467](https://github.com/legion-works/grammar-forge/commit/fe2246720cdb7ed8c54ad876b4004f74e6cbd51c))
+
+
+### Bug Fixes
+
+* **clients:** show fix counts only when they differ ([46e3e22](https://github.com/legion-works/grammar-forge/commit/46e3e22f94d6624d82d79f714fe922ed3bb58011))
+* **clients:** wait for final advisory candidates ([d173bde](https://github.com/legion-works/grammar-forge/commit/d173bde980c88ecc8c09c9d679d444eace177788))
+* **eval:** stabilize ERRANT breakdown order ([725a02f](https://github.com/legion-works/grammar-forge/commit/725a02ff71bd21bce0a9a850918ee1f7ce936381))
+* **opencode:** add v2.4.3 host compatibility ([0ed7d6a](https://github.com/legion-works/grammar-forge/commit/0ed7d6a3d89960ea91c80b7b270eda5be28e856f))
+
 ## [0.9.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.8.0...grammar-forge-v0.9.0) (2026-11-30)
 
 
