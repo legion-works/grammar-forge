@@ -7,6 +7,8 @@ import yaml
 
 
 class CICompleteTest(unittest.TestCase):
+    filtered_jobs = ("go", "harper-cgo", "proto", "docker", "clients", "gate-regressions")
+
     @classmethod
     def setUpClass(cls):
         workflow = Path(__file__).with_name("workflows") / "ci.yml"
@@ -25,14 +27,14 @@ class CICompleteTest(unittest.TestCase):
         return subprocess.run(["bash", "-ec", shell], capture_output=True, text=True, check=False)
 
     def test_skipped_job_requires_explicit_false_filter(self):
-        for job in ("go", "harper-cgo", "proto", "docker", "clients"):
+        for job in self.filtered_jobs:
             for output in ("false", "true", "", "False"):
                 with self.subTest(job=job, output=output):
                     result = self.run_guard(job, "skipped", output)
                     self.assertEqual(result.returncode, int(output != "false"), result.stdout)
 
     def test_failure_and_cancellation_are_not_optional(self):
-        for job in ("changes", "secrets", "go", "harper-cgo", "proto", "docker", "clients"):
+        for job in ("changes", "secrets", *self.filtered_jobs):
             for conclusion in ("failure", "cancelled"):
                 with self.subTest(job=job, conclusion=conclusion):
                     result = self.run_guard(job, conclusion, "false")

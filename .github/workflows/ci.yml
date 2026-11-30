@@ -20,6 +20,7 @@ jobs:
       proto: ${{ steps.filter.outputs.proto }}
       docker: ${{ steps.filter.outputs.docker }}
       clients: ${{ steps.filter.outputs.clients }}
+      gate-regressions: ${{ steps.filter.outputs.gate-regressions }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -50,6 +51,11 @@ jobs:
             clients:
               - 'clients/**'
               - '.github/workflows/ci.yml'
+            gate-regressions:
+              - 'eval/**'
+              - 'scripts/**'
+              - '.github/workflows/ci.yml'
+              - '.github/test_ci_complete.py'
 
   secrets:
     runs-on: ubuntu-latest
@@ -240,8 +246,26 @@ jobs:
           pnpm run test
           pnpm run build
 
+  gate-regressions:
+    needs: changes
+    if: needs.changes.outputs.gate-regressions == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13.12'
+      - name: Install test dependencies
+        run: python -m pip install --requirement eval/requirements-ci.txt
+      - name: Test eval gates
+        run: python -m pytest -q -rs eval
+      - name: Test CI aggregation
+        run: python .github/test_ci_complete.py
+      - name: Test script gates
+        run: bash scripts/test-script-gates.sh
+
   ci-complete:
-    needs: [changes, secrets, go, harper-cgo, proto, docker, clients]
+    needs: [changes, secrets, go, harper-cgo, proto, docker, clients, gate-regressions]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -272,6 +296,11 @@ jobs:
           if [ "${{ needs.clients.result }}" != "success" ] &&
              { [ "${{ needs.clients.result }}" != "skipped" ] || [ "${{ needs.changes.outputs.clients }}" != "false" ]; }; then
             echo "clients failed"
+            exit 1
+          fi
+          if [ "${{ needs.gate-regressions.result }}" != "success" ] &&
+             { [ "${{ needs.gate-regressions.result }}" != "skipped" ] || [ "${{ needs.changes.outputs.gate-regressions }}" != "false" ]; }; then
+            echo "gate-regressions failed"
             exit 1
           fi
           echo "ci-complete: ok"
