@@ -20,7 +20,7 @@ The correction core runs Harper and GECToR in process and caches sentence result
 
 The bridge uses `harper-core` 3.3.0. It keeps `SpellCheck` on and disables these rules by default:
 
-- `NotTo`, `QuestionVerbAgreement`, `PassedPast`, `PreferenceAsVerb`, and `USUniversities`. These rules used CPU time but gave no lints in the rule tests.
+- `NotTo`, `QuestionVerbAgreement`, `PassedPast`, `PreferenceAsVerb`, and `USUniversities`. These rules used CPU time, and disabling them did not change the CoNLL-14, BEA-2019 or clean-text results.
 - `Gonna`, `Gotta`, and `Wanna`. These rules flag casual contractions.
 
 `GF_HARPER_DISABLED_RULES` disables more rules. `GF_HARPER_ENABLED_RULES` applies last. For example, `GF_HARPER_ENABLED_RULES=Gonna` enables `Gonna` again.

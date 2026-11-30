@@ -66,8 +66,9 @@ func DialectCode(name string) int {
 	}
 }
 
-// The first five rules used CPU time but gave no lints in the rule tests.
-// The other three rules flag casual contractions. See ARCHITECTURE.md.
+// The first five rules used CPU time, and disabling them did not change the
+// CoNLL-14, BEA-2019 or clean-text results. The other three rules flag casual
+// contractions. See ARCHITECTURE.md.
 var defaultDisabledRules = [...]string{
 	"NotTo",
 	"QuestionVerbAgreement",
