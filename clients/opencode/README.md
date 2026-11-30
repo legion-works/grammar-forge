@@ -7,7 +7,7 @@ GrammarForge underlines issues in the OpenCode composer. It changes text only wh
 1. Start the [GrammarForge bridge](../../README.md).
 2. Run `pnpm install` in `clients/browser` and in `clients/opencode`.
 3. Run `pnpm build` to make `clients/opencode/dist/`.
-4. Add this entry to `plugins` in `~/.config/opencode/cli.json`.
+4. Add this entry to `plugins` in the OpenCode user configuration file, `cli.json`.
 5. Replace the example path with the absolute path to your `dist` directory.
 6. Restart OpenCode.
 
