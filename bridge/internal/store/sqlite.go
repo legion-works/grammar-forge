@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS corrections (
     original    TEXT NOT NULL,
     suggestion  TEXT NOT NULL,
     model       TEXT NOT NULL,
-    rule_id     TEXT,
+    rule_id     TEXT, -- The INSERT uses Event.RuleID, which production code does not set. Rule IDs are in edits.rule_id.
     context     TEXT,
     base_model  TEXT,
     adapter     TEXT
