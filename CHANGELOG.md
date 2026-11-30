@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.9.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.8.0...grammar-forge-v0.9.0) (2026-11-30)
+
+
+### Features
+
+* **bridge:** record applied advisory replacements ([8a4bfa8](https://github.com/legion-works/grammar-forge/commit/8a4bfa8bff831a2eaaf27a9dc33a0e31956dac87))
+* **clients:** support opt-in spelling advisories ([3aa6568](https://github.com/legion-works/grammar-forge/commit/3aa6568822db49d1c4f004bcb777cc6237c5c779))
+
 ## [0.8.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.7.0...grammar-forge-v0.8.0) (2026-11-30)
 
 
