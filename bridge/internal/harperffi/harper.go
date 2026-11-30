@@ -19,6 +19,7 @@ import "C"
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -65,8 +66,8 @@ func DialectCode(name string) int {
 	}
 }
 
-// Five rules used CPU time but did not increase the measured scores.
-// Gonna flagged casual chat. See the fast-path measurements in ARCHITECTURE.md.
+// The first five rules used CPU time but gave no lints in the rule tests.
+// The other three rules flag casual contractions. See ARCHITECTURE.md.
 var defaultDisabledRules = [...]string{
 	"NotTo",
 	"QuestionVerbAgreement",
@@ -74,6 +75,8 @@ var defaultDisabledRules = [...]string{
 	"PreferenceAsVerb",
 	"USUniversities",
 	"Gonna",
+	"Gotta",
+	"Wanna",
 }
 
 // Options configures the Harper corrector.
@@ -150,6 +153,8 @@ func newWithPollInterval(opts Options, pollInterval time.Duration) *Harper {
 	}
 	grp, dict := buildGroup(opts)
 	h := &Harper{grp: grp, dict: dict, opts: opts, pollInterval: pollInterval}
+	h.warnUnknownRuleOverrides("GF_HARPER_DISABLED_RULES", opts.DisabledRules)
+	h.warnUnknownRuleOverrides("GF_HARPER_ENABLED_RULES", opts.EnabledRules)
 	if opts.UserDictPath != "" {
 		h.done = make(chan struct{})
 		go h.watchUserDict(h.done, initialDictModTime)
@@ -196,10 +201,28 @@ func applyRuleOverrides(grp *C.LintGroup, keys []string, enabled bool) {
 	}
 }
 
-func lintGroupRuleState(grp *C.LintGroup, rule string) int {
+func (h *Harper) ruleState(rule string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.grp == nil {
+		return -1
+	}
 	key := C.CString(rule)
 	defer C.free(unsafe.Pointer(key))
-	return int(C.harper_lint_group_rule_state(grp, key))
+	return int(C.harper_lint_group_rule_state(h.grp, key))
+}
+
+func (h *Harper) warnUnknownRuleOverrides(setting string, rules []string) {
+	seen := make(map[string]struct{}, len(rules))
+	for _, rule := range rules {
+		if _, ok := seen[rule]; ok {
+			continue
+		}
+		seen[rule] = struct{}{}
+		if h.ruleState(rule) == -1 {
+			slog.Warn("unknown Harper rule override", "setting", setting, "rule", rule)
+		}
+	}
 }
 
 // Close stops the user-dictionary watcher (if any) and frees the LintGroup. The

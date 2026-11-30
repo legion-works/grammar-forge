@@ -20,14 +20,15 @@ The correction core runs Harper and GECToR in process and caches sentence result
 
 The bridge uses `harper-core` 3.3.0. It keeps `SpellCheck` on and disables these rules by default:
 
-- `NotTo`, `QuestionVerbAgreement`, `PassedPast`, `PreferenceAsVerb`, and `USUniversities`. These rules used CPU time but did not increase the measured scores.
-- `Gonna`. This rule flagged casual chat.
+- `NotTo`, `QuestionVerbAgreement`, `PassedPast`, `PreferenceAsVerb`, and `USUniversities`. These rules used CPU time but gave no lints in the rule tests.
+- `Gonna`, `Gotta`, and `Wanna`. These rules flag casual contractions.
 
 `GF_HARPER_DISABLED_RULES` disables more rules. `GF_HARPER_ENABLED_RULES` applies last. For example, `GF_HARPER_ENABLED_RULES=Gonna` enables `Gonna` again.
 
 The 2026-11-30 benchmark used the fast path only. It set `GF_FASTPATH_CHAT_FILTERS` and `GF_FASTPATH_PAIRED_CAPITALIZATION` to `true`. It kept `SpellCheck` on for the two versions.
+The benchmark disabled the first five rules and `Gonna` in Harper 3.3.0. `Gotta` and `Wanna` stayed on for that test.
 
-| Metric | Harper 2.4.0 | Harper 3.3.0 with the bridge defaults |
+| Metric | Harper 2.4.0 | Harper 3.3.0 with the benchmark rules |
 |---|---:|---:|
 | CoNLL-14 F0.5 | 59.41 | 59.64 |
 | BEA-2019 dev F0.5 | 45.98 | 46.42 |

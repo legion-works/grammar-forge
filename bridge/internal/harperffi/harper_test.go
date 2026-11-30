@@ -3,8 +3,11 @@
 package harperffi
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/grammarforge/bridge/internal/config"
@@ -15,13 +18,37 @@ import (
 func TestHarperDefaultDisabledRules(t *testing.T) {
 	h := New()
 	t.Cleanup(h.Close)
-	require.ElementsMatch(t, []string{"NotTo", "QuestionVerbAgreement", "PassedPast", "PreferenceAsVerb", "USUniversities", "Gonna"}, defaultDisabledRules[:])
+	require.ElementsMatch(t, []string{
+		"NotTo", "QuestionVerbAgreement", "PassedPast", "PreferenceAsVerb", "USUniversities",
+		"Gonna", "Gotta", "Wanna",
+	}, defaultDisabledRules[:])
 	for _, rule := range defaultDisabledRules {
-		require.Zero(t, lintGroupRuleState(h.grp, rule), "%s must be a registered, disabled rule", rule)
+		require.Zero(t, h.ruleState(rule), "%s must be a registered, disabled rule", rule)
 	}
-	require.Equal(t, 1, lintGroupRuleState(h.grp, "SpellCheck"))
-	applyRuleOverrides(h.grp, []string{"UnknownHarperRule"}, false)
-	require.Equal(t, -1, lintGroupRuleState(h.grp, "UnknownHarperRule"))
+	require.Equal(t, 1, h.ruleState("SpellCheck"))
+	h.Close()
+	require.Equal(t, -1, h.ruleState("SpellCheck"))
+}
+
+func TestHarperWarnsOncePerUnknownOverride(t *testing.T) {
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+
+	t.Setenv("GF_HARPER_DISABLED_RULES", "UnknownDisable,UnknownDisable,AnA")
+	t.Setenv("GF_HARPER_ENABLED_RULES", "UnknownEnable,UnknownEnable,Gonna")
+	cfg := config.FromOS()
+	h := NewWithOptions(Options{DisabledRules: cfg.HarperDisabledRules, EnabledRules: cfg.HarperEnabledRules})
+	t.Cleanup(h.Close)
+	require.Equal(t, -1, h.ruleState("UnknownDisable"))
+	require.Equal(t, -1, h.ruleState("UnknownEnable"))
+	require.Zero(t, h.ruleState("AnA"))
+	require.Equal(t, 1, h.ruleState("Gonna"))
+	output := logs.String()
+	require.Equal(t, 2, strings.Count(output, `"level":"WARN"`), "%s", output)
+	require.Contains(t, output, `"setting":"GF_HARPER_DISABLED_RULES","rule":"UnknownDisable"`)
+	require.Contains(t, output, `"setting":"GF_HARPER_ENABLED_RULES","rule":"UnknownEnable"`)
 }
 
 func TestHarperGonnaRuleDefaultAndOverride(t *testing.T) {
@@ -51,6 +78,18 @@ func TestHarperGonnaRuleDefaultAndOverride(t *testing.T) {
 			got, err := h.Correct(t.Context(), correction.Request{Text: "I am gonna leave soon."})
 			require.NoError(t, err)
 			require.Equal(t, tc.want, flagsWord(got, 5, 10), "%+v", got)
+		})
+	}
+}
+
+func TestHarperKeepsCasualContractionsByDefault(t *testing.T) {
+	h := New()
+	t.Cleanup(h.Close)
+	for _, text := range []string{"I am gonna leave soon.", "I gotta go.", "I wanna go."} {
+		t.Run(text, func(t *testing.T) {
+			got, err := h.Correct(t.Context(), correction.Request{Text: text})
+			require.NoError(t, err)
+			require.Empty(t, got)
 		})
 	}
 }
@@ -201,8 +240,7 @@ func TestHarperNoLintsCleanText(t *testing.T) {
 // TestHarperDisableRule_Golden is a real-Harper golden test for Task 4: with the
 // "SpellCheck" rule disabled, the misspelling "recieve" must NOT be flagged,
 // while the unrelated article fix (rule "AnA": "a apple" -> "an apple") must
-// still fire. Verified rule keys against harper-core 2.4 (SpellCheck via add(),
-// AnA via insert_struct_rule_with_dialect! -> stringify!(AnA)).
+// continue to fire. Harper 3.3.0 has the SpellCheck and AnA rule keys.
 //
 //nolint:misspell // "recieve"/"a apple" are intentional fixtures under test
 func TestHarperDisableRule_Golden(t *testing.T) {

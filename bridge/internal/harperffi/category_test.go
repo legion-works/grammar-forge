@@ -19,6 +19,7 @@ func TestCategoryForLintKind(t *testing.T) {
 		"Capitalization":     "",
 		"Eggcorn":            "",
 		"Grammar":            "",
+		"WordOrder":          "",
 		"Malapropism":        "",
 		"Enhancement":        "style",
 		"Readability":        "style",
@@ -36,4 +37,5 @@ func TestCategoryForLintKind(t *testing.T) {
 	for kind, want := range cases {
 		require.Equal(t, want, categoryForLintKind(kind), "kind %q", kind)
 	}
+	require.Contains(t, lintKindToCategory, "WordOrder")
 }

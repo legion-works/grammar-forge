@@ -71,7 +71,11 @@ func TestHarperUserDict_HotReload(t *testing.T) {
 
 	// Short per-instance poll interval so the test does not wait multiple 5s
 	// ticks (no shared global mutation -> no race with other tests' watchers).
-	h := newWithPollInterval(Options{Markdown: false, UserDictPath: path}, 50*time.Millisecond)
+	h := newWithPollInterval(Options{
+		UserDictPath:  path,
+		DisabledRules: []string{"AnA"},
+		EnabledRules:  []string{"Gonna"},
+	}, 50*time.Millisecond)
 	defer h.Close()
 
 	got, err := h.Correct(context.Background(), correction.Request{Text: text})
@@ -91,4 +95,12 @@ func TestHarperUserDict_HotReload(t *testing.T) {
 		return err == nil && !flagsWord(got, 6, 10)
 	}, 5*time.Second, 50*time.Millisecond,
 		"after appending the word to the user dict, the hot-reload must stop flagging it")
+	for _, rule := range defaultDisabledRules {
+		if rule == "Gonna" {
+			require.Equal(t, 1, h.ruleState(rule), "enable override after reload")
+		} else {
+			require.Zero(t, h.ruleState(rule), "%s after reload", rule)
+		}
+	}
+	require.Zero(t, h.ruleState("AnA"), "disable override after reload")
 }

@@ -4,11 +4,8 @@ package harperffi
 
 import "github.com/grammarforge/bridge/internal/correction"
 
-// lintKindToCategory maps harper-core 2.4.0 LintKind to_string_key() values to
-// the bridge's /correct category. Keys are the authoritative, pinned set from
-// harper-core-2.4.0 src/linting/lint_kind.rs (to_string_key). Grammar kinds map
-// to correction.CategoryGrammar (""), which omits the JSON field (back-compat).
-// Any kind NOT in this map falls through to "" (grammar) — never a wrong colour.
+// lintKindToCategory maps the harper-core 3.3.0 LintKind keys to /correct categories.
+// Grammar suggestions have no category field in JSON.
 var lintKindToCategory = map[string]string{
 	// spelling
 	"Spelling": correction.CategorySpelling,
@@ -26,6 +23,7 @@ var lintKindToCategory = map[string]string{
 	"Malapropism":    correction.CategoryGrammar,
 	"Miscellaneous":  correction.CategoryGrammar,
 	"Nonstandard":    correction.CategoryGrammar,
+	"WordOrder":      correction.CategoryGrammar,
 	// style
 	"Enhancement": correction.CategoryStyle,
 	"Readability": correction.CategoryStyle,
