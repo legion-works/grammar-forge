@@ -33,6 +33,8 @@ jobs:
           filters: |
             go:
               - 'bridge/**'
+              - 'scripts/fetch-models.sh'
+              - 'scripts/gector-ci.sha256'
               - '.github/workflows/ci.yml'
             proto:
               - 'bridge/proto/**'
@@ -138,6 +140,32 @@ jobs:
         run: go test -race -count=1 ./cmd/grammarforge/...
       - name: Vet Harper FFI
         run: go vet ./internal/harperffi/...
+      - name: Vet Harper startup wiring
+        run: go vet ./cmd/grammarforge/...
+      - name: Read GECToR revision
+        id: gector
+        working-directory: .
+        run: |
+          revision=$(bash scripts/fetch-models.sh --gector-revision)
+          printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: bridge/models/gector
+          key: gector-int8-${{ steps.gector.outputs.revision }}-${{ hashFiles('scripts/fetch-models.sh', 'scripts/gector-ci.sha256') }}
+      - name: Fetch and verify ORT assets
+        working-directory: .
+        run: |
+          bash scripts/fetch-models.sh --ort-native-only
+          bash scripts/fetch-models.sh --gector-only
+          (cd bridge/models/gector && sha256sum -c ../../../scripts/gector-ci.sha256)
+      - name: Vet ORT packages
+        env:
+          CGO_LDFLAGS: -L${{ github.workspace }}/bridge/native
+        run: go vet -tags ORT ./internal/gector/... ./cmd/grammarforge/...
+      - name: Test ORT packages
+        env:
+          CGO_LDFLAGS: -L${{ github.workspace }}/bridge/native
+        run: go test -race -count=1 -tags ORT ./internal/gector/... ./cmd/grammarforge/...
 
   proto:
     needs: changes
@@ -263,9 +291,7 @@ jobs:
       - name: Install test dependencies
         run: python -m pip install --requirement eval/requirements-ci.txt
       - name: Test eval gates
-        run: python -m pytest -q -rs eval
-      - name: Test CI aggregation
-        run: python .github/test_ci_complete.py
+        run: python -m pytest -q -rs eval .github/test_ci_complete.py
       - name: Test script gates
         run: bash scripts/test-script-gates.sh
 

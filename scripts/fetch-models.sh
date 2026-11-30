@@ -12,11 +12,14 @@ NATIVE_DIR="$ROOT/bridge/native"
 GECTOR_DIR="$ROOT/bridge/models/gector"
 MINILM_DIR="$ROOT/bridge/models/minilm"
 HUGOT_VER="v0.7.5"
+ORT_LINUX_AMD64_SHA256="5bd5bedf736fc501692435d0ec4f6e8b2bdf48cd30af8e6d00d61b3ddc9a7ab8"
+TOKENIZERS_LINUX_AMD64_SHA256="e6862b31745bb7d07980fcee70e49cd3b4318097609180f5d2d3fb394f305d50"
 GGUF_REPO="unsloth/gemma-4-E4B-it-qat-GGUF"
 GGUF_FILE="gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf"
 # Meyssa/gector-large-2024 = Grammarly GECToR-2024, RoBERTa-large, Apache-2.0.
 # Pre-exported INT8 ONNX — plain download, no Optimum/custom-export step.
-GECTOR_REPO="https://huggingface.co/Meyssa/gector-large-2024/resolve/93faea4b7a13a0384a37b10779a567dacea5ba41"
+GECTOR_REVISION="93faea4b7a13a0384a37b10779a567dacea5ba41"
+GECTOR_REPO="https://huggingface.co/Meyssa/gector-large-2024/resolve/$GECTOR_REVISION"
 GECTOR_VERB_VOCAB_URL="https://raw.githubusercontent.com/grammarly/gector/4ad259f25c6bb408a99788d468cd8958845e647e/data/verb-form-vocab.txt"
 # sentence-transformers/all-MiniLM-L6-v2 = 6-layer 22M-param MiniLM, Apache-2.0.
 # HF ships a plain FP32 ONNX export at onnx/model.onnx — ~90 MB. hugot's
@@ -84,10 +87,39 @@ fetch_gector() {
   fi
 }
 
+fetch_ort_native() {
+  local release="https://github.com/knights-analytics/hugot/releases/download/$HUGOT_VER"
+  local ort="$NATIVE_DIR/libonnxruntime.so" tokenizers="$NATIVE_DIR/libtokenizers.a"
+  mkdir -p "$NATIVE_DIR"
+
+  if [[ ${1:-} == fresh || ! -f $ort || ! -f $tokenizers ]]; then
+    curl -fsSL --retry 5 -o "$ort.partial" "$release/libonnxruntime-linux-x64.so"
+    curl -fsSL --retry 5 -o "$tokenizers.partial" "$release/libtokenizers.a"
+    printf '%s  %s\n' "$ORT_LINUX_AMD64_SHA256" "$ort.partial" \
+      "$TOKENIZERS_LINUX_AMD64_SHA256" "$tokenizers.partial" | sha256sum -c -
+    mv "$ort.partial" "$ort"
+    mv "$tokenizers.partial" "$tokenizers"
+  fi
+
+  # Go rejects LLVM bitcode in CGo archives. The native object code is sufficient.
+  local archive_sections llvm_section='[[:space:]]\.llvm(bc|cmd)([[:space:]]|$)'
+  if ! archive_sections=$(objdump -h "$tokenizers"); then
+    echo "Cannot inspect $tokenizers" >&2
+    return 1
+  fi
+  if [[ $archive_sections =~ $llvm_section ]]; then
+    objcopy --remove-section=.llvmbc --remove-section=.llvmcmd \
+      "$tokenizers" "$tokenizers.partial"
+    mv "$tokenizers.partial" "$tokenizers"
+  fi
+}
+
 case "${1:-}" in
   --gector-only) fetch_gector; exit ;;
+  --gector-revision) printf '%s\n' "$GECTOR_REVISION"; exit ;;
+  --ort-native-only) fetch_ort_native fresh; exit ;;
   '') ;;
-  *) echo "Usage: $0 [--gector-only]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [--gector-only|--gector-revision|--ort-native-only]" >&2; exit 2 ;;
 esac
 
 mkdir -p "$LLM_DIR" "$NATIVE_DIR" "$GECTOR_DIR" "$MINILM_DIR"
@@ -104,34 +136,7 @@ else
 fi
 
 echo "==> [2/7] hugot native libs ($HUGOT_VER)"
-# Assets are plain files (not tarballs) — mirror the Dockerfile's install exactly.
-# libonnxruntime-linux-x64.so is renamed to libonnxruntime.so.
-if [ -f "$NATIVE_DIR/libonnxruntime.so" ] && [ -f "$NATIVE_DIR/libtokenizers.a" ]; then
-  echo "    present, skipping (delete to re-fetch)"
-else
-  echo "    libonnxruntime-linux-x64.so → libonnxruntime.so"
-  curl -fL --retry 5 -o "$NATIVE_DIR/libonnxruntime-linux-x64.so" \
-    "https://github.com/knights-analytics/hugot/releases/download/$HUGOT_VER/libonnxruntime-linux-x64.so"
-  mv "$NATIVE_DIR/libonnxruntime-linux-x64.so" "$NATIVE_DIR/libonnxruntime.so"
-
-  echo "    libtokenizers.a"
-  curl -fL --retry 5 -o "$NATIVE_DIR/libtokenizers.a" \
-    "https://github.com/knights-analytics/hugot/releases/download/$HUGOT_VER/libtokenizers.a"
-fi
-# Go 1.26.11 and later refuse CGo archives that contain LLVM bitcode. The
-# archive also contains native object code, which is sufficient for the link.
-# This step also runs for an archive that is already present, but it changes
-# the archive only when the archive contains these sections.
-if ! archive_sections=$(objdump -h "$NATIVE_DIR/libtokenizers.a"); then
-  echo "Cannot inspect $NATIVE_DIR/libtokenizers.a" >&2
-  exit 1
-fi
-llvm_section='[[:space:]]\.llvm(bc|cmd)([[:space:]]|$)'
-if [[ $archive_sections =~ $llvm_section ]]; then
-  objcopy --remove-section=.llvmbc --remove-section=.llvmcmd \
-    "$NATIVE_DIR/libtokenizers.a" "$NATIVE_DIR/libtokenizers.a.partial"
-  mv "$NATIVE_DIR/libtokenizers.a.partial" "$NATIVE_DIR/libtokenizers.a"
-fi
+fetch_ort_native
 
 echo "==> [3–5/7] GECToR assets"
 fetch_gector

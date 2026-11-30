@@ -14,16 +14,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// modelDir returns the GECToR model dir (env override, or ../../models/gector
-// relative to the test dir). Skips the test if model.onnx is absent.
 func modelDir(t *testing.T) string {
 	t.Helper()
 	d := os.Getenv("GF_GECTOR_MODEL_DIR")
 	if d == "" {
 		d = "../../models/gector"
 	}
-	if _, err := os.Stat(d + "/model.onnx"); err != nil {
-		t.Skipf("GECToR model not present at %s; skipping", d)
+	if _, err := os.Stat(filepath.Join(d, "model.onnx")); err != nil {
+		if os.IsNotExist(err) && os.Getenv("CI") != "true" {
+			t.Skipf("GECToR model not present at %s", d)
+		}
+		t.Fatalf("cannot access GECToR model: %v", err)
 	}
 	return d
 }
