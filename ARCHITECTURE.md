@@ -37,7 +37,7 @@ The benchmark disabled the first five rules and `Gonna` in Harper 3.3.0. `Gotta`
 | Synthetic typos corrected | 124/155 | 142/155 |
 | Bridge latency, CoNLL-14 p50 (ms) | 23.72 | 24.74 |
 
-The counterbalanced latency runs used a build host (CT 122), not a live bridge host. The bridge p50 increased by 1.0 ms.
+The counterbalanced latency runs used a build host, not a live bridge host. The bridge p50 increased by 1.0 ms.
 Harper alone used 2.195 ms of CPU time for each CoNLL-14 sentence, compared with 1.682 ms for Harper 2.4.0.
 
 ## Layers
