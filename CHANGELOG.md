@@ -16,6 +16,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.5.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.4.0...grammar-forge-v0.5.0) (2026-11-30)
+
+
+### Features
+
+* **bridge:** use the measured Harper 3.3 rules ([3ea404e](https://github.com/legion-works/grammar-forge/commit/3ea404ee55e44a85d439725dd4fd80598b22ac48))
+
+
+### Bug Fixes
+
+* **deps:** keep esbuild within the range wxt declares ([c8045f5](https://github.com/legion-works/grammar-forge/commit/c8045f5cf31065097c20b6769c559251a20d2e51))
+* **deps:** update golang.org/x/image ([30d9d75](https://github.com/legion-works/grammar-forge/commit/30d9d757f4f861a53262ca86dd7adf02813dca6d))
+* **deps:** update vulnerable browser dependencies ([6a1bea9](https://github.com/legion-works/grammar-forge/commit/6a1bea905afc6ca42f133f3780b90d2d9fbdca73))
+* **deps:** update vulnerable opencode dependencies ([247bee3](https://github.com/legion-works/grammar-forge/commit/247bee3da54bfefd94c13ea4aebe6f7be5b2a37b))
+* **deps:** update vulnerable vencord dependencies ([2f0e6bd](https://github.com/legion-works/grammar-forge/commit/2f0e6bd69f86f22f8ac3eefed619bdd4ef4b997b))
+* **docker:** lock the shared cargo registry cache during parallel Rust builds ([e1ebd4c](https://github.com/legion-works/grammar-forge/commit/e1ebd4cd47ef3f2188df0840b5a5d3b80b58655d))
+
 ## [0.4.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.3.0...grammar-forge-v0.4.0) (2026-11-29)
 
 
