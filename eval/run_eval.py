@@ -18,13 +18,13 @@ import argparse
 import json
 import sys
 import time
-import urllib.request
 from collections import defaultdict
 from difflib import SequenceMatcher
 from pathlib import Path
 
 from lib_edit_match import edit_is_correct, golden_edit_spans
-from lib_eval_run import record_case_attempt
+from lib_eval_run import apply_suggestions as apply_suggestions
+from lib_eval_run import request_correction
 from lib_latency import format_latency_line, summarize_latencies
 
 # NOTE: argv/cases-file parsing below only runs when this module is executed
@@ -35,25 +35,8 @@ from lib_latency import format_latency_line, summarize_latencies
 HERE = Path(__file__).parent
 
 
-def correct(text, source="eval"):
-    body = json.dumps({"text": text, "source": source}).encode()
-    req = urllib.request.Request(
-        BRIDGE + "/correct", data=body, headers={"Content-Type": "application/json"}
-    )
-    record_case_attempt()
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.loads(r.read())
-
-
-def apply_suggestions(text, suggestions):
-    """Apply byte-offset span replacements, last-to-first to keep offsets valid."""
-    b = bytearray(text.encode("utf-8"))
-    for s in sorted(suggestions, key=lambda x: x["span"]["start"], reverse=True):
-        st, en = s["span"]["start"], s["span"]["end"]
-        if st < 0 or en > len(b) or st > en:
-            continue  # skip invalid span (itself a bug to flag)
-        b[st:en] = s["replacement"].encode("utf-8")
-    return b.decode("utf-8", errors="replace")
+def correct(text, source="eval", *, advisory=False):
+    return request_correction(BRIDGE, text, source, advisory=advisory)
 
 
 def sim(a, b):
@@ -71,7 +54,8 @@ def build_suggestion_detail(case_input, case_golden, response_suggestions):
             "model": s.get("model"),
             "category": s.get("category", ""),
             "confidence": s.get("confidence"),
-            "correct": edit_is_correct(case_input, case_golden, s),
+            "correct": s.get("applyable", True) is True
+            and edit_is_correct(case_input, case_golden, s),
         }
         for s in response_suggestions
     ]
@@ -79,7 +63,7 @@ def build_suggestion_detail(case_input, case_golden, response_suggestions):
     return suggestions, golden_spans
 
 
-def main():
+def main(*, advisory=False):
     results = []
     by_cat = defaultdict(lambda: {"pass": 0, "total": 0})
     overall = {"pass": 0, "fail": 0}
@@ -93,7 +77,7 @@ def main():
     for c in CASES:
         t0 = time.perf_counter()
         try:
-            resp = correct(c["input"])
+            resp = correct(c["input"], advisory=advisory)
         except Exception as e:
             latencies.append(time.perf_counter() - t0)
             errors.append((c["id"], repr(e)))
@@ -216,6 +200,7 @@ if __name__ == "__main__":
     _parser = argparse.ArgumentParser(add_help=True)
     _parser.add_argument("--require-exact", action="store_true", default=False)
     _parser.add_argument("--results-out", type=Path)
+    _parser.add_argument("--advisory", action="store_true")
     _known, _rest = _parser.parse_known_args()
     REQUIRE_EXACT = _known.require_exact
 
@@ -236,4 +221,4 @@ if __name__ == "__main__":
     # results` reader doesn't need to know about it).
     LATENCY_FILE = RESULTS_FILE.with_name(RESULTS_FILE.stem + ".latency.json")
 
-    sys.exit(main())
+    sys.exit(main(advisory=_known.advisory))

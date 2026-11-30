@@ -27,10 +27,10 @@ import json
 import subprocess
 import sys
 import time
-import urllib.request
 from pathlib import Path
 
-from lib_eval_run import record_case_attempt, request_errors_fail_gate
+from lib_errant_types import report_spelling_detection
+from lib_eval_run import apply_suggestions, request_correction, request_errors_fail_gate
 from lib_latency import format_latency_line, summarize_latencies
 from lib_m2 import detokenize
 
@@ -48,26 +48,6 @@ REFERENCE_TABLE = [
     ("GECToR-large (ensemble)", 65.3, "Tarnavskyi 2022"),
     ("T5-11B", 68.9, "Rothe 2021"),
 ]
-
-
-def correct(text):  # same pattern as jfleg_eval.py
-    body = json.dumps({"text": text, "source": "conll14"}).encode()
-    req = urllib.request.Request(
-        BRIDGE + "/correct", data=body, headers={"Content-Type": "application/json"}
-    )
-    record_case_attempt()
-    with urllib.request.urlopen(req, timeout=120) as r:
-        return json.loads(r.read())
-
-
-def apply_suggestions(text, suggestions):  # verbatim from jfleg_eval.py
-    b = bytearray(text.encode("utf-8"))
-    for s in sorted(suggestions, key=lambda x: x["span"]["start"], reverse=True):
-        st, en = s["span"]["start"], s["span"]["end"]
-        if st < 0 or en > len(b) or st > en:
-            continue
-        b[st:en] = s["replacement"].encode("utf-8")
-    return b.decode("utf-8", errors="replace")
 
 
 def read_sources(path):
@@ -113,8 +93,12 @@ def parse_m2scorer_output(out: str):
 
 def main():
     global BRIDGE, LIMIT
-    BRIDGE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8000").rstrip("/")
-    LIMIT = int(sys.argv[2]) if len(sys.argv) > 2 else None
+    argv = sys.argv[1:]
+    advisory = "--advisory" in argv
+    detect_spelling = advisory or "--spelling-detection" in argv
+    argv = [arg for arg in argv if arg not in {"--advisory", "--spelling-detection"}]
+    BRIDGE = (argv[0] if argv else "http://127.0.0.1:8000").rstrip("/")
+    LIMIT = int(argv[1]) if len(argv) > 1 else None
     if not GOLD.exists() or not M2SCORER.exists():
         print("Missing data/scorer. Run: bash eval/get_benchmarks.sh", file=sys.stderr)
         return 2
@@ -127,18 +111,25 @@ def main():
     latencies = []
     request_errors = 0
     natural_hyps = []
+    suggestions_by_sentence = []
     with open(sysout, "w", encoding="utf-8") as f:
         for src in sources:
             natural = detokenize(src)  # what a real client would actually type
+            suggestions = []
             t0 = time.perf_counter()
             try:
-                resp = correct(natural)
-                hyp = apply_suggestions(natural, resp.get("suggestions") or [])
+                resp = request_correction(
+                    BRIDGE, natural, "conll14", timeout=120, advisory=advisory
+                )
+                suggestions = resp.get("suggestions") or []
+                hyp = apply_suggestions(natural, suggestions)
             except Exception as e:  # noqa: BLE001
                 print(f"request error: {e!r}", file=sys.stderr)
                 hyp = natural
                 request_errors += 1
             latencies.append(time.perf_counter() - t0)
+            if detect_spelling:
+                suggestions_by_sentence.append(suggestions)
             natural_hyps.append(hyp)
             hyp_tokenized = " ".join(word_tokenize(hyp))
             f.write(hyp_tokenized.replace("\n", " ") + "\n")
@@ -165,6 +156,11 @@ def main():
         print(f"Invalid m2scorer output: {error}", file=sys.stderr)
         return 1
     print(res.stdout)
+    detection = {}
+    if detect_spelling:
+        detection["spelling_detection"] = report_spelling_detection(
+            gc_pairs, suggestions_by_sentence
+        )
 
     # ERRANT per-error-type breakdown (task 2) — see module docstring.
     breakdown_json = {}
@@ -221,6 +217,7 @@ def main():
                 "request_errors": request_errors,
                 "latency": lat_summary,
                 "by_error_type": breakdown_json,
+                **detection,
             },
             indent=2,
         )

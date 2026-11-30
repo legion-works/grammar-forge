@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import urllib.request
+from types import SimpleNamespace
 
 import pytest
 
@@ -11,6 +12,7 @@ import calibration_eval
 import clean_eval
 import conll14_eval
 import jfleg_eval
+import typo_eval
 from lib_summary import build_summary
 
 
@@ -21,7 +23,7 @@ def fake_bridge(monkeypatch):
     def urlopen(request, timeout):
         assert request.full_url == "http://fixture.invalid/correct"
         body = json.loads(request.data)
-        calls.append(body)
+        calls.append(request.data)
         if body["text"].startswith("Broken"):
             raise TimeoutError("fixture request error")
         response = {"original": body["text"], "suggestions": [], "score": 100}
@@ -205,7 +207,126 @@ def test_clean_fp_report_bytes_with_no_request_errors(
         "Latency (n=1): mean=5.0ms p50=5.0ms p95=5.0ms p99=5.0ms min=5.0ms max=5.0ms\n"
     )
     assert capsys.readouterr().out.encode() == expected.encode()
-    assert len(fake_bridge) == 1
+    assert fake_bridge == [b'{"text": "Fine.", "source": "languagetool"}']
+
+
+def test_advisory_underline_flags_clean_casual_text(tmp_path, monkeypatch, capsys):
+    corpus = tmp_path / "clean.jsonl"
+    corpus.write_text('{"id":"c1", "register":"casual", "text":"Fine."}\n')
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            clean_eval.__file__,
+            "http://fixture.invalid",
+            str(corpus),
+            "--advisory",
+            "--out",
+            str(tmp_path / "clean.json"),
+        ],
+    )
+
+    def urlopen(request, timeout):
+        assert request.full_url == "http://fixture.invalid/correct"
+        assert (
+            request.data
+            == b'{"text": "Fine.", "source": "languagetool", "advisory": true}'
+        )
+        return io.BytesIO(
+            b'{"suggestions": [{"span": {"start": 0, "end": 4}, "applyable": false}]}'
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    assert clean_eval.main() == 0
+    assert "1/1 flagged" in capsys.readouterr().out
+    report = json.loads((tmp_path / "clean.json").read_bytes())
+    assert report["runs"][0]["summary"]["by_register"] == {
+        "casual": {"total": 1, "fp": 1}
+    }
+
+
+def test_typo_advisory_sets_target_flag_without_restoring_word(
+    tmp_path, monkeypatch, capsys
+):
+    inputs = tmp_path / "typos.jsonl"
+    inputs.write_text(
+        '{"typo_text":"chese", "changed_word":"cheese", "offset":[0,5]}\n'
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [typo_eval.__file__, "http://fixture.invalid", str(inputs), "--advisory"],
+    )
+
+    def urlopen(request, timeout):
+        assert (
+            request.data
+            == b'{"text": "chese", "source": "languagetool", "advisory": true}'
+        )
+        response = {
+            "suggestions": [
+                {
+                    "span": {"start": 0, "end": 5},
+                    "replacement": "cheese",
+                    "model": "harper",
+                    "applyable": False,
+                }
+            ]
+        }
+        return io.BytesIO(json.dumps(response).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    typo_eval.main()
+    expected = "fixed=0 target_flag=1 any_flag=1 harper=0 gector=0"
+    assert capsys.readouterr().out == f"all {expected}\nstrict {expected}\n"
+
+
+@pytest.mark.parametrize("scorer", [conll14_eval, bea19_eval])
+@pytest.mark.parametrize("flag", ["--advisory", "--spelling-detection"])
+def test_spelling_detection_counts_underline_without_fixing_it(
+    scorer, flag, tmp_path, monkeypatch, capsys
+):
+    _prepare_scorer(scorer, tmp_path, monkeypatch, "Érrror.")
+    sys.argv.append(flag)
+    scorer.GOLD.write_text(
+        "S Fine .\n\nS Érrror .\nA 0 1|||Mec|||Error|||REQUIRED|||-NONE-|||0\n\n"
+    )
+    calls = []
+
+    class Annotator:
+        def parse(self, text):
+            return [SimpleNamespace(idx=0, text=text[:-1])]
+
+        def annotate(self, source, target):
+            if source[0].text == "Érrror" and target[0].text == "Error":
+                return [
+                    SimpleNamespace(o_start=0, o_end=1, c_str="Error", type="R:SPELL")
+                ]
+            return []
+
+    monkeypatch.setitem(
+        sys.modules, "errant", SimpleNamespace(load=lambda _: Annotator())
+    )
+
+    def urlopen(request, timeout):
+        assert request.full_url == "http://fixture.invalid/correct"
+        calls.append(json.loads(request.data))
+        return io.BytesIO(
+            b'{"suggestions": [{"span": {"start": 6, "end": 7}, "applyable": false, "replacement": "!"}]}'
+            if calls[-1]["text"] == "Érrror."
+            else b'{"suggestions": []}'
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    assert scorer.main() == 0
+    assert "spelling spans underlined 1/1" in capsys.readouterr().out
+    extra = {"advisory": True} if flag == "--advisory" else {}
+    assert calls == [
+        {"text": text, "source": scorer.__name__.split("_")[0], **extra}
+        for text in ["Fine.", "Érrror."]
+    ]
+    hyp = "benchmarks/conll14/system.txt" if scorer is conll14_eval else "hyp.txt"
+    assert (tmp_path / hyp).read_text() == "Fine.\nÉrrror.\n"
 
 
 @pytest.mark.parametrize(

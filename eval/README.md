@@ -2,6 +2,21 @@
 
 These tests measure the bridge `/correct` pipeline.
 
+## Advisory suggestions
+
+Add `--advisory` to `run_eval.py`, `conll14_eval.py`, `bea19_eval.py`,
+`clean_eval.py`, or `typo_eval.py` to request advisory suggestions.
+The scorers do not apply suggestions with `applyable: false`.
+The clean-text report counts advisory underlines as flags, also in the casual subset.
+Give the typo scorer a bridge URL and a JSONL file with `typo_text`,
+`changed_word`, and a character span in `offset`.
+
+CoNLL and BEA report `spelling spans underlined N/total` with `--advisory`.
+Use `--spelling-detection` to get the same metric without an advisory request.
+CoNLL and BEA use ERRANT `R:SPELL` spans from the reconstructed gold text for annotator 0.
+Count each gold span one time if a suggestion overlaps it. Insertions at the span boundaries also count.
+The detection count does not change the F0.5 score.
+
 For correction pipeline changes, report the full cold golden and clean-text false-positive results in the pull request. Include a control run from the base branch on the same backend at the same time. Change only the settings that the test measures. Record each revision, backend, model, flag set, and dialect. These results are for review, not merge checks.
 
 ## 1. Golden set (`golden.jsonl`)

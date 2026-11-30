@@ -24,6 +24,8 @@ it out without a real spaCy model.
 
 from collections import defaultdict
 
+from lib_eval_run import span_underlined
+
 
 def typed_edit_set(annotator, orig: str, cor: str) -> dict:
     """{(o_start, o_end, c_str): type} for orig->cor, excluding `noop`."""
@@ -34,6 +36,34 @@ def typed_edit_set(annotator, orig: str, cor: str) -> dict:
         for e in annotator.annotate(o, c)
         if e.type != "noop"
     }
+
+
+def report_spelling_detection(pairs, suggestions_by_sentence) -> dict[str, int]:
+    import errant
+
+    annotator = errant.load("en")
+    total = underlined = 0
+    for (original, corrected), suggestions in zip(
+        pairs, suggestions_by_sentence, strict=True
+    ):
+        source = annotator.parse(original)
+        gold = annotator.parse(corrected)
+        spans = set()
+        for edit in annotator.annotate(source, gold):
+            if edit.type == "R:SPELL":
+                first, last = source[edit.o_start], source[edit.o_end - 1]
+                spans.add(
+                    (
+                        len(original[: first.idx].encode()),
+                        len(original[: last.idx + len(last.text)].encode()),
+                    )
+                )
+        total += len(spans)
+        underlined += sum(
+            span_underlined(start, end, suggestions) for start, end in spans
+        )
+    print(f"spelling spans underlined {underlined}/{total}")
+    return {"underlined": underlined, "total": total}
 
 
 def prf(tp: int, fp: int, fn: int) -> tuple:
@@ -72,7 +102,7 @@ def sorted_by_gold_count(breakdown: dict) -> list:
     """[(type, tp, fp, fn), ...] sorted by descending gold-edit count (tp+fn),
     the count that matters for "where does recall leak" — per the task brief."""
     rows = [(t, tp, fp, fn) for t, (tp, fp, fn) in breakdown.items()]
-    rows.sort(key=lambda row: (row[1] + row[3]), reverse=True)
+    rows.sort(key=lambda row: row[1] + row[3], reverse=True)
     return rows
 
 
@@ -95,13 +125,14 @@ def breakdown_to_json(breakdown: dict) -> dict:
 
 def format_breakdown_table(breakdown: dict) -> str:
     lines = ["Per-error-type (ERRANT, sorted by gold-edit count):"]
-    lines.append(f"  {'type':16s} {'gold':>5s} {'tp':>5s} {'fp':>5s} {'fn':>5s} "
-                  f"{'P':>6s} {'R':>6s} {'F0.5':>6s}")
+    lines.append(
+        f"  {'type':16s} {'gold':>5s} {'tp':>5s} {'fp':>5s} {'fn':>5s} "
+        f"{'P':>6s} {'R':>6s} {'F0.5':>6s}"
+    )
     for t, tp, fp, fn in sorted_by_gold_count(breakdown):
         p, r, f05 = prf(tp, fp, fn)
         gold = tp + fn
         lines.append(
-            f"  {t:16s} {gold:5d} {tp:5d} {fp:5d} {fn:5d} "
-            f"{p:6.3f} {r:6.3f} {f05:6.3f}"
+            f"  {t:16s} {gold:5d} {tp:5d} {fp:5d} {fn:5d} {p:6.3f} {r:6.3f} {f05:6.3f}"
         )
     return "\n".join(lines)

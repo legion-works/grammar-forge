@@ -86,13 +86,13 @@ def test_run_and_runs_flag_end_to_end(tmp_path, monkeypatch) -> None:
 
     corpus = tmp_path / "corpus.jsonl"
     corpus.write_text(
-        _json.dumps({"id": "c1", "register": "golden", "text": "This is fine."})
-        + "\n"
+        _json.dumps({"id": "c1", "register": "golden", "text": "This is fine."}) + "\n"
     )
 
     call_count = {"n": 0}
 
-    def fake_run(bridge_url, corpus_file):
+    def fake_run(bridge_url, corpus_file, *, advisory):
+        assert not advisory
         call_count["n"] += 1
         # every OTHER run flags the sentence, simulating sampling variance
         flagged = call_count["n"] % 2 == 0
@@ -111,7 +111,17 @@ def test_run_and_runs_flag_end_to_end(tmp_path, monkeypatch) -> None:
 
     monkeypatch.setattr(clean_eval, "run", fake_run)
     monkeypatch.setattr(
-        sys, "argv", ["clean_eval.py", "http://x", str(corpus), "--runs", "4", "--out", str(tmp_path / "out.json")]
+        sys,
+        "argv",
+        [
+            "clean_eval.py",
+            "http://x",
+            str(corpus),
+            "--runs",
+            "4",
+            "--out",
+            str(tmp_path / "out.json"),
+        ],
     )
     rc = clean_eval.main()
     assert call_count["n"] == 4

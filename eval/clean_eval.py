@@ -25,10 +25,9 @@ import os
 import statistics
 import sys
 import time
-import urllib.request
 from pathlib import Path
 
-from lib_eval_run import record_case_attempt
+from lib_eval_run import request_correction
 from lib_latency import format_latency_line, summarize_latencies
 
 
@@ -60,7 +59,7 @@ def score_clean_results(results: list[dict]) -> dict:
     }
 
 
-def run(bridge_url: str, corpus_file: str) -> list[dict]:
+def run(bridge_url: str, corpus_file: str, *, advisory=False) -> list[dict]:
     results: list[dict] = []
     with open(corpus_file, encoding="utf-8") as f:
         for line in f:
@@ -70,16 +69,9 @@ def run(bridge_url: str, corpus_file: str) -> list[dict]:
             case = json.loads(line)
             t0 = time.perf_counter()
             try:
-                req = urllib.request.Request(
-                    f"{bridge_url}/correct",
-                    data=json.dumps(
-                        {"text": case["text"], "source": "languagetool"}
-                    ).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
+                body = request_correction(
+                    bridge_url, case["text"], "languagetool", advisory=advisory
                 )
-                record_case_attempt()
-                with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310 - operator-supplied local bridge URL
-                    body = json.load(resp)
                 latency_ms = round((time.perf_counter() - t0) * 1000, 2)
                 suggestions = body.get("suggestions") or []
                 results.append(
@@ -146,6 +138,7 @@ def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument("bridge_url", nargs="?", default="http://127.0.0.1:8000")
     p.add_argument("corpus_file", nargs="?", default="clean_corpus.jsonl")
+    p.add_argument("--advisory", action="store_true")
     p.add_argument(
         "--max-fp-rate",
         type=float,
@@ -172,7 +165,7 @@ def main() -> int:
     run_summaries = []  # list of per-run score_clean_results() dicts
     latency_summaries = []
     for run_idx in range(args.runs):
-        results = run(args.bridge_url, args.corpus_file)
+        results = run(args.bridge_url, args.corpus_file, advisory=args.advisory)
         all_results.append(results)
         s = score_clean_results(results)
         run_summaries.append(s)
@@ -183,10 +176,10 @@ def main() -> int:
                 f"  ({s['false_positives']}/{s['total']})"
             )
 
-    n_errors = sum(
-        1 for results in all_results for r in results if "error" in r
-    )
-    s = run_summaries[-1]  # last run's detail (models/categories/per-case) for the report
+    n_errors = sum(1 for results in all_results for r in results if "error" in r)
+    s = run_summaries[
+        -1
+    ]  # last run's detail (models/categories/per-case) for the report
     pct = s["fp_rate"] * 100
     print(
         f"Clean-text FP eval — {s['false_positives']}/{s['total']} flagged ({pct:.1f}%)"

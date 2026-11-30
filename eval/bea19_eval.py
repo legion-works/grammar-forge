@@ -60,7 +60,8 @@ import sys
 import time
 from pathlib import Path
 
-from lib_eval_run import record_case_attempt, request_errors_fail_gate
+from lib_errant_types import report_spelling_detection
+from lib_eval_run import apply_suggestions, request_correction, request_errors_fail_gate
 from lib_latency import format_latency_line, summarize_latencies
 
 HERE = Path(__file__).parent
@@ -97,28 +98,6 @@ REFERENCE_TABLE = [
     ("GECToR-large (ensemble)", 76.05, "Tarnavskyi 2022"),
     ("T5-11B", 75.88, "Rothe 2021"),
 ]
-
-
-def correct(text):
-    body = json.dumps({"text": text, "source": "bea19"}).encode()
-    import urllib.request
-
-    req = urllib.request.Request(
-        BRIDGE + "/correct", data=body, headers={"Content-Type": "application/json"}
-    )
-    record_case_attempt()
-    with urllib.request.urlopen(req, timeout=120) as r:
-        return json.loads(r.read())
-
-
-def apply_suggestions(text, suggestions):  # verbatim from jfleg_eval.py
-    b = bytearray(text.encode("utf-8"))
-    for s in sorted(suggestions, key=lambda x: x["span"]["start"], reverse=True):
-        st, en = s["span"]["start"], s["span"]["end"]
-        if st < 0 or en > len(b) or st > en:
-            continue
-        b[st:en] = s["replacement"].encode("utf-8")
-    return b.decode("utf-8", errors="replace")
 
 
 def bea_source_gold_pairs(annotator: int = 0):
@@ -198,7 +177,14 @@ def _parse_args(argv):
 
 def main():
     global BRIDGE, LIMIT
-    bridge, limit, legacy_gold, annotator = _parse_args(sys.argv[1:])
+    argv = sys.argv[1:]
+    advisory = "--advisory" in argv
+    detect_spelling = advisory or "--spelling-detection" in argv
+    argv = [arg for arg in argv if arg not in {"--advisory", "--spelling-detection"}]
+    bridge, limit, legacy_gold, annotator = _parse_args(argv)
+    if detect_spelling and annotator != 0:
+        print("Spelling detection requires --annotator 0", file=sys.stderr)
+        return 2
     BRIDGE = bridge.rstrip("/")
     LIMIT = limit
     if not GOLD.exists():
@@ -213,27 +199,42 @@ def main():
     src_txt, hyp_txt, hyp_m2 = BEA / "src.txt", BEA / "hyp.txt", BEA / "hyp.m2"
     latencies = []
     request_errors = 0
+    suggestions_by_sentence = []
     with (
         open(src_txt, "w", encoding="utf-8") as fs,
         open(hyp_txt, "w", encoding="utf-8") as fh,
     ):
         for src in sources:
+            suggestions = []
             t0 = time.perf_counter()
             try:
-                resp = correct(src)
-                hyp = apply_suggestions(src, resp.get("suggestions") or [])
+                resp = request_correction(
+                    BRIDGE, src, "bea19", timeout=120, advisory=advisory
+                )
+                suggestions = resp.get("suggestions") or []
+                hyp = apply_suggestions(src, suggestions)
             except Exception as e:  # noqa: BLE001
                 print(f"request error: {e!r}", file=sys.stderr)
                 hyp = src
                 request_errors += 1
             latencies.append(time.perf_counter() - t0)
+            if detect_spelling:
+                suggestions_by_sentence.append(suggestions)
             fs.write(src.replace("\n", " ") + "\n")
             fh.write(hyp.replace("\n", " ") + "\n")
     if request_errors_fail_gate(request_errors):
         return 1
 
     subprocess.run(
-        [str(ERRANT_PARALLEL), "-orig", str(src_txt), "-cor", str(hyp_txt), "-out", str(hyp_m2)],
+        [
+            str(ERRANT_PARALLEL),
+            "-orig",
+            str(src_txt),
+            "-cor",
+            str(hyp_txt),
+            "-out",
+            str(hyp_m2),
+        ],
         check=True,
     )
 
@@ -263,6 +264,11 @@ def main():
         print(f"Invalid errant_compare output: {error}", file=sys.stderr)
         return 1
     print(res.stdout)
+    detection = {}
+    if detect_spelling:
+        detection["spelling_detection"] = report_spelling_detection(
+            pairs, suggestions_by_sentence
+        )
 
     # ERRANT per-error-type breakdown (task 2): re-annotate source->hyp and
     # source->gold-correction sentence-by-sentence with the same in-process
@@ -298,7 +304,11 @@ def main():
     print(format_latency_line(lat_summary))
 
     print("=" * 60)
-    mode = "LEGACY-GOLD (errant 2.0.0 vs 3.0.2, non-comparable)" if legacy_gold else "regenerated-reference (errant-version-consistent)"
+    mode = (
+        "LEGACY-GOLD (errant 2.0.0 vs 3.0.2, non-comparable)"
+        if legacy_gold
+        else "regenerated-reference (errant-version-consistent)"
+    )
     print(
         f"GrammarForge  BEA-2019-dev  F0.5 = {fscore * 100:.2f}"
         f"  (P={p * 100:.2f} R={r * 100:.2f})  over {len(sources)} sents  [{mode}]"
@@ -344,6 +354,7 @@ def main():
                     if not legacy_gold
                     else "legacy-gold: NON-COMPARABLE, errant-2.0.0 gold vs errant-3.0.2 hyp"
                 ),
+                **detection,
             },
             indent=2,
         )

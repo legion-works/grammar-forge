@@ -6,7 +6,16 @@ no-op besides reading golden.jsonl and computing path constants — no network
 call happens until main() runs), so this is a plain import, no bridge needed.
 """
 
-from run_eval import build_suggestion_detail
+from run_eval import apply_suggestions, build_suggestion_detail
+
+
+def test_apply_suggestions_leaves_advisory_span_unchanged():
+    suggestions = [
+        {"span": {"start": 0, "end": 4}, "replacement": "This", "applyable": False},
+        {"span": {"start": 5, "end": 8}, "replacement": "is", "applyable": True},
+        {"span": {"start": 13, "end": 15}, "replacement": "."},
+    ]
+    assert apply_suggestions("Thsi are fine!!", suggestions) == "Thsi is fine."
 
 
 def test_build_suggestion_detail_records_confidence_and_correctness():
