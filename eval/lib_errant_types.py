@@ -79,11 +79,11 @@ def accumulate_breakdown(breakdown: dict, ref_edits: dict, hyp_edits: dict) -> N
     `breakdown[type] = [tp, fp, fn]` dict (mutated in place)."""
     ref_keys = set(ref_edits)
     hyp_keys = set(hyp_edits)
-    for key in ref_keys & hyp_keys:
+    for key in sorted(ref_keys & hyp_keys):
         breakdown[ref_edits[key]][0] += 1  # tp
-    for key in hyp_keys - ref_keys:
+    for key in sorted(hyp_keys - ref_keys):
         breakdown[hyp_edits[key]][1] += 1  # fp
-    for key in ref_keys - hyp_keys:
+    for key in sorted(ref_keys - hyp_keys):
         breakdown[ref_edits[key]][2] += 1  # fn
 
 

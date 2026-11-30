@@ -1,8 +1,10 @@
 import io
 import json
 import os
+import subprocess
 import sys
 import urllib.request
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -158,6 +160,63 @@ def test_clean_scorer_report_metrics_bytes(
     assert line.encode() == headline.encode()
     assert "Request errors:" not in captured.out + captured.err
     assert len(fake_bridge) == 2
+
+
+def _write_bea_hash_seed_fixture(directory):
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        _prepare_scorer(bea19_eval, directory, monkeypatch, "We hav appls now.")
+        bea19_eval.GOLD.write_text(
+            "S We hav appls now .\n"
+            "A 1 2|||R:VERB|||have|||REQUIRED|||-NONE-|||0\n"
+            "A 2 3|||R:SPELL|||apples|||REQUIRED|||-NONE-|||0\n\n"
+        )
+
+        class Annotator:
+            def parse(self, text):
+                return text
+
+            def annotate(self, source, target):
+                assert source == "We hav appls now."
+                if target == source:
+                    return []
+                assert target == "We have apples now."
+                return [
+                    SimpleNamespace(o_start=1, o_end=2, c_str="have", type="R:VERB"),
+                    SimpleNamespace(o_start=2, o_end=3, c_str="apples", type="R:SPELL"),
+                ]
+
+        monkeypatch.setitem(
+            sys.modules, "errant", SimpleNamespace(load=lambda _: Annotator())
+        )
+        monkeypatch.setattr(
+            urllib.request, "urlopen", lambda request, timeout: io.BytesIO(b"{}")
+        )
+        monkeypatch.setattr(bea19_eval.time, "perf_counter", iter([0, 0.005]).__next__)
+        assert bea19_eval.main() == 0
+
+
+def test_bea_report_bytes_do_not_depend_on_python_hash_seed(tmp_path):
+    reports = []
+    for seed in ("0", "2"):
+        directory = tmp_path / seed
+        directory.mkdir()
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys; from pathlib import Path; from test_scorer_gates import "
+                "_write_bea_hash_seed_fixture; _write_bea_hash_seed_fixture(Path(sys.argv[1]))",
+                str(directory),
+            ],
+            cwd=Path(__file__).parent,
+            env={**os.environ, "PYTHONHASHSEED": seed},
+            check=True,
+        )
+        reports.append((directory / "scores.json").read_bytes())
+    parsed = [json.loads(report) for report in reports]
+    assert parsed[0] == parsed[1]
+    assert set(parsed[0]["by_error_type"]) == {"R:VERB", "R:SPELL"}
+    assert reports[0] == reports[1]
 
 
 def test_clean_gate_rejects_empty_corpus(tmp_path, monkeypatch, fake_bridge):
