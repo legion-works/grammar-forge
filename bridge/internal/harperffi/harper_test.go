@@ -6,11 +6,8 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
-	"os"
-	"strings"
 	"testing"
 
-	"github.com/grammarforge/bridge/internal/config"
 	"github.com/grammarforge/bridge/internal/correction"
 	"github.com/stretchr/testify/require"
 )
@@ -30,49 +27,43 @@ func TestHarperDefaultDisabledRules(t *testing.T) {
 	require.Equal(t, -1, h.ruleState("SpellCheck"))
 }
 
-func TestHarperWarnsOncePerUnknownOverride(t *testing.T) {
+func TestHarperReportsUnknownRuleOverridesWithoutLogging(t *testing.T) {
 	var logs bytes.Buffer
 	previousLogger := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previousLogger) })
 
-	t.Setenv("GF_HARPER_DISABLED_RULES", "UnknownDisable,UnknownDisable,AnA")
-	t.Setenv("GF_HARPER_ENABLED_RULES", "UnknownEnable,UnknownEnable,Gonna")
-	cfg := config.FromOS()
-	h := NewWithOptions(Options{DisabledRules: cfg.HarperDisabledRules, EnabledRules: cfg.HarperEnabledRules})
+	h := NewWithOptions(Options{
+		DisabledRules: []string{"UnknownDisable", "UnknownShared", "UnknownDisable", "AnA"},
+		EnabledRules:  []string{"UnknownEnable", "UnknownShared", "UnknownEnable", "Gonna"},
+	})
 	t.Cleanup(h.Close)
+	require.Equal(t, UnknownRuleOverrides{
+		DisabledRules: []string{"UnknownDisable", "UnknownShared"},
+		EnabledRules:  []string{"UnknownEnable", "UnknownShared"},
+	}, h.UnknownRuleOverrides())
 	require.Equal(t, -1, h.ruleState("UnknownDisable"))
 	require.Equal(t, -1, h.ruleState("UnknownEnable"))
 	require.Zero(t, h.ruleState("AnA"))
 	require.Equal(t, 1, h.ruleState("Gonna"))
-	output := logs.String()
-	require.Equal(t, 2, strings.Count(output, `"level":"WARN"`), "%s", output)
-	require.Contains(t, output, `"setting":"GF_HARPER_DISABLED_RULES","rule":"UnknownDisable"`)
-	require.Contains(t, output, `"setting":"GF_HARPER_ENABLED_RULES","rule":"UnknownEnable"`)
+	require.Empty(t, logs.String())
 }
 
 func TestHarperGonnaRuleDefaultAndOverride(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		disabled string
-		enabled  string
+		disabled []string
+		enabled  []string
 		want     bool
 	}{
 		{name: "default off"},
-		{name: "explicit enable wins", disabled: "Gonna", enabled: "Gonna", want: true},
+		{name: "explicit enable wins", disabled: []string{"Gonna"}, enabled: []string{"Gonna"}, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("GF_HARPER_DISABLED_RULES", tc.disabled)
-			t.Setenv("GF_HARPER_ENABLED_RULES", tc.enabled)
-			if tc.enabled == "" {
-				require.NoError(t, os.Unsetenv("GF_HARPER_DISABLED_RULES"))
-				require.NoError(t, os.Unsetenv("GF_HARPER_ENABLED_RULES"))
-			}
-			cfg := config.FromOS()
 			h := NewWithOptions(Options{
 				Markdown:      true,
-				DisabledRules: cfg.HarperDisabledRules,
-				EnabledRules:  cfg.HarperEnabledRules,
+				DisabledRules: tc.disabled,
+				EnabledRules:  tc.enabled,
 			})
 			t.Cleanup(h.Close)
 			got, err := h.Correct(t.Context(), correction.Request{Text: "I am gonna leave soon."})
@@ -299,10 +290,7 @@ func TestHarperNoLintsCleanText(t *testing.T) {
 	}
 }
 
-// TestHarperDisableRule_Golden is a real-Harper golden test for Task 4: with the
-// "SpellCheck" rule disabled, the misspelling "recieve" must NOT be flagged,
-// while the unrelated article fix (rule "AnA": "a apple" -> "an apple") must
-// continue to fire. Harper 3.3.0 has the SpellCheck and AnA rule keys.
+// Disabling SpellCheck must not also disable the AnA article rule.
 //
 //nolint:misspell // "recieve"/"a apple" are intentional fixtures under test
 func TestHarperDisableRule_Golden(t *testing.T) {
@@ -332,9 +320,8 @@ func TestHarperDisableRule_Golden(t *testing.T) {
 		"the AnA article fix must survive disabling SpellCheck; got %+v", got)
 }
 
-// TestHarperMaxInputLen_Golden covers the Task 4 max-input guard: an input
-// longer than MaxInputLen bytes is skipped entirely (no suggestions, no error),
-// while a short misspelled input under the limit is still corrected.
+// For inputs above the byte limit, Harper gives no suggestions and no error.
+// This lets the pipeline continue without a long Harper call.
 //
 //nolint:misspell // intentional misspelling fixture
 func TestHarperMaxInputLen_Golden(t *testing.T) {

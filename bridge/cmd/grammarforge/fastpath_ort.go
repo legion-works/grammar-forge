@@ -21,7 +21,7 @@ func buildFastPath(cfg config.Config) ([]correction.Corrector, func()) {
 	var fast []correction.Corrector
 
 	if cfg.HarperEnabled {
-		fast = append(fast, harperffi.NewWithOptions(harperffi.Options{
+		harper := harperffi.NewWithOptions(harperffi.Options{
 			Markdown:        cfg.HarperMarkdown,
 			IgnoreLinkTitle: cfg.HarperIgnoreLinkTitle,
 			Dialect:         harperffi.DialectCode(cfg.HarperDialect),
@@ -29,7 +29,15 @@ func buildFastPath(cfg config.Config) ([]correction.Corrector, func()) {
 			EnabledRules:    cfg.HarperEnabledRules,
 			MaxInputLen:     cfg.HarperMaxInputLen,
 			UserDictPath:    cfg.HarperUserDictPath,
-		}))
+		})
+		fast = append(fast, harper)
+		unknown := harper.UnknownRuleOverrides()
+		for _, rule := range unknown.DisabledRules {
+			slog.Warn("unknown Harper rule override", "setting", config.EnvHarperDisabledRules, "rule", rule)
+		}
+		for _, rule := range unknown.EnabledRules {
+			slog.Warn("unknown Harper rule override", "setting", config.EnvHarperEnabledRules, "rule", rule)
+		}
 		slog.Info("fast path: harper enabled",
 			"markdown", cfg.HarperMarkdown,
 			"dialect", cfg.HarperDialect,

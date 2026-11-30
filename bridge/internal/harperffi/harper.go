@@ -108,6 +108,12 @@ type Options struct {
 	UserDictPath string
 }
 
+// UnknownRuleOverrides lists the unknown rule keys in each option.
+type UnknownRuleOverrides struct {
+	DisabledRules []string
+	EnabledRules  []string
+}
+
 // Harper is a process-wide Corrector. Construct once via New/NewWithOptions;
 // safe for serial use. When opts.UserDictPath is set, a background goroutine
 // watches the file and rebuilds the cached LintGroup on change (under h.mu).
@@ -156,8 +162,6 @@ func newWithPollInterval(opts Options, pollInterval time.Duration) *Harper {
 	}
 	grp, dict := buildGroup(opts)
 	h := &Harper{grp: grp, dict: dict, opts: opts, pollInterval: pollInterval}
-	h.warnUnknownRuleOverrides("GF_HARPER_DISABLED_RULES", opts.DisabledRules)
-	h.warnUnknownRuleOverrides("GF_HARPER_ENABLED_RULES", opts.EnabledRules)
 	if opts.UserDictPath != "" {
 		h.done = make(chan struct{})
 		go h.watchUserDict(h.done, initialDictModTime)
@@ -215,7 +219,17 @@ func (h *Harper) ruleState(rule string) int {
 	return int(C.harper_lint_group_rule_state(h.grp, key))
 }
 
-func (h *Harper) warnUnknownRuleOverrides(setting string, rules []string) {
+// UnknownRuleOverrides lists unique unknown keys in input order for each option.
+// Call this method before Close.
+func (h *Harper) UnknownRuleOverrides() UnknownRuleOverrides {
+	return UnknownRuleOverrides{
+		DisabledRules: h.unknownRules(h.opts.DisabledRules),
+		EnabledRules:  h.unknownRules(h.opts.EnabledRules),
+	}
+}
+
+func (h *Harper) unknownRules(rules []string) []string {
+	var unknown []string
 	seen := make(map[string]struct{}, len(rules))
 	for _, rule := range rules {
 		if _, ok := seen[rule]; ok {
@@ -223,9 +237,10 @@ func (h *Harper) warnUnknownRuleOverrides(setting string, rules []string) {
 		}
 		seen[rule] = struct{}{}
 		if h.ruleState(rule) == -1 {
-			slog.Warn("unknown Harper rule override", "setting", setting, "rule", rule)
+			unknown = append(unknown, rule)
 		}
 	}
+	return unknown
 }
 
 // Close stops the user-dictionary watcher (if any) and frees the LintGroup. The

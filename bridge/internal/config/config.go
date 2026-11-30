@@ -13,6 +13,12 @@ import (
 	"github.com/grammarforge/bridge/internal/correction"
 )
 
+// Environment names for Harper rule overrides.
+const (
+	EnvHarperDisabledRules = "GF_HARPER_DISABLED_RULES"
+	EnvHarperEnabledRules  = "GF_HARPER_ENABLED_RULES"
+)
+
 // Config holds all bridge runtime settings.
 type Config struct {
 	RESTAddr   string
@@ -485,8 +491,8 @@ func Load(getenv Getenv) Config {
 		HarperMarkdown:                            getBool("GF_HARPER_MARKDOWN", true),
 		HarperIgnoreLinkTitle:                     getBool("GF_HARPER_IGNORE_LINK_TITLE", false),
 		HarperDialect:                             get("GF_HARPER_DIALECT", "american"),
-		HarperDisabledRules:                       getCSV("GF_HARPER_DISABLED_RULES"),
-		HarperEnabledRules:                        getCSV("GF_HARPER_ENABLED_RULES"),
+		HarperDisabledRules:                       getCSV(EnvHarperDisabledRules),
+		HarperEnabledRules:                        getCSV(EnvHarperEnabledRules),
 		HarperMaxInputLen:                         getInt("GF_HARPER_MAX_INPUT_LEN", 0),
 		HarperUserDictPath:                        get("GF_HARPER_USER_DICT", "/data/user-dict.txt"),
 		EscalateMinConfidence:                     getFloat("GF_ESCALATE_MIN_CONFIDENCE", 0.7),
