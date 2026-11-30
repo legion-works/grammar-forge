@@ -22,7 +22,10 @@ EOF
 cat >"$work_dir/bin/curl" <<'EOF'
 #!/bin/sh
 case "$*" in
-  */health*|*/stats*|*/v2/languages*) printf '{}\n' ;;
+  */health*|*/stats*) printf '{}\n' ;;
+  */v2/languages*)
+    [ "$E2E_SCENARIO" != lt-timeout ] || exit 22
+    printf '[]\n' ;;
   */correct*)
     if [ "$E2E_SCENARIO" = invalid ]; then
       printf '{"score":88,"suggestions":"not a list"}\n'
@@ -76,6 +79,7 @@ check() {
 check timeout 1 'Timed out waiting for llama.cpp' "$scripts/e2e.sh"
 check invalid 1 'Invalid /correct response' "$scripts/e2e.sh"
 check ready 0 'E2E OK:' "$scripts/e2e.sh"
+check lt-timeout 1 'Timed out waiting for LanguageTool' "$scripts/e2e.sh"
 check error 1 'Cannot inspect' scripts/fetch-models.sh
 check clean 0 'fetch-models.sh done' scripts/fetch-models.sh
 [[ $(<"$archive") == original ]] || exit 1

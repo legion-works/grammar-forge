@@ -66,11 +66,18 @@ PY
 printf '%s\n' "$response"
 
 echo "==> waiting for LanguageTool"
-# shellcheck disable=SC2034
-for i in $(seq 1 60); do
-  if curl -fsS "http://127.0.0.1:8081/v2/languages" >/dev/null 2>&1; then break; fi
+lt_ready=false
+for _ in $(seq 1 60); do
+  if curl -fsS --max-time 5 "http://127.0.0.1:8081/v2/languages" >/dev/null 2>&1; then
+    lt_ready=true
+    break
+  fi
   sleep 2
 done
+if [[ $lt_ready != true ]]; then
+  echo "Timed out waiting for LanguageTool" >&2
+  exit 1
+fi
 
 echo "==> LanguageTool /v2/check (should include a GF_ rule match)"
 RESP=$(curl -fsS "http://127.0.0.1:8081/v2/check" --data-urlencode "language=en-US" --data-urlencode "text=I has three cats and teh dog.")
