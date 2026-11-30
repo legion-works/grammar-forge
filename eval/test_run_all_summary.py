@@ -215,8 +215,13 @@ def test_empty_status_map_does_not_pass():
 def test_cli_reports_reached_stages_and_attempted_cases(tmp_path, gate_mode):
     status = tmp_path / "steps.tsv"
     status.write_text("golden\tok\t\n")
-    _step(tmp_path, "golden", "ok", GOLDEN_PASS_LOG)
-    (tmp_path / "golden.cases").write_bytes(b"\n" * 125)
+    with Path(__file__).with_name("golden.jsonl").open(encoding="utf-8") as corpus:
+        golden_count = sum(bool(line.strip()) for line in corpus)
+    golden_log = (
+        f"GrammarForge GEC eval  —  {golden_count}/{golden_count} exact-match (100.0%)\n"
+    )
+    _step(tmp_path, "golden", "ok", golden_log)
+    (tmp_path / "golden.cases").write_bytes(b"\n" * golden_count)
     output = tmp_path / "summary.json"
     result = subprocess.run(
         [
@@ -235,8 +240,12 @@ def test_cli_reports_reached_stages_and_attempted_cases(tmp_path, gate_mode):
         check=False,
     )
     assert result.returncode == int(gate_mode)
-    assert "STAGES reached 1/7; CASES ran 125/" in result.stdout
+    assert f"STAGES reached 1/7; CASES ran {golden_count}/" in result.stdout
     summary = json.loads(output.read_text())
+    assert summary["steps"]["golden"]["cases"] == {
+        "attempted": golden_count,
+        "expected": golden_count,
+    }
     assert summary["steps"]["clean"]["status"] == "not run"
 
 

@@ -6,9 +6,6 @@ work_dir=$(mktemp -d "${TMPDIR:-/tmp}/gf-script-gates.XXXXXXXX")
 trap 'rm -rf -- "$work_dir"' EXIT
 mkdir -p "$work_dir/bin" "$work_dir/scripts"
 cp "$scripts/fetch-models.sh" "$work_dir/scripts/"
-for tool in mkdir id grep python3 dirname mv timeout; do
-  ln -s "$(command -v "$tool")" "$work_dir/bin/$tool"
-done
 
 cat >"$work_dir/bin/docker" <<'EOF'
 #!/bin/sh
@@ -67,7 +64,7 @@ failed=0
 check() {
   local name=$1 expected_status=$2 expected_text=$3 output status=0
   shift 3
-  output=$(PATH="$work_dir/bin" E2E_SCENARIO="$name" ARCHIVE_SCENARIO="$name" /bin/bash "$@" 2>&1) || status=$?
+  output=$(PATH="$work_dir/bin:/usr/bin:/bin" E2E_SCENARIO="$name" ARCHIVE_SCENARIO="$name" /bin/bash "$@" 2>&1) || status=$?
   if [[ $status != "$expected_status" || $output != *"$expected_text"* ]]; then
     printf 'FAIL: %s (exit %s, expected %s; need %s)\n%s\n' "$name" "$status" "$expected_status" "$expected_text" "$output" >&2
     failed=1

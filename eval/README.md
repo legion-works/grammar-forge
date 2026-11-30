@@ -345,7 +345,8 @@ requested steps must give a `"pass"` result.
 The summary lists the requested steps and explicit opt-outs. `GF_SKIP_RESTART=1`
 removes restart from the list. `GF_SKIP_BENCHMARKS=1` removes CoNLL and BEA.
 Other skips cause a gate failure. This includes a missing corpus.
-Each mode gives a count of the steps the run started and the requests it tried.
+Report mode and gate mode count the steps that started and the requests that
+the script tried.
 The request count includes errors. An error does not supply a measurement.
 
 Calibration uses golden results from the same run. To gate calibration on its

@@ -12,7 +12,28 @@ class CICompleteTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         workflow = Path(__file__).with_name("workflows") / "ci.yml"
-        cls.guard = yaml.safe_load(workflow.read_text())["jobs"]["ci-complete"]["steps"][0]["run"]
+        cls.jobs = yaml.safe_load(workflow.read_text())["jobs"]
+        cls.guard = cls.jobs["ci-complete"]["steps"][0]["run"]
+
+    def test_ci_complete_references_declared_changes_filters(self):
+        referenced = set(
+            re.findall(
+                r"\bneeds\.changes\.outputs\.([\w-]+)",
+                yaml.safe_dump(self.jobs["ci-complete"]),
+            )
+        )
+        changes = self.jobs["changes"]
+        self.assertSetEqual(referenced, set(changes["outputs"]))
+
+        filter_step = next(
+            step for step in changes["steps"] if step.get("id") == "filter"
+        )
+        filters = filter_step["with"]["filters"]
+        if isinstance(filters, str):
+            filters = yaml.safe_load(filters)
+        self.assertFalse(
+            referenced - filters.keys(), "ci-complete references missing path filters"
+        )
 
     def run_guard(self, job, result, filter_value):
         filter_name = "go" if job == "harper-cgo" else job
