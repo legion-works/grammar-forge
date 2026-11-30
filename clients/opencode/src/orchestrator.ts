@@ -402,9 +402,6 @@ export function startOrchestrator(
     // interactive commands (apply/ignore/cycle/unpin) are only wired
     // when the cursor facade is present.
     const detailsState: DetailsState = createDetailsState();
-    let selectedCandidate: { item: RenderableItem; index: number } | undefined;
-    const resetCandidateOnPinChange = detailsState.subscribe(() => { selectedCandidate = undefined; });
-    let refreshDetails = (): void => undefined;
 
     // Feature-detect via the extracted helper (see feature-detect.ts).
     // One log line at startup captures the entire gate state for the
@@ -584,7 +581,6 @@ export function startOrchestrator(
                 })
                 : res.suggestions;
             const builtItems = buildRenderableItems(text, suggestions === res.suggestions ? res : { ...res, suggestions }).items;
-            selectedCandidate = undefined;
             state.items = builtItems;
             state.checkedText = text;
             // Compute display spans ONCE here — O(text + items·log text) — so
@@ -609,17 +605,11 @@ export function startOrchestrator(
             renderDecorations(ref, state.items);
             deps?.onBridgeState?.("ready");
             pushStatusLine();
-            // Identity-swap detection (secondary): if items.count is the
-            // same as before but the pinned item's (hlStart, hlEnd,
-            // replacement) signature changed, the pin is now stale —
-            // unpin. The count-only check in itemsChanged would miss
-            // this. Read the prior items list from the itemsChanged
-            // path; detailsState.itemsChanged takes the new count but
-            // also gets a "signature" snapshot for the identity check.
-            detailsState.itemsChanged(state.items.length, state.items.map(snapshotOfItem));
+            // A new result can change the advisory message without changing the pin signature.
             const pin = detailsState.pinnedIndex();
             const pinnedItem = pin === null ? undefined : state.items[pin];
-            if (pinnedItem && isAdvisory(pinnedItem)) refreshDetails();
+            const refreshPinnedView = pinnedItem !== undefined && isAdvisory(pinnedItem);
+            detailsState.itemsChanged(state.items.length, state.items.map(snapshotOfItem), refreshPinnedView);
         } catch (e) {
             if (seq === state.checkSeq && api.prompt?.ref() === ref && ref.text === text) {
                 deps?.onBridgeState?.("unavailable");
@@ -1400,8 +1390,7 @@ export function startOrchestrator(
             if (pinIndex === null) return;
             if (pinIndex >= state.items.length) return;
             const item = state.items[pinIndex]!;
-            const selection = selectedCandidate?.item === item ? selectedCandidate.index : undefined;
-            const replacement = correctionReplacement(item, selection);
+            const replacement = correctionReplacement(item, detailsState.selectedCandidateIndex());
             if (replacement === undefined) {
                 if (!isAdvisory(item)) return false;
                 const label = (key: string) => key.replace(/(^|\+)([a-z])/g, (_, prefix: string, char: string) => prefix + char.toUpperCase());
@@ -1489,11 +1478,7 @@ export function startOrchestrator(
         const cycleCandidate = (direction: 1 | -1): boolean => {
             const item = pinnedAdvisory();
             if (!item?.replacements.length || !checkedApplyRef()) return false;
-            const count = item.replacements.length;
-            const previous = selectedCandidate?.item === item ? selectedCandidate.index : direction === 1 ? -1 : 0;
-            selectedCandidate = { item, index: (previous + direction + count) % count };
-            refreshDetails();
-            return true;
+            return detailsState.cycleCandidate(direction, item.replacements.length);
         };
         cycleNext = (): void => {
             if (cycleCandidate(1)) return;
@@ -1814,7 +1799,7 @@ export function startOrchestrator(
                 },
                 advisory: isAdvisory(item) ? {
                     candidates: item.replacements,
-                    selectedIndex: selectedCandidate?.item === item ? selectedCandidate.index : undefined,
+                    selectedIndex: detailsState.selectedCandidateIndex(),
                     dictionaryKey: item.category === "spelling" ? settings.addToDictionaryHotkey : undefined,
                 } : undefined,
                 index,
@@ -1828,7 +1813,6 @@ export function startOrchestrator(
             });
             pushStatusLine();
         };
-        refreshDetails = pushFromDetailsState;
         unsubscribeDetailsTransition = detailsState.subscribe(pushFromDetailsState);
     }
 
@@ -1852,7 +1836,6 @@ export function startOrchestrator(
         state.rephrase = null;
         unsubscribeChange();
         if (unsubscribeDetailsTransition) unsubscribeDetailsTransition();
-        resetCandidateOnPinChange();
         if (unsubscribeCursorChange) unsubscribeCursorChange();
         disposeAcceptLayer();
         disposeRephraseLayer();

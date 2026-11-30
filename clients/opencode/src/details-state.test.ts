@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { createDetailsState } from "./details-state";
+import { createDetailsState, type DetailsState } from "./details-state";
 
 describe("pinnedIndex", () => {
     test("starts null", () => {
@@ -74,6 +74,62 @@ describe("cycle", () => {
         // Same: from a null pin, itemCount 0 must not pin.
         state.cycle(1, 0);
         expect(state.pinnedIndex()).toBeNull();
+    });
+});
+
+describe("candidate selection", () => {
+    test("wraps in both directions without changing the pin and notifies the view", () => {
+        const state = createDetailsState();
+        state.pin(1);
+        const transitions: Array<number | undefined> = [];
+        state.subscribe(() => transitions.push(state.selectedCandidateIndex()));
+        expect(state.selectedCandidateIndex()).toBeUndefined();
+        state.cycleCandidate(-1, 3);
+        state.cycleCandidate(1, 3);
+        state.cycleCandidate(1, 3);
+        state.cycleCandidate(-1, 3);
+        expect(transitions).toEqual([2, 0, 1, 0]);
+        expect(state.pinnedIndex()).toBe(1);
+    });
+
+    test("only handles a pinned candidate list and does not notify when selection is unchanged", () => {
+        const state = createDetailsState();
+        expect(state.cycleCandidate(1, 1)).toBe(false);
+        state.pin(1);
+        const transitions: Array<number | undefined> = [];
+        state.subscribe(() => transitions.push(state.selectedCandidateIndex()));
+        expect(state.cycleCandidate(1, 0)).toBe(false);
+        expect(state.cycleCandidate(1, 1)).toBe(true);
+        state.pin(1);
+        expect(state.cycleCandidate(-1, 1)).toBe(true);
+        expect(transitions).toEqual([0]);
+    });
+
+    test.each([
+        ["repinning", (state) => state.pin(0), 0],
+        ["cycling the pin", (state) => state.cycle(-1, 2), 0],
+        ["unpinning", (state) => state.unpin(), null],
+        ["removing the pinned item", (state) => state.itemsChanged(1), null],
+        ["replacing the pinned identity", (state) => state.itemsChanged(2, ["a", "c"]), null],
+        ["refreshing the same identity", (state) => state.itemsChanged(2, ["a", "b"]), 1],
+    ] satisfies ReadonlyArray<[string, (state: DetailsState) => void, number | null]>)("clears selection before notifying on %s", (_reason, transition, pin) => {
+        const state = createDetailsState();
+        state.pin(1);
+        state.itemsChanged(2, ["a", "b"]);
+        state.cycleCandidate(1, 2);
+        const transitions: Array<[number | null, number | undefined]> = [];
+        state.subscribe(() => transitions.push([state.pinnedIndex(), state.selectedCandidateIndex()]));
+        transition(state);
+        expect(transitions).toEqual([[pin, undefined]]);
+    });
+
+    test("notifies once on a requested card refresh even with no selection", () => {
+        const state = createDetailsState();
+        state.pin(0);
+        const transitions: Array<number | null> = [];
+        state.subscribe(() => transitions.push(state.pinnedIndex()));
+        state.itemsChanged(1, ["a"], true);
+        expect(transitions).toEqual([0]);
     });
 });
 

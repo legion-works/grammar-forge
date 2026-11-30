@@ -10,6 +10,7 @@ import {
     type PanelController,
 } from "./orchestrator";
 import type { TuiApi } from "./opencode-types";
+import { advisoryCardLines, createDetailsPanelController } from "./details-panel-view";
 
 const bridgeFixture: NonNullable<OrchestratorDeps["fetch"]> = async (input) => {
     const path = new URL(input.toString()).pathname;
@@ -1605,6 +1606,93 @@ describe("startOrchestrator", () => {
             expect(bodies[0]).toBe(advisory
                 ? '{"text":"He go. We has it.","source":"opencode","advisory":true}'
                 : '{"text":"He go. We has it.","source":"opencode"}');
+        } finally {
+            stop();
+            vi.useRealTimers();
+        }
+    });
+
+    test("advisory hotkeys highlight and apply only a candidate selected for the current pin", async () => {
+        const text = "He go. We has it.";
+        const panel = createDetailsPanelController();
+        const toast = vi.fn();
+        const replaceRange = vi.fn();
+        const ref = {
+            text,
+            current: { input: text, parts: [] },
+            cursorOffset: 4,
+            extmarks: { registerType: () => 1, create: () => 1, getAllForTypeId: () => [], delete: () => true },
+            getTextRange: (start: number, end: number) => text.slice(start, end),
+            replaceRange,
+            focus: () => undefined,
+        };
+        let moveCursor = () => {};
+        let message = "Review the spelling.";
+        const hotkeys = new Map<string, () => unknown>();
+        const api: TuiApi = {
+            prompt: {
+                ref: () => ref,
+                onChange: () => () => undefined,
+                onCursorChange: (callback) => { moveCursor = callback; return () => undefined; },
+            },
+            keymap: { registerLayer(layer) {
+                for (const { key, cmd } of layer.bindings ?? []) {
+                    const command = layer.commands?.find(({ name }) => name === cmd);
+                    if (command) hotkeys.set(key, command.run);
+                }
+                return () => undefined;
+            } },
+            ui: { toast },
+            theme: { syntax: () => ({ registerStyle: () => 1, getStyleId: () => 1 }) },
+            lifecycle: { onDispose: () => () => undefined },
+        };
+        const press = (key: string) => {
+            const run = hotkeys.get(key);
+            expect(run).toBeDefined();
+            run?.();
+        };
+        const candidateLines = () => {
+            const card = panel.currentView();
+            expect(card?.kind).toBe("suggestion");
+            return card?.kind === "suggestion" ? advisoryCardLines(card).slice(0, 3) : [];
+        };
+        vi.useFakeTimers();
+        const stop = startOrchestrator(api, { realtimeDelayMs: 5, advisorySuggestions: true }, {
+            panelRenderer: () => panel,
+            fetch: async (input, init) => new URL(input.toString()).pathname === "/dictionary"
+                ? Response.json({ word: "go" })
+                : bridgeFixture(input, init),
+            correct: async () => ({ original: text, score: 90, suggestions: [
+                { span: { start: 3, end: 5 }, replacement: "goes", model: "harper", category: "spelling", applyable: false, replacements: ["goes", "went"], message },
+                { span: { start: 10, end: 13 }, replacement: "have", model: "harper", applyable: false, replacements: ["have", "had"], message },
+            ] }),
+        });
+        try {
+            await vi.advanceTimersByTimeAsync(5);
+            moveCursor();
+            expect(candidateLines()).toEqual([message, "goes", "went"]);
+            press("alt+n");
+            expect(candidateLines()).toEqual([message, "[goes]", "went"]);
+            press("alt+p");
+            expect(candidateLines()).toEqual([message, "goes", "[went]"]);
+
+            message = "Check the spelling.";
+            press("alt+shift+d");
+            await vi.advanceTimersByTimeAsync(10);
+            expect(candidateLines()).toEqual([message, "goes", "went"]);
+            press("alt+p");
+            expect(candidateLines()).toEqual([message, "goes", "[went]"]);
+
+            ref.cursorOffset = 11;
+            moveCursor();
+            expect(candidateLines()).toEqual([message, "have", "had"]);
+            press("alt+.");
+            expect(toast).toHaveBeenLastCalledWith({ message: "Pick a candidate first: Alt+N / Alt+P", variant: "info" });
+            expect(replaceRange).not.toHaveBeenCalled();
+            press("alt+p");
+            expect(candidateLines()).toEqual([message, "have", "[had]"]);
+            press("alt+.");
+            expect(replaceRange).toHaveBeenCalledExactlyOnceWith(10, 13, "had", "has");
         } finally {
             stop();
             vi.useRealTimers();

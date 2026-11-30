@@ -1,38 +1,39 @@
-// Pin-state for the suggestion-details panel. Pure closure factory: no
-// framework deps, no I/O, fully deterministic — the only side effect is
-// notifying subscribers, and that fanout is intentional. The orchestrator
-// owns the lifecycle; this module is the model.
+// The pin state of the `suggestion card` and the selected advisory candidate.
+// This module has no framework dependencies and no I/O. Its only side effect
+// is to tell the subscribers about a change. The orchestrator owns the
+// lifecycle. This module is the model.
 //
-// Design notes:
-//   - Wrap math uses ((value % n) + n) % n so negative directions
-//     (cycle(-1, n)) land in [0, n) without a special case. From a
-//     current pin `p`, direction +1 lands on (p+1) % n, direction -1
-//     lands on (p-1+n) % n.
-//   - itemsChanged: pin index out of [0, itemCount) → null. Keeps a
-//     still-valid pin silently (no subscriber fire, no transition).
-//   - itemsChanged with a signature array: identity-swap detection —
-//     if the pin's previous signature != the new signature at the
-//     same index, the pin is stale. Clears (and fires).
-//   - subscribe: one fire per state TRANSITION. Pin/unpin/cycle/itemsChanged-
-//     that-cleared all fire. No-op cases (unpin-when-null, double-pin,
-//     cycle-when-null, cycle-when-0, itemsChanged-keeps) do NOT fire.
+// Rules for subscriber calls:
+//   - Each change of state calls the subscribers one time. A pin, unpin or
+//     cycle that does not change the pin does not call them.
+//   - A change of the pin always clears the selected candidate.
+//   - cycleCandidate calls the subscribers only when the selected candidate
+//     changes.
+//   - itemsChanged clears the pin if it is out of range or if its signature
+//     changed. If the pin stays, itemsChanged clears the selected candidate.
+//     It calls the subscribers only if a candidate was selected or the caller
+//     asks for a refresh.
+//   - wrapIndex uses ((index % count) + count) % count, so that -1 gives
+//     the last index.
 
 export type DetailsState = {
     pinnedIndex: () => number | null;
     pin: (index: number) => void;
     unpin: () => void;
     cycle: (direction: 1 | -1, itemCount: number) => void;
-    /** Called on every items refresh. The optional `signatures` array
-     *  enables identity-swap detection: if `signatures[pinIndex]` differs
-     *  from the previously-snapshotted signature at the same index, the
-     *  pin is cleared (treated as stale even though the count is valid). */
-    itemsChanged: (itemCount: number, signatures?: ReadonlyArray<string>) => void;
+    selectedCandidateIndex: () => number | undefined;
+    /** Gives `true` if the pin has candidates, with or without a selection change. */
+    cycleCandidate: (direction: 1 | -1, candidateCount: number) => boolean;
+    /** Clears the selection made for the previous result. Clears the pin if the item is missing
+     * or its signature changes. Use `refreshPinnedView` to update the view without a selection change. */
+    itemsChanged: (itemCount: number, signatures?: ReadonlyArray<string>, refreshPinnedView?: boolean) => void;
     subscribe: (callback: () => void) => () => void;
 };
 
 export function createDetailsState(): DetailsState {
     let currentPin: number | null = null;
     let currentSignature: string | null = null;
+    let selectedCandidateIndex: number | undefined;
     const subscribers = new Set<() => void>();
 
     const notify = (): void => {
@@ -40,37 +41,38 @@ export function createDetailsState(): DetailsState {
             callback();
         }
     };
+    const setPin = (index: number | null): void => {
+        if (currentPin === index) return;
+        currentPin = index;
+        currentSignature = null;
+        selectedCandidateIndex = undefined;
+        notify();
+    };
 
     return {
         pinnedIndex: () => currentPin,
-        pin: (index) => {
-            if (currentPin === index) return;
-            currentPin = index;
-            currentSignature = null; // caller didn't pass a signature; reset
-            notify();
-        },
-        unpin: () => {
-            if (currentPin === null) return;
-            currentPin = null;
-            currentSignature = null;
-            notify();
-        },
+        pin: setPin,
+        unpin: () => setPin(null),
         cycle: (direction, itemCount) => {
             if (itemCount <= 0) return;
             if (currentPin === null) return;
-            const wrapped = (((currentPin + direction) % itemCount) + itemCount) % itemCount;
-            if (wrapped === currentPin) return;
-            currentPin = wrapped;
-            currentSignature = null; // cycle doesn't pass a signature; reset
-            notify();
+            setPin(wrapIndex(currentPin + direction, itemCount));
         },
-        itemsChanged: (itemCount, signatures) => {
+        selectedCandidateIndex: () => selectedCandidateIndex,
+        cycleCandidate: (direction, candidateCount) => {
+            if (currentPin === null || candidateCount <= 0) return false;
+            const previous = selectedCandidateIndex ?? (direction === 1 ? -1 : 0);
+            const index = wrapIndex(previous + direction, candidateCount);
+            if (selectedCandidateIndex !== index) {
+                selectedCandidateIndex = index;
+                notify();
+            }
+            return true;
+        },
+        itemsChanged: (itemCount, signatures, refreshPinnedView) => {
             if (currentPin === null) return;
             if (currentPin >= itemCount) {
-                // Pin is out of range — clear.
-                currentPin = null;
-                currentSignature = null;
-                notify();
+                setPin(null);
                 return;
             }
             // Pin is in range. If a signature was provided for the
@@ -84,14 +86,14 @@ export function createDetailsState(): DetailsState {
                     nextSignature !== null &&
                     currentSignature !== nextSignature
                 ) {
-                    currentPin = null;
-                    currentSignature = null;
-                    notify();
+                    setPin(null);
                     return;
                 }
                 currentSignature = nextSignature;
             }
-            // Otherwise: still-valid pin, no transition, no fire.
+            const selectionChanged = selectedCandidateIndex !== undefined;
+            selectedCandidateIndex = undefined;
+            if (selectionChanged || refreshPinnedView) notify();
         },
         subscribe: (callback) => {
             subscribers.add(callback);
@@ -100,4 +102,8 @@ export function createDetailsState(): DetailsState {
             };
         },
     };
+}
+
+function wrapIndex(index: number, count: number): number {
+    return ((index % count) + count) % count;
 }
