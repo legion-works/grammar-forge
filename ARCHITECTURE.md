@@ -205,7 +205,7 @@ The correction service writes the rule ID of each suggestion to `edits.rule_id`.
 - The two rules count Unicode sentence terminators and ignore closing quotation marks after them.
 - The mid-sentence capitalization repair removes some GECToR capitalizations. With `GF_FASTPATH_PAIRED_CAPITALIZATION`, the bridge saves those at or above the confidence threshold. In `finalize`, the bridge pairs one with a selected punctuation edit that makes a sentence boundary. For example, it suggests `, they` → `. They` as one edit. It does not offer the saved capitalization alone or in a streaming preview. The standard reject suppression rules apply to the pair.
 
-`GF_FASTPATH_SPELL_RANKING` is off by default. It drops some ambiguous Harper spelling suggestions before the merge, but only after GECToR completes. The first two different candidates must have the same case-folded edit distance. All candidates must be two or more edits away. The source and each candidate must have 1 to 32 ASCII letters. If a GECToR edit conflicts, the filter keeps the suggestion.
+`GF_FASTPATH_SPELL_RANKING` is off by default. It drops some ambiguous Harper spelling suggestions before the merge, but only after GECToR completes successfully. The first two different candidates must have the same case-folded edit distance. All candidates must be two or more edits away. The source and each candidate must have 1 to 32 ASCII letters. After the fast-path repairs, the filter keeps the Harper suggestion if the list contains a conflicting GECToR candidate.
 
 With the flag on, the Harper-only `/correct/stream` preview can show a suggestion that the GECToR frame drops. The filter can also change the LLM escalation decision because `ShouldEscalate` uses the filtered set.
 
