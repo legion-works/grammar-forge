@@ -28,6 +28,7 @@
 // `panel-model.ts` builder — this file is the render layer ONLY. No
 // network, no recomputation, no domain math.
 
+import { formatIssueCounts } from '@/lib/issue-counts'
 import { isAdvisory } from '@/lib/pipeline'
 import { diffInnerHTML } from '@/overlay/diff-view'
 import { installOutsideDismiss, type OutsideDismissHandle } from '@/overlay/dismiss'
@@ -593,7 +594,7 @@ function renderReviewBodyContent(
         ? 'No issues remaining \u2014 ready to send.'
         : m.suggestionCount === m.fixCount
           ? `${String(m.suggestionCount)} suggestion${m.suggestionCount === 1 ? '' : 's'} as you type`
-          : `${String(m.suggestionCount)} ${m.suggestionCount === 1 ? 'issue' : 'issues'} · ${String(m.fixCount)} available ${m.fixCount === 1 ? 'fix' : 'fixes'}`
+          : formatIssueCounts(m.suggestionCount, m.fixCount)
 
     // Insights
     const insights = el(body, 'div', 'gf-panel__insights')
@@ -657,7 +658,7 @@ function renderReviewBodyContent(
                         : `${String(gItem.item.cuStart)}:${String(gItem.item.cuEnd)}:${gItem.item.category}`,
                 )
                 const diff = el(row, 'span', 'gf-row-item__diff')
-                if (gItem.item.applyable === false) {
+                if (isAdvisory(gItem.item)) {
                     diff.textContent = `${gItem.item.diffOriginal}: ${gItem.item.message || 'Possible misspelling'}`
                 } else diff.innerHTML = diffInnerHTML(
                     gItem.item.diffOriginal,

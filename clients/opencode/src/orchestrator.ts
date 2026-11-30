@@ -450,7 +450,8 @@ export function startOrchestrator(
         const decorations = suggestionsToDecorations(state.displaySpans, items, partRanges);
         const typeId = state.extmarkTypeId;
         for (const d of decorations) {
-            const advisory = items[d.itemIndex]?.applyable === false;
+            const item = items[d.itemIndex];
+            const advisory = item !== undefined && isAdvisory(item);
             const styleId = getStyleId(advisory ? "advisory" : d.category);
             if (styleId === null) continue;
             const id = ref.extmarks.create({
@@ -477,7 +478,7 @@ export function startOrchestrator(
                     start: d.start,
                     end: d.end,
                     category: d.category,
-                    advisory: it?.applyable === false,
+                    advisory: it !== undefined && isAdvisory(it),
                     itemIndex: d.itemIndex,
                     original: it?.original,
                     replacement: it?.replacements?.[0],
@@ -617,7 +618,8 @@ export function startOrchestrator(
             // also gets a "signature" snapshot for the identity check.
             detailsState.itemsChanged(state.items.length, state.items.map(snapshotOfItem));
             const pin = detailsState.pinnedIndex();
-            if (pin !== null && state.items[pin]?.applyable === false) refreshDetails();
+            const pinnedItem = pin === null ? undefined : state.items[pin];
+            if (pinnedItem && isAdvisory(pinnedItem)) refreshDetails();
         } catch (e) {
             if (seq === state.checkSeq && api.prompt?.ref() === ref && ref.text === text) {
                 deps?.onBridgeState?.("unavailable");
@@ -726,7 +728,7 @@ export function startOrchestrator(
         }
         if (text === "" && state.items.length > 0 && state.checkedText !== "") {
             for (const it of state.items) {
-                if (it.applyable === false || typeof it.id !== "number") continue;
+                if (isAdvisory(it) || typeof it.id !== "number") continue;
                 const ev: SignalEvent = { id: it.id, action: "ignored", source: SIGNAL_SOURCE };
                 signalQueue.enqueue(ev);
             }
@@ -1425,7 +1427,7 @@ export function startOrchestrator(
                 const ev: SignalEvent = {
                     id: item.id,
                     action: "accepted",
-                    replacement: item.applyable === false ? replacement : undefined,
+                    replacement: isAdvisory(item) ? replacement : undefined,
                     category: item.category,
                     source: SIGNAL_SOURCE,
                 };
@@ -1810,7 +1812,7 @@ export function startOrchestrator(
                     isDeletion: item.diffIsDeletion,
                     message: item.message,
                 },
-                advisory: item.applyable === false ? {
+                advisory: isAdvisory(item) ? {
                     candidates: item.replacements,
                     selectedIndex: selectedCandidate?.item === item ? selectedCandidate.index : undefined,
                     dictionaryKey: item.category === "spelling" ? settings.addToDictionaryHotkey : undefined,
@@ -1870,5 +1872,5 @@ export function startOrchestrator(
  *  (hlStart, hlEnd, replacement) changed" — a re-check that produced
  *  different content for the same indices. */
 function snapshotOfItem(item: RenderableItem): string {
-    return JSON.stringify([item.hlStart, item.hlEnd, item.applyable === false, item.replacements]);
+    return JSON.stringify([item.hlStart, item.hlEnd, isAdvisory(item), item.replacements]);
 }

@@ -15,6 +15,7 @@ import { nextCheckSeq } from '@/lib/check-seq'
 import { applySlateFix, type ApplyTraceLogger } from '@/input/rich-editor-apply'
 import {
     buildRenderableItems,
+    findFinalAdvisory,
     correctionReplacement,
     isAdvisory,
     isSpanStillValid,
@@ -163,7 +164,7 @@ export function hoverDecision(
  *  Mirrors the browser client's tooltip content: "original → corrected"
  *  or "original → (deleted)" for deletions. */
 export function buildHoverPreviewText(item: RenderableItem): string {
-    if (item.applyable === false) return item.message || 'Possible misspelling'
+    if (isAdvisory(item)) return item.message || 'Possible misspelling'
     if (item.diffIsDeletion) return `${item.diffOriginal} → (deleted)`
     return `${item.diffOriginal} → ${item.diffCorrected}`
 }
@@ -329,7 +330,10 @@ export function startOrchestrator(
     }
     const fields = new Map<HTMLElement, FieldState>()
     const trackedFields = new Set<HTMLElement>()
-    const openPopovers = new WeakMap<HTMLElement, PopoverHandle>()
+    const openPopovers = new WeakMap<HTMLElement, {
+        handle: PopoverHandle
+        previewAdvisory?: { item: RenderableItem; anchorRect: DOMRect; seq: number }
+    }>()
     const cleanups: Array<() => void> = []
     // Module state for the runtime-wide pause + the pill surface.
     let paused = false
@@ -502,7 +506,7 @@ export function startOrchestrator(
             for (let i = 0; i < st.items.length; i++) {
                 const item = st.items[i]!
                 for (const rect of allRects[i] ?? []) {
-                    specs.push({ rect, category: item.category, itemIndex: i, advisory: item.applyable === false })
+                    specs.push({ rect, category: item.category, itemIndex: i, advisory: isAdvisory(item) })
                 }
             }
             st.highlightLayer.reconcile(specs)
@@ -590,10 +594,17 @@ export function startOrchestrator(
                     },
                 )
                 if (seq !== st.checkSeq) return
+                const card = openPopovers.get(el)
+                const pending = card?.handle.isOpen() ? card.previewAdvisory : undefined
                 st.items = buildRenderableItems(text, res).items
                 st.phase = 'done'
                 debugLog('check done', { seq, items: st.items.length })
                 renderField(el, st)
+                if (pending) {
+                    closePopoverFor(el)
+                    const item = pending.seq === seq ? findFinalAdvisory(st.items, pending.item) : undefined
+                    if (item) openPopoverFor(el, item, pending.anchorRect)
+                }
             } catch (e) {
                 // Bridge unreachable / stream errored — possibly AFTER the
                 // fast callback fired (correctStream delivered the fast
@@ -760,7 +771,7 @@ export function startOrchestrator(
     }
 
     const closePopoverFor = (el: HTMLElement): void => {
-        openPopovers.get(el)?.hide()
+        openPopovers.get(el)?.handle.hide()
         openPopovers.delete(el)
     }
 
@@ -912,6 +923,8 @@ export function startOrchestrator(
         // Single-popover invariant: dismiss any prior popover for this field
         // before opening a new one.
         closePopoverFor(el)
+        const st = fields.get(el)
+        const previewAdvisory = st?.phase === 'fast' && isAdvisory(item) ? { item, anchorRect, seq: st.checkSeq } : undefined
         const handle = showPopover(overlay.root, {
             anchorRect,
             clearRect: composerClearRect(el),
@@ -922,6 +935,7 @@ export function startOrchestrator(
             diffIsDeletion: item.diffIsDeletion,
             replacements: item.replacements,
             applyable: item.applyable,
+            preview: previewAdvisory !== undefined,
             // Add-to-dictionary (spelling only) feeds on the WORD-RANGE text
             // (diffOriginal — what the popover shows struck through), NOT
             // item.original: the minimal edit span trims the diff's common
@@ -968,7 +982,7 @@ export function startOrchestrator(
                     signalQueue.enqueue({
                         id: item.id,
                         action: 'accepted',
-                        replacement: item.applyable === false ? replacement : undefined,
+                        replacement: isAdvisory(item) ? replacement : undefined,
                         category: item.category,
                         source: 'vencord',
                     })
@@ -1007,7 +1021,7 @@ export function startOrchestrator(
                 closePopoverFor(el)
             },
         })
-        openPopovers.set(el, handle)
+        openPopovers.set(el, { handle, previewAdvisory })
     }
 
     // Resolve the composer's CURRENT non-empty selection into a code-unit
@@ -1684,7 +1698,7 @@ export function startOrchestrator(
         for (let i = 0; i < st.items.length; i++) {
             const item = st.items[i]!
             for (const rect of allRects[i] ?? []) {
-                specs.push({ rect, category: item.category, itemIndex: i, advisory: item.applyable === false })
+                specs.push({ rect, category: item.category, itemIndex: i, advisory: isAdvisory(item) })
             }
         }
         st.highlightLayer.reconcile(specs)
@@ -1919,7 +1933,7 @@ export function startOrchestrator(
                 diffOriginal: item.diffOriginal,
                 diffCorrected: item.diffCorrected,
                 diffIsDeletion: item.diffIsDeletion,
-                advisory: item.applyable === false,
+                advisory: isAdvisory(item),
             })
         }
         const onFieldMouseLeave = (): void => {
@@ -2145,7 +2159,7 @@ export function startOrchestrator(
         }
         st.highlightLayer?.destroy()
         st.highlightLayer = null
-        openPopovers.get(el)?.hide()
+        openPopovers.get(el)?.handle.hide()
         openPopovers.delete(el)
         // W3-3 follow-up leak fix: the Vencord orchestrator never calls
         // st.attachment.setHandles(), so the attachment's scanlineDestroy

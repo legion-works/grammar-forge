@@ -211,6 +211,12 @@ export function isAdvisory(item: Pick<RenderableItem, 'applyable'>): boolean {
     return item.applyable === false
 }
 
+export function findFinalAdvisory(items: readonly RenderableItem[], preview: RenderableItem): RenderableItem | undefined {
+    return items.find((item) => isAdvisory(item)
+        && item.cuStart === preview.cuStart && item.cuEnd === preview.cuEnd
+        && item.original === preview.original && item.ruleId === preview.ruleId)
+}
+
 export function correctionReplacement(item: RenderableItem, selectedIndex?: number): string | undefined {
     if (isAdvisory(item) && selectedIndex === undefined) return undefined
     return item.replacements[selectedIndex ?? 0]

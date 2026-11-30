@@ -227,7 +227,7 @@ describe("OpenCode 2 setup", () => {
     });
 
     it("consumes the apply key and explains how to choose an advisory candidate", async () => {
-        vi.stubEnv("no_proxy", "127.0.0.1");
+        vi.stubEnv("no_proxy", "*");
         const editor = fakeEditor("teh");
         const renderer = new FakeRenderer(editor);
         const context = host("2.4.2", { realtimeDelayMs: 5, advisorySuggestions: true }, renderer);

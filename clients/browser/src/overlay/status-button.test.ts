@@ -44,6 +44,19 @@ function ringArc(orb: HTMLElement): SVGGeometryElement {
 }
 
 describe('renderStatusButton (W2 score orb — hover panel retired in W2b)', () => {
+    it.each([
+        [0, 0, '0 issues · 0 available fixes', 'No grammar issues'],
+        [1, 0, '1 issue · 0 available fixes', '1 grammar issue'],
+        [1, 1, '1 issue · 1 available fix', '1 grammar issue'],
+        [3, 2, '3 issues · 2 available fixes', '3 grammar issues'],
+    ] as const)(
+        'formats the orb title and accessible label (%i issues, %i fixes)', (count, fixCount, title, label) => {
+            const root = mkRoot()
+            renderStatusButton(root, mkOptions({ count, fixCount }))
+            expect(root.querySelector('.gf-orb__body')?.getAttribute('title')).toBe(title)
+            expect(root.querySelector('.gf-orb__body')?.getAttribute('aria-label')).toBe(label)
+        },
+    )
     it('renders a .gf-orb root (the W2 redesign — no more .gf-pill)', () => {
         const root = mkRoot()
         renderStatusButton(root, mkOptions({ count: 2 }))

@@ -329,6 +329,7 @@ function escapeText(text: string): string {
 
 function renderInnerHTML(label: string, badge: string, opts: PopoverOptions): string {
     const advisory = opts.applyable === false
+    const previewAdvisory = advisory && opts.preview
     const extras = advisory ? opts.replacements : opts.replacements.slice(1)
     const hasExtras = extras.length > 0
     const showDict = opts.category === 'spelling' && typeof opts.onAddToDictionary === 'function'
@@ -371,7 +372,7 @@ function renderInnerHTML(label: string, badge: string, opts: PopoverOptions): st
                     ${extras
                         .map(
                             (alt, i) =>
-                                `<button class="gf-chip-alt" data-action="apply-alt" data-index="${i + (advisory ? 0 : 1)}" type="button">${escapeText(alt)}</button>`,
+                                `<button class="gf-chip-alt" data-action="apply-alt" data-index="${i + (advisory ? 0 : 1)}" type="button"${previewAdvisory ? ' disabled' : ''}>${escapeText(alt)}</button>`,
                         )
                         .join('')}
                 </div>`
@@ -418,6 +419,7 @@ function bindActions(panel: HTMLElement, opts: PopoverOptions, dismiss: () => vo
             return
         }
         if (action === 'apply-alt') {
+            if (opts.applyable === false && opts.preview) return
             const idx = Number.parseInt(btn.dataset.index ?? '', 10)
             if (Number.isInteger(idx) && idx >= 0 && idx < opts.replacements.length) {
                 dismiss()

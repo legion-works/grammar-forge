@@ -405,6 +405,16 @@ describe('showPopover (W1-3: correction card)', () => {
         expect(opts.onApply).not.toHaveBeenCalled()
     })
 
+    it.each([false, true])('keeps the fast-frame alternative action unchanged unless it is advisory (%s)', (advisory) => {
+        const opts = mkOptions({ preview: true, applyable: advisory ? false : undefined, replacements: ['one', 'two'] })
+        showPopover(root, opts)
+        const button = root.querySelector<HTMLButtonElement>('[data-action="apply-alt"][data-index="1"]')!
+        expect(button).not.toBeNull()
+        button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+        expect(opts.onApply).toHaveBeenCalledTimes(advisory ? 0 : 1)
+        expect(button.disabled).toBe(advisory)
+    })
+
     it('keyboard: Enter accepts the primary replacement', () => {
         const opts = mkOptions()
         showPopover(root, opts)

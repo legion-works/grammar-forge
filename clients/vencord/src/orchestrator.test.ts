@@ -1717,10 +1717,11 @@ describe('Feature 2: split rephrase/synonyms control (vencord parity)', () => {
         expect(bottom - Number.parseFloat(card?.style.bottom ?? '')).toBe(composerTop - 56 - 8)
     })
 
-    it.each([true, false])('requires an explicit candidate (available: %s)', async (hasCandidates) => {
+    it.each([[true, 'direct'], [false, 'direct'], [true, 'retained'], [true, 'removed']] as const)('requires an explicit candidate (available: %s, final: %s)', async (hasCandidates, final) => {
+        const streamed = final !== 'direct'
         signalMock.mockClear()
         const text = 'wrod is fine'
-        correctStreamMock.mockResolvedValueOnce({
+        const result: CorrectResponse = {
             original: text,
             suggestions: [{
                 id: 42, span: { start: 0, end: 4 }, replacement: hasCandidates ? 'wood' : '',
@@ -1728,6 +1729,16 @@ describe('Feature 2: split rephrase/synonyms control (vencord parity)', () => {
                 applyable: false, model: 'harper', category: 'spelling',
             }],
             score: 90,
+        }
+        let finish = () => {}
+        correctStreamMock.mockImplementationOnce(async (_request, onFast) => {
+            if (!streamed) return result
+            onFast({ ...result, suggestions: result.suggestions.map((item) => ({ ...item, id: undefined })) })
+            return new Promise((resolve) => {
+                finish = () => resolve(final === 'removed'
+                    ? { ...result, suggestions: [{ ...result.suggestions[0]!, applyable: undefined }] }
+                    : result)
+            })
         })
         api = startOrchestrator(() => ({ ...cfg, advisorySuggestions: true }), () => {})
         const composer = await mountComposer(text)
@@ -1749,13 +1760,23 @@ describe('Feature 2: split rephrase/synonyms control (vencord parity)', () => {
         composer.dispatchEvent(shortcut)
         expect(shortcut.defaultPrevented).toBe(false)
         expect(composer.textContent).toBe(text)
-        composer.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: highlight.x + 1, clientY: highlight.y + 1 }))
+        const openCard = () => composer.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: highlight.x + 1, clientY: highlight.y + 1 }))
+        const candidateSelector = '.gf-card [data-action="apply-alt"][data-index="1"]'
+        openCard()
+        const previewCandidate = streamed ? root?.querySelector<HTMLButtonElement>(candidateSelector) : null
+        previewCandidate?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+        if (streamed) await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+        expect([composer.textContent, signalMock.mock.calls.length, previewCandidate?.disabled]).toEqual([text, 0, streamed ? true : undefined])
+        finish()
+        await vi.waitFor(() => expect(api?.getSummary().phase).toBe('done'))
+        expect(root?.querySelector('.gf-card') !== null).toBe(final !== 'removed')
+        if (final === 'removed') return
         expect(root?.querySelector('.gf-card [data-action="apply"]')).toBeNull()
         const card = root?.querySelector('.gf-card')
         card?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
         expect(composer.textContent).toBe(text)
         expect(card?.querySelectorAll('[data-action="apply-alt"]')).toHaveLength(hasCandidates ? 2 : 0)
-        const candidate = root?.querySelector<HTMLButtonElement>('.gf-card [data-action="apply-alt"][data-index="1"]')
+        const candidate = root?.querySelector<HTMLButtonElement>(candidateSelector)
         expect(candidate?.textContent).toBe(hasCandidates ? 'word' : undefined)
         const action = hasCandidates ? candidate : card?.querySelector<HTMLButtonElement>('[data-action="dismiss"]')
         expect(action).not.toBeNull()

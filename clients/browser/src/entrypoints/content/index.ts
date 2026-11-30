@@ -25,6 +25,7 @@ import { requestMainWorldApply } from '@/input/main-world-apply'
 import { appendInverseEdit, planUndo, type InverseEdit } from '@/lib/undo'
 import {
     buildRenderableItems,
+    findFinalAdvisory,
     isSpanStillValid,
     tallyByCategory,
     isAdvisory,
@@ -861,6 +862,8 @@ function wireRuntime(
             const renderStage = (res: CorrectResponse, preview: boolean): void => {
                 if (!ctx.isValid) return
                 if (seq !== state.checkSeq) return
+                const card = openPopovers.get(el)
+                const pending = !preview && card?.handle.isOpen() ? card.previewAdvisory : undefined
                 const { items } = buildRenderableItems(text, res, {}, { preview })
                 state.items = items
                 // W3-1: the streaming phase drives the orb's pip
@@ -871,6 +874,11 @@ function wireRuntime(
                 state.phase = preview ? 'fast' : 'done'
                 renderField(el, overlay.root, state)
                 updateFocusedCounts(runtime, el)
+                if (pending) {
+                    closePopoverFor(el)
+                    const item = pending.seq === seq ? findFinalAdvisory(items, pending.item) : undefined
+                    if (item) openPopoverFor(el, item, pending.anchorRect)
+                }
             }
             try {
                 const final = await runtime.client.correctStream(
@@ -1384,7 +1392,7 @@ function wireRuntime(
             lastMove = now
             // If a popover is open for this field, the chip must not reopen —
             // the popover is the single actionable surface while active.
-            if (openPopovers.get(el)?.isOpen()) return
+            if (openPopovers.get(el)?.handle.isOpen()) return
             if (!hit) {
                 if (runtime.hoverItem) scheduleTooltipHide()
                 return
@@ -1405,7 +1413,7 @@ function wireRuntime(
                 diffOriginal: hoveredItem.diffOriginal,
                 diffCorrected: hoveredItem.diffCorrected,
                 diffIsDeletion: hoveredItem.diffIsDeletion,
-                advisory: hoveredItem.applyable === false,
+                advisory: isAdvisory(hoveredItem),
                 // Quick-accept: apply the primary replacement directly from
                 // the hover pill (DC: .gf-pillok ✓ button). Hides the tooltip,
                 // applies the fix, shows the Undo toast. Only provided when
@@ -1903,13 +1911,14 @@ function wireRuntime(
 
     // The currently-open popover per field. Tracked on the FieldState's
     // registered handles so `closePopoverFor` (and the eventual `detach`)
-    // can find it without a separate registry. (We also mirror it on
-    // `runtime.active.el` for the accept hotkey.)
-    const openPopovers = new WeakMap<HTMLElement, PopoverHandle>()
+    // can find it without a separate registry.
+    const openPopovers = new WeakMap<HTMLElement, {
+        handle: PopoverHandle
+        previewAdvisory?: { item: RenderableItem; anchorRect: DOMRect; seq: number }
+    }>()
 
     function closePopoverFor(el: HTMLElement): void {
-        const handle = openPopovers.get(el)
-        handle?.hide()
+        openPopovers.get(el)?.handle.hide()
         openPopovers.delete(el)
         if (runtime.active?.el === el) runtime.active = null
         if (runtime.activePopoverField === el) runtime.activePopoverField = null
@@ -1965,7 +1974,7 @@ function wireRuntime(
                 closePopoverFor(el)
                 void applyEdit(el, { start: item.cuStart, end: item.cuEnd }, replacement).then(
                     () => {
-                        if (item.applyable === false && getText(el) !== live.slice(0, item.cuStart) + replacement + live.slice(item.cuEnd)) {
+                        if (isAdvisory(item) && getText(el) !== live.slice(0, item.cuStart) + replacement + live.slice(item.cuEnd)) {
                             void rerunFor(el)(getText(el))
                             return
                         }
@@ -1981,7 +1990,7 @@ function wireRuntime(
                         void signalQueue.enqueue({
                             id: item.id,
                             action: 'accepted',
-                            replacement: item.applyable === false ? replacement : undefined,
+                            replacement: isAdvisory(item) ? replacement : undefined,
                             category: item.category,
                             source: 'browser',
                         })
@@ -2041,7 +2050,10 @@ function wireRuntime(
             // orchestrator — the button is wired to onDismiss).
             onIgnore: () => {},
         })
-        openPopovers.set(el, handle)
+        openPopovers.set(el, {
+            handle,
+            previewAdvisory: item.preview && isAdvisory(item) ? { item, anchorRect, seq: state.checkSeq } : undefined,
+        })
         runtime.active = { el, item, replacementIndex: 0 }
         runtime.activePopoverField = el
     }
@@ -2636,7 +2648,7 @@ function wireRuntime(
                 },
                 popoverHide: () => {
                     const h = openPopovers.get(el)
-                    h?.hide()
+                    h?.handle.hide()
                     openPopovers.delete(el)
                 },
                 // W3-3 follow-up: scan-line destroyer so the attachment
@@ -2720,7 +2732,7 @@ function wireRuntime(
                         cuStart: it.hlStart,
                         cuEnd: it.hlEnd,
                         category: it.category,
-                        advisory: it.applyable === false,
+                        advisory: isAdvisory(it),
                     })),
                 )
                 debugLog('highlight', 'native setFieldHighlights', { count: state.items.length })
@@ -2731,7 +2743,7 @@ function wireRuntime(
                 for (let i = 0; i < state.items.length; i++) {
                     const item = state.items[i]!
                     for (const rect of allRects[i] ?? []) {
-                        specs.push({ rect, category: item.category, itemIndex: i, advisory: item.applyable === false })
+                        specs.push({ rect, category: item.category, itemIndex: i, advisory: isAdvisory(item) })
                     }
                 }
                 if (!state.highlightLayer) state.highlightLayer = createHighlightLayer(root)
@@ -2766,7 +2778,7 @@ function wireRuntime(
             statusDestroy: () => statusHandle.destroy(),
             popoverHide: () => {
                 const h = openPopovers.get(el)
-                h?.hide()
+                h?.handle.hide()
                 openPopovers.delete(el)
             },
             // W3-3 follow-up: scan-line destroyer so the attachment tears

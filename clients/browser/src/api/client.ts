@@ -246,7 +246,7 @@ export class BridgeClient {
         return this.post<CorrectResponse>('/correct', req, this.timeoutMs, signal)
     }
 
-    // The bridge needs a correction-log row ID to record a signal.
+    // The bridge needs an edit ID to record a signal.
     async signal(events: SignalEvent[]): Promise<unknown> {
         const attributable = events.filter(
             (e): e is SignalEvent & { id: number } => typeof e.id === 'number' && e.id > 0,

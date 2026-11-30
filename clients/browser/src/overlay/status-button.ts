@@ -12,6 +12,7 @@
 // Anchored to the bottom-right corner of the field; positioned from its
 // measured size after mount so a wide label never overflows the field edge.
 import type { Band, Category, Phase } from '@/api/types'
+import { formatIssueCounts } from '@/lib/issue-counts'
 import { orbState } from '@/lib/view-model'
 
 const ORB_SIZE = 44
@@ -213,9 +214,9 @@ export function renderStatusButton(
         })
         body.setAttribute(
             'aria-label',
-            current.count === 0 ? 'No grammar issues' : `${current.count} grammar issues`,
+            current.count === 0 ? 'No grammar issues' : formatIssueCounts(current.count, undefined, 'grammar issue'),
         )
-        body.title = current.fixCount === undefined ? '' : `${current.count} issues · ${current.fixCount} available fixes`
+        body.title = current.fixCount === undefined ? '' : formatIssueCounts(current.count, current.fixCount)
         body.innerHTML = buildCenterHTML(s)
         // Ring color + dashoffset — arcOffset(0) = 153.9 (no ring), arcOffset(100) = 0 (full).
         arc.setAttribute('stroke', s.ringColor)

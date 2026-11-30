@@ -154,6 +154,33 @@ describe('getNativeHighlighter (with stub)', () => {
         expect(reg.has('gf-spelling-strong')).toBe(false)
     })
 
+    it('keeps normal spelling and advisory ranges separate across focus and partial updates', () => {
+        const el = field()
+        const highlighter = getNativeHighlighter()
+        const reg = (CSS as unknown as { highlights: Map<string, Highlight> }).highlights
+        const advisory = { cuStart: 4, cuEnd: 7, category: 'spelling', advisory: true } as const
+        highlighter.setFieldHighlights(el, [{ cuStart: 0, cuEnd: 3, category: 'spelling' }, advisory])
+        expect(rangeCount(reg.get('gf-spelling')!)).toBe(1)
+        expect(rangeCount(reg.get('gf-advisory')!)).toBe(1)
+
+        highlighter.setFocusedField(el)
+        expect(reg.has('gf-spelling')).toBe(false)
+        expect(reg.has('gf-advisory')).toBe(false)
+        const spelling = reg.get('gf-spelling-strong')!
+        const before = reg.get('gf-advisory-strong')!
+        expect(rangeCount(spelling)).toBe(1)
+        expect(rangeCount(before)).toBe(1)
+
+        highlighter.updateItem(el, 1, { ...advisory, cuEnd: 6 })
+        expect(reg.get('gf-spelling-strong')).toBe(spelling)
+        expect(reg.get('gf-advisory-strong')).not.toBe(before)
+        expect(rangeCount(reg.get('gf-advisory-strong')!)).toBe(1)
+
+        highlighter.clearItem(el, 1)
+        expect(reg.get('gf-spelling-strong')).toBe(spelling)
+        expect(reg.has('gf-advisory-strong')).toBe(false)
+    })
+
     it('setHoverItem puts a single range into gf-hover', () => {
         const el = field()
         const h = getNativeHighlighter()

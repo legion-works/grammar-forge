@@ -168,17 +168,24 @@ describe('browser content script bulk accept', () => {
         expect(body).toBe('{"text":"I cant gooo today.","picky":false,"source":"browser","advisory":true}')
     })
 
-    it.each([true, false])('requires an explicit candidate (available: %s)', async (hasCandidates) => {
+    it.each([[true, 'direct'], [false, 'direct'], [true, 'retained'], [true, 'removed']] as const)('requires an explicit candidate (available: %s, final: %s)', async (hasCandidates, final) => {
+        const streamed = final !== 'direct'
         await setSettings({ advisorySuggestions: true })
         vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 150, 20))
         const signal = vi.spyOn(BridgeClient.prototype, 'signal').mockResolvedValue(undefined)
         const suggestions = [{ ...replacements[0]!, id: 42, applyable: false,
             replacement: hasCandidates ? 'cannot' : '', replacements: hasCandidates ? ['cannot', "can't"] : [] }]
-        vi.spyOn(BridgeClient.prototype, 'correctStream').mockImplementation(async ({ text }) => ({
-            original: text,
-            suggestions: text === original ? suggestions : [],
-            score: 90,
-        }))
+        let finish = () => {}
+        vi.spyOn(BridgeClient.prototype, 'correctStream').mockImplementation(async ({ text }, onFast) => {
+            const result = { original: text, suggestions: text === original ? suggestions : [], score: 90 }
+            if (!streamed || text !== original) return result
+            onFast({ ...result, suggestions: suggestions.map((item) => ({ ...item, id: undefined })) })
+            return new Promise((resolve) => {
+                finish = () => resolve(final === 'removed'
+                    ? { ...result, suggestions: [{ ...suggestions[0]!, applyable: undefined }] }
+                    : result)
+            })
+        })
         contentScript.main(context)
         await vi.waitFor(() => expect(field.getAttribute('spellcheck')).toBe('false'))
         field.value = original
@@ -193,13 +200,25 @@ describe('browser content script bulk accept', () => {
         field.dispatchEvent(shortcut)
         expect(shortcut.defaultPrevented).toBe(false)
         expect(field.value).toBe(original)
-        field.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 11, clientY: 11 }))
+        const openCard = () => field.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 11, clientY: 11 }))
+        const candidateSelector = '.gf-card [data-action="apply-alt"][data-index="1"]'
+        openCard()
+        const previewCandidate = streamed ? root.querySelector<HTMLButtonElement>(candidateSelector) : null
+        previewCandidate?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+        if (streamed) await vi.advanceTimersByTimeAsync(1100)
+        expect([field.value, signal.mock.calls.length, previewCandidate?.disabled]).toEqual([original, 0, streamed ? true : undefined])
+        if (streamed) {
+            finish()
+            await vi.advanceTimersByTimeAsync(0)
+        }
+        expect(root.querySelector('.gf-card') !== null).toBe(final !== 'removed')
+        if (final === 'removed') return
         expect(root.querySelector('.gf-card [data-action="apply"]')).toBeNull()
         const card = root.querySelector('.gf-card')!
         card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
         expect(field.value).toBe(original)
         expect(card.querySelectorAll('[data-action="apply-alt"]')).toHaveLength(hasCandidates ? 2 : 0)
-        click(root, hasCandidates ? '.gf-card [data-action="apply-alt"][data-index="1"]' : '.gf-card [data-action="dismiss"]')
+        click(root, hasCandidates ? candidateSelector : '.gf-card [data-action="dismiss"]')
         expect(field.value).toBe(hasCandidates ? "I can't gooo today." : original)
         await vi.runOnlyPendingTimersAsync()
         expect(signal).toHaveBeenCalledExactlyOnceWith([hasCandidates
