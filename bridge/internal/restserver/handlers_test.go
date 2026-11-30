@@ -254,20 +254,27 @@ func TestSignalUsesSelectedNonAdvisoryCandidate(t *testing.T) {
 	require.Equal(t, []correction.EditPair{{Original: "zzzz", Suggestion: "book", Count: 1}}, examples.Accepted)
 }
 
-func TestSignalKeepsExplicitEmptyReplacement(t *testing.T) {
-	db, _, handler := newAdvisorySignalTest(t, correction.Suggestion{
-		Span: correction.Span{Start: 0, End: 4}, Model: correction.ModelHarper, Replacement: "tree",
-	})
-	edits := requestAdvisorySignalTest(t, handler)
-	require.Len(t, edits, 1)
-	require.Nil(t, edits[0].Applyable)
-	body := fmt.Sprintf(`{"id":%d,"signal":"accepted","replacement":""}`, edits[0].ID)
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/signal", strings.NewReader(body)))
-	require.Equal(t, http.StatusNoContent, response.Code)
-	examples, err := db.PersonalizationExamples(t.Context())
-	require.NoError(t, err)
-	require.Equal(t, []correction.EditPair{{Original: "zzzz", Suggestion: "", Count: 1}}, examples.Accepted)
+func TestSignalDistinguishesNullAndEmptyReplacement(t *testing.T) {
+	for _, tc := range []struct{ name, value, learned string }{
+		{"null keeps the default", `null`, "tree"},
+		{"empty records a deletion", `""`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, _, handler := newAdvisorySignalTest(t, correction.Suggestion{
+				Span: correction.Span{Start: 0, End: 4}, Model: correction.ModelHarper, Replacement: "tree",
+			})
+			edits := requestAdvisorySignalTest(t, handler)
+			require.Len(t, edits, 1)
+			require.Nil(t, edits[0].Applyable)
+			body := fmt.Sprintf(`{"id":%d,"signal":"accepted","replacement":%s}`, edits[0].ID, tc.value)
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/signal", strings.NewReader(body)))
+			require.Equal(t, http.StatusNoContent, response.Code)
+			examples, err := db.PersonalizationExamples(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, []correction.EditPair{{Original: "zzzz", Suggestion: tc.learned, Count: 1}}, examples.Accepted)
+		})
+	}
 }
 
 func TestAcceptedNoCandidateAdvisoryIsNotAPersonalizationDeletion(t *testing.T) {
