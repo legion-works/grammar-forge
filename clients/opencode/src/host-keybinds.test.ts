@@ -3,9 +3,9 @@ import { hostKeybinds } from "./host-keybinds.generated";
 import { composerHotkeyDefaults } from "./hotkey-defaults";
 import { resolveOc2Options } from "./oc2-setup";
 
-test.each(["2.3.2", "2.4.2"])("no GrammarForge default collides with OpenCode %s", (version) => {
+test.each([["2.3.2", 172], ["2.4.2", 172], ["2.4.3", 174]])("no GrammarForge default collides with OpenCode %s", (version, count) => {
     const host = hostKeybinds[version];
-    expect(host).toHaveLength(172);
+    expect(host).toHaveLength(count);
     // ctrl+v uses the object binding form and ctrl+x is the leader constant.
     expect(host).toEqual(
         expect.arrayContaining(["ctrl+p", "ctrl+n", "ctrl+g", "ctrl+.", "alt+return", "ctrl+v", "ctrl+x"]),
@@ -17,7 +17,14 @@ test.each(["2.3.2", "2.4.2"])("no GrammarForge default collides with OpenCode %s
     }
 });
 
-test.each(["2.3.2", "2.4.2"])("OpenCode %s conflicts warn and fall back; valid overrides still work", (version) => {
+test("OpenCode 2.4.3 allows all candidate Alt chords", () => {
+    for (const chord of [...Object.values(composerHotkeyDefaults), "alt+m"]) {
+        const field = chord === composerHotkeyDefaults.applyPinnedHotkey ? "applyAllHotkey" : "applyPinnedHotkey";
+        expect(resolveOc2Options({ [field]: chord }, "2.4.3")[field]).toBe(chord);
+    }
+});
+
+test.each(["2.3.2", "2.4.2", "2.4.3"])("OpenCode %s conflicts warn and fall back; valid overrides still work", (version) => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
         const settings = resolveOc2Options({

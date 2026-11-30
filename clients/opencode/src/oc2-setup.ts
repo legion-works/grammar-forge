@@ -35,8 +35,8 @@ export interface Oc2Context {
 
 // Versions with a live test of the composer route. Other versions attach with a
 // warning: the capability probe in composer-adapter.ts refuses a changed API.
-const testedVersions = new Set(["2.3.2", "2.4.2"]);
-const newestTestedVersion = "2.4.2";
+const testedVersions = new Set(["2.3.2", "2.4.2", "2.4.3"]);
+const newestTestedVersion = "2.4.3";
 const defaultBridge = "http://127.0.0.1:8000";
 const hotkeyFields = Object.keys(composerHotkeyDefaults);
 

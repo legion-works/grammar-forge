@@ -99,7 +99,7 @@ describe("OpenCode 2 setup", () => {
         }
     });
 
-    it.each(["2.3.2", "2.4.2"])("allows %s and claims full-width card slots instead of the prompt footer row", (version) => {
+    it.each(["2.3.2", "2.4.2", "2.4.3"])("allows %s and claims full-width card slots instead of the prompt footer row", (version) => {
         const context = host(version);
         expect(setupModule).toHaveProperty("setupOc2");
         const cleanup = setupModule.setupOc2(context);
@@ -124,7 +124,8 @@ describe("OpenCode 2 setup", () => {
     it("checks overrides on an untested version against the newest known host keymap", () => {
         const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
         try {
-            expect(setupModule.resolveOc2Options({ cyclePrevHotkey: "ctrl+p" }, "2.5.0").cyclePrevHotkey).toBe("alt+p");
+            expect(setupModule.resolveOc2Options({ cyclePrevHotkey: "super+f" }, "2.4.2").cyclePrevHotkey).toBe("super+f");
+            expect(setupModule.resolveOc2Options({ cyclePrevHotkey: "super+f" }, "2.5.0").cyclePrevHotkey).toBe("alt+p");
             expect(warn).toHaveBeenCalledTimes(1);
         } finally {
             warn.mockRestore();

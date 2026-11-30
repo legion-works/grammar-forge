@@ -25,7 +25,7 @@ function sourceEntry([version, source]) {
 
 export function generateHostKeybinds(sources) {
     return [
-        "// Generated from the public OpenCode v2.3.2 and v2.4.2 keybind.ts files.",
+        "// Generated from the public OpenCode v2.3.2, v2.4.2, and v2.4.3 keybind.ts files.",
         "// Regenerate: node scripts/generate-host-keybinds.mjs <upstream-repository>",
         "export const hostKeybinds: Readonly<Record<string, readonly string[]>> = {",
         ...sources.map(sourceEntry),
@@ -39,14 +39,14 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     if (!upstream || (mode !== undefined && mode !== "--check")) {
         throw new Error("Usage: node scripts/generate-host-keybinds.mjs <upstream-repository> [--check]");
     }
-    const sources = ["2.3.2", "2.4.2"].map((version) => [version, execFileSync(
+    const sources = ["2.3.2", "2.4.2", "2.4.3"].map((version) => [version, execFileSync(
         "git", ["-C", upstream, "show", `v${version}:packages/tui/src/config/keybind.ts`], { encoding: "utf8" },
     )]);
     const generated = generateHostKeybinds(sources);
     const output = new URL("../src/host-keybinds.generated.ts", import.meta.url);
     if (mode === "--check") {
         if (readFileSync(output, "utf8") !== generated) throw new Error("Host keybind fixture is out of date");
-        console.log("Host keybind fixture matches OpenCode v2.3.2 and v2.4.2");
+        console.log("Host keybind fixture matches OpenCode v2.3.2, v2.4.2, and v2.4.3");
     } else {
         writeFileSync(output, generated);
     }
