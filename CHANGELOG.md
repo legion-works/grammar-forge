@@ -16,6 +16,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.8.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.7.0...grammar-forge-v0.8.0) (2026-11-30)
+
+
+### Features
+
+* **bridge:** add opt-in advisory suggestions ([c4a785a](https://github.com/legion-works/grammar-forge/commit/c4a785a20300dc8b9cc933738ce5243ea9dcd916))
+
+
+### Bug Fixes
+
+* **bridge:** enable Harper question agreement by default ([43ff501](https://github.com/legion-works/grammar-forge/commit/43ff5019b36991aa31a317ce5b161bc5dbc7ba84))
+
 ## [0.7.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.6.0...grammar-forge-v0.7.0) (2026-11-30)
 
 
