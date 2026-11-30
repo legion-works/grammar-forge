@@ -108,6 +108,7 @@ export function pushGhostPayload(payload: GhostPayload | null): void {
     lastPayload = payload;
     // Snapshot before fanout — a setter could synchronously trigger a remount
     // that re-subscribes mid-iteration (see PanelController's setView note).
+    // oxlint-disable-next-line unicorn/no-useless-spread -- A setter can change the Set during iteration.
     for (const set of [...ghostSubscribers]) {
         set(payload);
     }

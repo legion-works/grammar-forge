@@ -162,6 +162,7 @@ export function createDetailsPanelController(): PanelController {
             // live `for…of` over a Set visits elements added during iteration,
             // so without the snapshot a single setView can spin unbounded
             // (slot-fn ↔ panel-remount storm → synchronous freeze).
+            // oxlint-disable-next-line unicorn/no-useless-spread -- A view callback can change the Set during iteration.
             for (const cb of [...subscribers]) {
                 cb(next);
             }
@@ -185,6 +186,7 @@ export function createDetailsPanelController(): PanelController {
             // where this actually bit: pushStatusLine → setStatusText fans out
             // to a subscriber that re-mounts PanelComponent → subscribeStatus
             // re-adds to this Set mid-iteration → unbounded slot re-render.
+            // oxlint-disable-next-line unicorn/no-useless-spread -- A status callback can change the Set during iteration.
             for (const cb of [...statusSubscribers]) {
                 cb(text);
             }
