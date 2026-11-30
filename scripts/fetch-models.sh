@@ -87,6 +87,23 @@ fetch_gector() {
   fi
 }
 
+verify_gector_ci() (
+  cd "$GECTOR_DIR" && sha256sum --strict -c "$ROOT/scripts/gector-ci.sha256"
+)
+
+fetch_gector_ci() {
+  local GECTOR_DIR="$ROOT/.cache/grammarforge/gector"
+  if [[ -e $GECTOR_DIR || -L $GECTOR_DIR ]]; then
+    if verify_gector_ci; then
+      return
+    fi
+    echo "GECToR cache did not pass verification; fetching fresh files" >&2
+    rm -rf -- "$GECTOR_DIR"
+  fi
+  fetch_gector
+  verify_gector_ci
+}
+
 fetch_ort_native() {
   local release="https://github.com/knights-analytics/hugot/releases/download/$HUGOT_VER"
   local ort="$NATIVE_DIR/libonnxruntime.so" tokenizers="$NATIVE_DIR/libtokenizers.a"
@@ -116,10 +133,11 @@ fetch_ort_native() {
 
 case "${1:-}" in
   --gector-only) fetch_gector; exit ;;
+  --gector-ci) fetch_gector_ci; exit ;;
   --gector-revision) printf '%s\n' "$GECTOR_REVISION"; exit ;;
   --ort-native-only) fetch_ort_native fresh; exit ;;
   '') ;;
-  *) echo "Usage: $0 [--gector-only|--gector-revision|--ort-native-only]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [--gector-only|--gector-ci|--gector-revision|--ort-native-only]" >&2; exit 2 ;;
 esac
 
 mkdir -p "$LLM_DIR" "$NATIVE_DIR" "$GECTOR_DIR" "$MINILM_DIR"

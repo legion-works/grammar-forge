@@ -77,3 +77,14 @@ def test_required_native_job_runs_ort_tests(jobs):
         and not step.get("continue-on-error")
         for step in native["steps"]
     ), "the required cgo job must run both ORT test packages"
+
+
+def test_ort_test_step_uses_workspace_runtime(jobs):
+    native = jobs["harper-cgo"]
+    step = next(
+        step for step in native["steps"] if step.get("name") == "Test ORT packages"
+    )
+    runtime_dir = "${{ github.workspace }}/bridge/native"
+    assert step["env"].get("GF_ORT_LIB_DIR") == runtime_dir
+    assert step["env"].get("LD_LIBRARY_PATH") == runtime_dir
+    assert step["env"].get("CI", native["env"].get("CI")) == "true"

@@ -1,3 +1,4 @@
+# The config.json digest is for the merged file that merge_gector_config writes.
 1385a1db892a5ee16a79af42860e4eb10cd81c278b595f26edf7606005971054  config.json
 62e3e38bf621ad08798c5ee6f6e572644114165f7d3f4340e3a68945276ad4f1  id2label.json
 1ce1664773c50f3e0cc8842619a93edc4624525b728b188a9e0be33b7726adc5  merges.txt

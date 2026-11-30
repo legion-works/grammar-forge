@@ -150,21 +150,24 @@ jobs:
           printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         with:
-          path: bridge/models/gector
+          path: .cache/grammarforge/gector
           key: gector-int8-${{ steps.gector.outputs.revision }}-${{ hashFiles('scripts/fetch-models.sh', 'scripts/gector-ci.sha256') }}
       - name: Fetch and verify ORT assets
         working-directory: .
         run: |
           bash scripts/fetch-models.sh --ort-native-only
-          bash scripts/fetch-models.sh --gector-only
-          (cd bridge/models/gector && sha256sum -c ../../../scripts/gector-ci.sha256)
+          bash scripts/fetch-models.sh --gector-ci
       - name: Vet ORT packages
         env:
           CGO_LDFLAGS: -L${{ github.workspace }}/bridge/native
         run: go vet -tags ORT ./internal/gector/... ./cmd/grammarforge/...
       - name: Test ORT packages
         env:
+          CI: "true"
           CGO_LDFLAGS: -L${{ github.workspace }}/bridge/native
+          GF_GECTOR_MODEL_DIR: ${{ github.workspace }}/.cache/grammarforge/gector
+          GF_ORT_LIB_DIR: ${{ github.workspace }}/bridge/native
+          LD_LIBRARY_PATH: ${{ github.workspace }}/bridge/native
         run: go test -race -count=1 -tags ORT ./internal/gector/... ./cmd/grammarforge/...
 
   proto:
