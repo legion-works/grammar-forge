@@ -103,6 +103,23 @@ func TestFastPathChatFiltersOptIn(t *testing.T) {
 	}
 }
 
+func TestFastPathSpellRankingOptIn(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{
+		{"", false},
+		{"false", false},
+		{"true", true},
+	} {
+		cfg := Load(func(key string) (string, bool) {
+			return tc.value, key == "GF_FASTPATH_SPELL_RANKING" && tc.value != ""
+		})
+		require.Equal(t, tc.want, cfg.FastPathSpellRanking)
+	}
+}
+
 func TestLoad_LLMDefaultsAreLlamaCppGemma(t *testing.T) {
 	cfg := Load(func(string) (string, bool) { return "", false })
 	require.Equal(t, "http://llamacpp:8000/v1", cfg.LLMBaseURL)

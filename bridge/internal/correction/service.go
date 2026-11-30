@@ -173,6 +173,7 @@ type Service struct {
 	capitalizationFix    bool
 	chatFilters          bool
 	pairedCapitalization *pairedCapitalizationConfig
+	fastPathSpellRanking bool
 	// sf collapses concurrent identical-key correctOnce calls onto ONE
 	// execution (singleflight escalation quick-win). Debounce races (a
 	// client re-sending the same keystroke-triggered check before the first
@@ -1254,20 +1255,24 @@ func (s *Service) runFast(ctx context.Context, req Request) correctionCandidates
 	if len(s.fast) == 0 {
 		return correctionCandidates{}
 	}
-	repair := func(_ Corrector, sugs []Suggestion) []Suggestion {
+	var gectorCompleted *atomic.Bool
+	if s.fastPathSpellRanking {
+		gectorCompleted = new(atomic.Bool)
+	}
+	repair := func(corrector Corrector, sugs []Suggestion) []Suggestion {
 		// Repair Harper's irregular-plural possessive misfires before merging.
 		// Applied per-corrector so the fix fires on Harper's slice before
 		// GECToR suggestions are appended (safe: GECToR never emits
 		// CategorySpelling, so the filter is a no-op for GECToR output).
 		sugs = repairIrregularPluralPossessive(s.irregularPluralFix, sugs)
-		if s.capitalizationFix && s.pairedCapitalization != nil {
-			return sugs
+		if !s.capitalizationFix || s.pairedCapitalization == nil {
+			// Leave paired capitalization candidates for the collection step.
+			sugs = dropMidSentenceCapitalization(s.capitalizationFix, req.Text, sugs)
 		}
-		// Drop Harper's mid-sentence capitalization misfires (e.g. on→On,
-		// he→He after a comma). Proper nouns (taipei→Taipei), "i"→"I", and
-		// true sentence-start capitalizations are always preserved. Applied
-		// per-corrector for the same reason as repairIrregularPluralPossessive.
-		sugs = dropMidSentenceCapitalization(s.capitalizationFix, req.Text, sugs)
+		// A failed GECToR run gives no evidence that a word was left unchanged.
+		if gectorCompleted != nil && corrector.Name() == ModelGECToR {
+			gectorCompleted.Store(true)
+		}
 		return sugs
 	}
 	results, done := s.runFastConcurrent(ctx, req, repair)
@@ -1280,6 +1285,9 @@ func (s *Service) runFast(ctx context.Context, req Request) correctionCandidates
 			suggestions = dropMidSentenceCapitalization(true, req.Text, suggestions)
 		}
 		raw = append(raw, suggestions...)
+	}
+	if gectorCompleted != nil && gectorCompleted.Load() {
+		raw = filterAmbiguousHarperSpelling(req.Text, raw)
 	}
 	result := correctionCandidates{suggestions: mergeSuggestions(raw), capitalizations: capitalizations}
 	if s.chatFilters {
@@ -1379,13 +1387,22 @@ func (s *Service) runFastIncremental(ctx context.Context, req Request, onFast fu
 	// background. This preserves BOTH the deterministic "Harper preview,
 	// then Harper+GECToR combined" frame sequence AND the latency win (the
 	// two correctors' inference overlaps instead of running back-to-back).
-	repair := func(_ Corrector, sugs []Suggestion) []Suggestion {
+	var gectorCompleted *atomic.Bool
+	if s.fastPathSpellRanking {
+		gectorCompleted = new(atomic.Bool)
+	}
+	repair := func(corrector Corrector, sugs []Suggestion) []Suggestion {
 		// Mirror runFast: repair irregular-plural possessive misfires before
 		// accumulating so the streaming first frame is also correct.
-		return repairIrregularPluralPossessive(s.irregularPluralFix, sugs)
+		sugs = repairIrregularPluralPossessive(s.irregularPluralFix, sugs)
+		if gectorCompleted != nil && corrector.Name() == ModelGECToR {
+			gectorCompleted.Store(true)
+		}
+		return sugs
 	}
 	results, done := s.runFastConcurrent(ctx, req, repair)
 	var accumulated []Suggestion
+	var gectorAvailable bool
 	var chat *fastPathChatContext
 	if s.chatFilters {
 		chat = newFastPathChatContext(req.Text)
@@ -1397,11 +1414,23 @@ func (s *Service) runFastIncremental(ctx context.Context, req Request, onFast fu
 			// Keep these edits out of the preview because the LLM can replace them.
 			suggestions = dropMidSentenceCapitalization(true, req.Text, suggestions)
 		}
-		if chat != nil {
+		if chat != nil && !s.fastPathSpellRanking {
 			suggestions = chat.filter(suggestions)
 		}
 		accumulated = append(accumulated, suggestions...)
-		preview := mergeSuggestions(accumulated)
+		candidates := accumulated
+		if gectorCompleted != nil {
+			if s.fast[i].Name() == ModelGECToR {
+				gectorAvailable = gectorCompleted.Load()
+			}
+			if gectorAvailable {
+				candidates = filterAmbiguousHarperSpelling(req.Text, candidates)
+			}
+			if chat != nil {
+				candidates = chat.filter(candidates)
+			}
+		}
+		preview := mergeSuggestions(candidates)
 		if s.allowlist != nil && len(preview) > 0 {
 			preview = s.dropAllowlisted(req.Text, preview)
 		}

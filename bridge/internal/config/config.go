@@ -225,6 +225,7 @@ type Config struct {
 	FastPathChatFilters                       bool
 	FastPathPairedCapitalization              bool
 	FastPathPairedCapitalizationMinConfidence float64
+	FastPathSpellRanking                      bool
 
 	// Phase-2 P4 prompt-cache personalisation. On by default. The cache is
 	// TTL-bounded (no background goroutine) and the snapshot is read
@@ -501,6 +502,7 @@ func Load(getenv Getenv) Config {
 		FastPathChatFilters:                       getBool("GF_FASTPATH_CHAT_FILTERS", false),
 		FastPathPairedCapitalization:              getBool("GF_FASTPATH_PAIRED_CAPITALIZATION", false),
 		FastPathPairedCapitalizationMinConfidence: validatePairedCapitalizationConfidence(getFloat("GF_FASTPATH_PAIRED_CAPITALIZATION_MIN_CONFIDENCE", pairedCapitalizationDefaultConfidence)),
+		FastPathSpellRanking:                      getBool("GF_FASTPATH_SPELL_RANKING", false),
 		FastHintsEnabled:                          getBool("GF_FAST_HINTS", false),
 		LLMSentenceContext:                        getBool("GF_LLM_SENTENCE_CONTEXT", false),
 

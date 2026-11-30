@@ -212,6 +212,7 @@ func main() {
 	svc.SetCapitalizationFix(cfg.CapitalizationFixEnabled)
 	svc.SetFastPathChatFilters(cfg.FastPathChatFilters)
 	svc.SetFastPathPairedCapitalization(cfg.FastPathPairedCapitalization, cfg.FastPathPairedCapitalizationMinConfidence)
+	svc.SetFastPathSpellRanking(cfg.FastPathSpellRanking)
 	// Merge-not-replace escalation composition (experimental spike; default
 	// "" keeps the measured replace semantics). See correction.MergeFastEdits*.
 	if cfg.MergeFastEditsMode != "" {
