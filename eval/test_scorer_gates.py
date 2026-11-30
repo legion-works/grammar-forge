@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import runpy
 import subprocess
 import sys
 import urllib.request
@@ -14,6 +15,7 @@ import calibration_eval
 import clean_eval
 import conll14_eval
 import jfleg_eval
+import run_eval
 import typo_eval
 from lib_summary import build_summary
 
@@ -65,6 +67,77 @@ def _prepare_scorer(scorer, tmp_path, monkeypatch, second_sentence):
             monkeypatch.setattr(scorer, "ERRANT_COMPARE", tool)
             sys.argv.append("--legacy-gold")
         tool.chmod(0o755)
+
+
+@pytest.mark.parametrize("mode", ["off", "on"])
+@pytest.mark.parametrize(
+    "scorer, expected",
+    [
+        (conll14_eval, rb'{"text": "Caf\u00e9.", "source": "conll14"}'),
+        (bea19_eval, rb'{"text": "Caf\u00e9.", "source": "bea19"}'),
+        (typo_eval, rb'{"text": "Caf\u00e9.", "source": "languagetool"}'),
+        (run_eval, rb'{"text": "Caf\u00e9.", "source": "eval"}'),
+    ],
+    ids=["conll14", "bea19", "typo", "run_eval"],
+)
+def test_scorer_request_body_bytes(
+    scorer, expected, mode, tmp_path, monkeypatch, fake_bridge
+):
+    flags = ["--advisory"] if mode == "on" else []
+    if scorer in (conll14_eval, bea19_eval):
+        _prepare_scorer(scorer, tmp_path, monkeypatch, "Café.")
+        scorer.GOLD.write_text("S Café .\n\n", encoding="utf-8")
+        monkeypatch.setattr(
+            scorer,
+            "report_spelling_detection",
+            lambda *_: {"underlined": 0, "total": 0},
+        )
+        sys.argv.extend(flags)
+        assert scorer.main() == 0
+    else:
+        inputs = tmp_path / "inputs.jsonl"
+        if scorer is typo_eval:
+            row = {"typo_text": "Café.", "changed_word": "Cafés", "offset": [0, 4]}
+        else:
+            row = {"id": "1", "cat": "clean", "input": "Café.", "golden": "Café."}
+        inputs.write_text(json.dumps(row) + "\n")
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [scorer.__file__, "http://fixture.invalid", str(inputs), *flags],
+        )
+        if scorer is typo_eval:
+            typo_eval.main()
+        else:
+            with pytest.raises(SystemExit) as exit_info:
+                runpy.run_path(scorer.__file__, run_name="__main__")
+            assert exit_info.value.code == 0
+
+    if mode == "on":
+        expected = expected[:-1] + b', "advisory": true}'
+    assert fake_bridge == [expected]
+
+
+def test_conll_request_text_matches_spelling_detection_gold_source(
+    tmp_path, monkeypatch, fake_bridge
+):
+    _prepare_scorer(conll14_eval, tmp_path, monkeypatch, "Café has n't openned .")
+    conll14_eval.GOLD.write_text(
+        "S Café has n't openned .\nA 3 4|||Mec|||opened|||REQUIRED|||-NONE-|||0\n\n",
+        encoding="utf-8",
+    )
+    sys.argv.append("--spelling-detection")
+    gold_pairs = []
+
+    def capture_gold_pairs(pairs, suggestions_by_sentence):
+        gold_pairs.extend(pairs)
+        return {"underlined": 0, "total": 1}
+
+    monkeypatch.setattr(conll14_eval, "report_spelling_detection", capture_gold_pairs)
+    assert conll14_eval.main() == 0
+    [request] = fake_bridge
+    assert json.loads(request)["text"] == "Café hasn't openned."
+    assert gold_pairs == [(json.loads(request)["text"], "Café hasn't opened.")]
 
 
 @pytest.mark.parametrize("scorer", [conll14_eval, bea19_eval, jfleg_eval])
