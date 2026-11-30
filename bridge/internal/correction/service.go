@@ -1255,6 +1255,7 @@ func (s *Service) runFast(ctx context.Context, req Request) correctionCandidates
 	if len(s.fast) == 0 {
 		return correctionCandidates{}
 	}
+	// With a nil pointer, the flag-off path does not use atomic access.
 	var gectorCompleted *atomic.Bool
 	if s.fastPathSpellRanking {
 		gectorCompleted = new(atomic.Bool)
@@ -1387,6 +1388,7 @@ func (s *Service) runFastIncremental(ctx context.Context, req Request, onFast fu
 	// background. This preserves BOTH the deterministic "Harper preview,
 	// then Harper+GECToR combined" frame sequence AND the latency win (the
 	// two correctors' inference overlaps instead of running back-to-back).
+	// As in runFast, the flag-off path does not use atomic access.
 	var gectorCompleted *atomic.Bool
 	if s.fastPathSpellRanking {
 		gectorCompleted = new(atomic.Bool)
@@ -1420,6 +1422,8 @@ func (s *Service) runFastIncremental(ctx context.Context, req Request, onFast fu
 		accumulated = append(accumulated, suggestions...)
 		candidates := accumulated
 		if gectorCompleted != nil {
+			// Use only the engines in this frame. The Harper-only frame can
+			// show a spelling edit that the GECToR frame drops.
 			if s.fast[i].Name() == ModelGECToR {
 				gectorAvailable = gectorCompleted.Load()
 			}

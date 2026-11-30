@@ -148,6 +148,7 @@ grammar-forge/
 - `bridge/internal/correction/capitalization.go`: Removes incorrect mid-sentence capitalizations (`GF_CAPITALIZATION_FIX`).
 - `bridge/internal/correction/chat_filters.go`: Removes selected chat and code edits before overlap resolution (`GF_FASTPATH_CHAT_FILTERS`).
 - `bridge/internal/correction/paired_capitalization.go`: Pairs an eligible GECToR capitalization with a punctuation edit in the response (`GF_FASTPATH_PAIRED_CAPITALIZATION`).
+- `bridge/internal/correction/spelling_ranking.go`: Drops some ambiguous Harper spelling suggestions before the merge (`GF_FASTPATH_SPELL_RANKING`).
 - `bridge/internal/correction/dialect_lexicon.go`: Embedded VarCon-derived British lexicon (`dialect_lexicon_british.txt`, 12,888 pairs, lazily parsed via `sync.Once`); constructor is `BritishLexicon() map[string]string`.
 - `bridge/internal/correction/dialect_repair.go`: `NewDialectSpellingRepair(lexicon)` — appendable `OverEditRule` reverting LLM Americanization of British input (`GF_DIALECT_SPELLING_GUARD`, British-only).
 - `bridge/internal/correction/calibration.go`: `ConfidenceCalibrator` caches Laplace-smoothed acceptance rates. `SetConfidenceCalibrator` and `SetEscalationCalibrator` can use the same instance.

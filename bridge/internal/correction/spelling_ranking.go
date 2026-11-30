@@ -9,6 +9,8 @@ func (s *Service) SetFastPathSpellRanking(enabled bool) {
 	s.fastPathSpellRanking = enabled
 }
 
+// filterAmbiguousHarperSpelling makes a new slice if it drops an edit.
+// It does not change the input, so the next preview can use the full list.
 func filterAmbiguousHarperSpelling(text string, suggestions []Suggestion) []Suggestion {
 	var kept []Suggestion
 	for index, suggestion := range suggestions {
@@ -27,6 +29,10 @@ func filterAmbiguousHarperSpelling(text string, suggestions []Suggestion) []Sugg
 	return kept
 }
 
+// ambiguousHarperSpelling uses equal case-folded distances for the first two
+// different candidates as a sign of ambiguity. A conflicting GECToR edit or
+// a candidate less than two edits away is sufficient to keep the suggestion.
+// The source and all candidates must have 1 to 32 ASCII letters.
 func ambiguousHarperSpelling(text string, suggestion Suggestion, suggestions []Suggestion) bool {
 	const maxCandidates = 5
 	if suggestion.Model != ModelHarper || suggestion.Category != CategorySpelling ||

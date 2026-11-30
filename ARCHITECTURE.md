@@ -197,6 +197,14 @@ Harper alone used 2.195 ms of CPU time for each CoNLL-14 sentence, compared with
 - The two rules count Unicode sentence terminators and ignore closing quotation marks after them.
 - The mid-sentence capitalization repair removes some GECToR capitalizations. With `GF_FASTPATH_PAIRED_CAPITALIZATION`, the bridge saves those at or above the confidence threshold. In `finalize`, the bridge pairs one with a selected punctuation edit that makes a sentence boundary. For example, it suggests `, they` → `. They` as one edit. It does not offer the saved capitalization alone or in a streaming preview. The standard reject suppression rules apply to the pair.
 
+`GF_FASTPATH_SPELL_RANKING` is off by default. It drops some ambiguous Harper spelling suggestions before the merge, but only after GECToR completes. The first two different candidates must have the same case-folded edit distance. All candidates must be two or more edits away. The source and each candidate must have 1 to 32 ASCII letters. If a GECToR edit conflicts, the filter keeps the suggestion.
+
+With the flag on, the Harper-only `/correct/stream` preview can show a suggestion that the GECToR frame drops. The filter can also change the LLM escalation decision because `ShouldEscalate` uses the filtered set.
+
+In the fast-path test, CoNLL-14 F0.5 increased from 59.64 to 59.80. BEA dev F0.5 increased from 46.42 to 47.37. The bridge corrected the same 142 of 155 typos. The flag counts did not change: 13 of 155 clean inputs and 1 of 12 casual inputs.
+
+With the flag off, suggestions touched 432 gold spelling spans in the two corpora. With the flag on, 14 of those spans had no suggestion. For 7 of the 14, the Harper candidate list included the correct word with the flag off.
+
 **LLM wire format selection:**
 - `GF_LLM_FORMAT=grmr_native` → `prompt.Builder` renders the GRMR-V3 native completion format; `llm.Client` posts to `/v1/completions`.
 - `GF_LLM_FORMAT=chat_instruct` (default) → `prompt.Builder` renders a chat-templated `system + user` block; `llm.Client` posts to `/v1/chat/completions`. `chat_template_kwargs:{enable_thinking:false}` is sent for reasoning-capable models.

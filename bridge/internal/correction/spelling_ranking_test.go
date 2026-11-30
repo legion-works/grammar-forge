@@ -14,29 +14,37 @@ func TestFilterAmbiguousHarperSpelling(t *testing.T) {
 		name       string
 		word       string
 		candidates []string
+		primary    string
 		gectorSpan *Span
 		abstain    bool
 	}{
 		{name: "tied multi-edit replacements", word: "zzzz", candidates: []string{"tree", "book"}, abstain: true},
-		{name: "case-folded distance", word: "ZZZZ", candidates: []string{"TRÉE", "BOOK"}},
-		{name: "case-folded tie", word: "ZZZZ", candidates: []string{"TREE", "BOOK"}, abstain: true},
+		{name: "non-ASCII candidate", word: "ZZZZ", candidates: []string{"TRÉE", "BOOK"}},
+		{name: "case-folded tie", word: "ZZZZ", candidates: []string{"zzab", "ZZcd"}, abstain: true},
 		{name: "one close alternative", word: "zzzz", candidates: []string{"tree", "book", "zzza"}},
 		{name: "transposition", word: "wrod", candidates: []string{"tree", "bag", "word"}},
 		{name: "insert one letter", word: "wrd", candidates: []string{"bag", "sun", "word"}},
 		{name: "delete one letter", word: "woord", candidates: []string{"bag", "sun", "word"}},
 		{name: "untied first two", word: "zzzz", candidates: []string{"zinc", "book"}},
 		{name: "single distinct candidate", word: "zzzz", candidates: []string{"tree", "tree"}},
+		{name: "single candidate", word: "zzzz", candidates: []string{"tree"}},
+		{name: "more than five candidates", word: "zzzz", candidates: []string{"tree", "book", "leaf", "sand", "road", "rock"}},
+		{name: "primary differs from first candidate", word: "zzzz", candidates: []string{"tree", "book"}, primary: "book"},
 		{name: "possible insertion conflict", word: "zzzz", candidates: []string{"tree", "book"}, gectorSpan: &Span{4, 4}},
 		{name: "exact GECToR edit", word: "zzzz", candidates: []string{"tree", "book"}, gectorSpan: &Span{0, 4}},
 		{name: "unrelated GECToR edit", word: "zzzz", candidates: []string{"tree", "book"}, gectorSpan: &Span{5, 10}, abstain: true},
 		{name: "non-ASCII input", word: "ézzz", candidates: []string{"tree", "book"}},
 		{name: "phrase replacement", word: "zzzz", candidates: []string{"tree", "book", "the end"}},
 		{name: "long word", word: strings.Repeat("z", 33), candidates: []string{"tree", "book"}},
+		{name: "long candidate", word: "zzzz", candidates: []string{"tree", "book", strings.Repeat("a", 33)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			spelling := Suggestion{
 				Span: Span{0, len(tc.word)}, Replacement: tc.candidates[0], Replacements: tc.candidates,
 				Model: ModelHarper, Category: CategorySpelling,
+			}
+			if tc.primary != "" {
+				spelling.Replacement = tc.primary
 			}
 			grammar := spelling
 			grammar.Category = CategoryGrammar
