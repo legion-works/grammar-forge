@@ -23,16 +23,47 @@ done
 curl -fsS http://127.0.0.1:8000/health; echo
 
 echo "==> waiting for llama.cpp backend (local GGUF load, ~seconds)"
-# shellcheck disable=SC2034
-for i in $(seq 1 180); do
-  if curl -fsS http://127.0.0.1:8000/stats >/dev/null 2>&1 \
-     && docker compose logs llamacpp 2>/dev/null | grep -q "server is listening"; then break; fi
+llm_ready=false
+for _ in $(seq 1 180); do
+  if curl -fsS --max-time 5 http://127.0.0.1:8000/stats >/dev/null 2>&1 \
+     && timeout 5s docker compose logs llamacpp 2>/dev/null | grep -F "server is listening" >/dev/null; then
+    llm_ready=true
+    break
+  fi
   sleep 5
 done
+if [[ $llm_ready != true ]]; then
+  echo "Timed out waiting for llama.cpp" >&2
+  exit 1
+fi
 
 echo "==> bridge /correct (direct)"
-curl -fsS -X POST http://127.0.0.1:8000/correct \
-  -d '{"text":"She go to the store yesterday and buyed some apple.","source":"vencord"}'; echo
+sample='She go to the store yesterday and buyed some apple.'
+response=$(curl -fsS -X POST http://127.0.0.1:8000/correct \
+  -H 'Content-Type: application/json' -d "{\"text\":\"$sample\",\"source\":\"vencord\"}")
+python3 - "$sample" "$response" <<'PY'
+import json
+import sys
+
+original = sys.argv[1]
+try:
+    response = json.loads(sys.argv[2])
+    score = response["score"]
+    suggestions = response["suggestions"]
+    if response["original"] != original or type(score) is not int or not 0 <= score <= 100:
+        raise ValueError("wrong original or score")
+    if not isinstance(suggestions, list) or not suggestions:
+        raise ValueError("expected a list with at least one suggestion")
+    for suggestion in suggestions:
+        start, end = suggestion["span"]["start"], suggestion["span"]["end"]
+        if type(start) is not int or type(end) is not int or not 0 <= start <= end <= len(original.encode()):
+            raise ValueError("invalid suggestion span")
+        if not isinstance(suggestion["replacement"], str) or not isinstance(suggestion["model"], str):
+            raise ValueError("invalid suggestion replacement or model")
+except (KeyError, TypeError, ValueError) as error:
+    sys.exit(f"Invalid /correct response: {error}")
+PY
+printf '%s\n' "$response"
 
 echo "==> waiting for LanguageTool"
 # shellcheck disable=SC2034

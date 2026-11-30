@@ -44,3 +44,14 @@ check_preflight empty 0 'GPU support is inconclusive' 'CDI'
 check_preflight unavailable 1 'Cannot query Docker' 'README.md#cpu-only'
 rm "$work_dir/docker"
 check_preflight missing 1 'Docker is not installed' 'README.md#cpu-only'
+cat >"$work_dir/docker" <<'EOF'
+#!/bin/sh
+printf 'nvidia\n'
+EOF
+rm "$work_dir/grep"
+cat >"$work_dir/grep" <<'EOF'
+#!/bin/sh
+exit 2
+EOF
+chmod +x "$work_dir/docker" "$work_dir/grep"
+check_preflight matcher-error 1 'Cannot check Docker runtimes' 'README.md#cpu-only'

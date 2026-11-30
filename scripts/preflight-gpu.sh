@@ -13,12 +13,16 @@ then
     printf '%s\n' 'NVIDIA runtime is registered. This check does not test GPU access.'
     exit 0
 else
-    printf '%s\n' \
-        'GPU support is inconclusive: Docker does not list the NVIDIA runtime, but CDI can provide GPU access.' \
-        'To test GPU access, replace LOCAL_IMAGE with an image already on this Docker daemon that supports nvidia-smi:' \
-        "  docker run --rm --pull=never --gpus 'driver=nvidia,count=1' LOCAL_IMAGE nvidia-smi -L" \
-        "$cpu_help" >&2
-    exit 0
+    match_status=$?
+    if [ "$match_status" -eq 1 ]; then
+        printf '%s\n' \
+            'GPU support is inconclusive: Docker does not list the NVIDIA runtime, but CDI can provide GPU access.' \
+            'To test GPU access, replace LOCAL_IMAGE with an image already on this Docker daemon that supports nvidia-smi:' \
+            "  docker run --rm --pull=never --gpus 'driver=nvidia,count=1' LOCAL_IMAGE nvidia-smi -L" \
+            "$cpu_help" >&2
+        exit 0
+    fi
+    printf 'Cannot check Docker runtimes: matcher exited %s.\n' "$match_status" >&2
 fi
 
 printf '%s\n' "$cpu_help" >&2

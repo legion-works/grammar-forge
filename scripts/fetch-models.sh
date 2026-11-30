@@ -122,7 +122,12 @@ fi
 # archive also contains native object code, which is sufficient for the link.
 # This step also runs for an archive that is already present, but it changes
 # the archive only when the archive contains these sections.
-if objdump -h "$NATIVE_DIR/libtokenizers.a" | grep -E '\.llvm(bc|cmd)' >/dev/null; then
+if ! archive_sections=$(objdump -h "$NATIVE_DIR/libtokenizers.a"); then
+  echo "Cannot inspect $NATIVE_DIR/libtokenizers.a" >&2
+  exit 1
+fi
+llvm_section='[[:space:]]\.llvm(bc|cmd)([[:space:]]|$)'
+if [[ $archive_sections =~ $llvm_section ]]; then
   objcopy --remove-section=.llvmbc --remove-section=.llvmcmd \
     "$NATIVE_DIR/libtokenizers.a" "$NATIVE_DIR/libtokenizers.a.partial"
   mv "$NATIVE_DIR/libtokenizers.a.partial" "$NATIVE_DIR/libtokenizers.a"
