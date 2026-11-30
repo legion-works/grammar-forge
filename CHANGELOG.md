@@ -16,6 +16,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.6.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.5.1...grammar-forge-v0.6.0) (2026-11-30)
+
+
+### Features
+
+* **bridge:** abstain on ambiguous spelling edits ([853868e](https://github.com/legion-works/grammar-forge/commit/853868e558dfa21997cab82a717d74dca9c53911))
+
+
+### Bug Fixes
+
+* **bridge:** skip Harper lints without edits ([bcab44c](https://github.com/legion-works/grammar-forge/commit/bcab44c0c6a09b4009395a3be8b0fdac8ec24088))
+
 ## [0.5.1](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.5.0...grammar-forge-v0.5.1) (2026-11-30)
 
 
