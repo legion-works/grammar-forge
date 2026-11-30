@@ -16,6 +16,29 @@ The correction core runs Harper and GECToR in process and caches sentence result
 - Optional reject suppression (`GF_REJECT_SUPPRESSION`, OFF by default) drops at finalize the suggestions whose (word-original, word-suggestion) pair matches the user's rejected personalization list, hardening the prompt-level "Do NOT change" lines against LLM non-compliance.
 - Bridge suggests, never mutates: clients apply suggestions locally via overlay/popover with a configurable accept hotkey.
 
+## Harper fast path
+
+The bridge uses `harper-core` 3.3.0. It keeps `SpellCheck` on and disables these rules by default:
+
+- `NotTo`, `QuestionVerbAgreement`, `PassedPast`, `PreferenceAsVerb`, and `USUniversities`. These rules used CPU time but did not increase the measured scores.
+- `Gonna`. This rule flagged casual chat.
+
+`GF_HARPER_DISABLED_RULES` disables more rules. `GF_HARPER_ENABLED_RULES` applies last. For example, `GF_HARPER_ENABLED_RULES=Gonna` enables `Gonna` again.
+
+The 2026-11-30 benchmark used the fast path only. It set `GF_FASTPATH_CHAT_FILTERS` and `GF_FASTPATH_PAIRED_CAPITALIZATION` to `true`. It kept `SpellCheck` on for the two versions.
+
+| Metric | Harper 2.4.0 | Harper 3.3.0 with the bridge defaults |
+|---|---:|---:|
+| CoNLL-14 F0.5 | 59.41 | 59.64 |
+| BEA-2019 dev F0.5 | 45.98 | 46.42 |
+| Clean British English inputs with suggestions | 16/155 | 13/155 |
+| Casual inputs with suggestions (subset of clean inputs) | 1/12 | 1/12 |
+| Synthetic typos corrected | 124/155 | 142/155 |
+| Bridge latency, CoNLL-14 p50 (ms) | 23.72 | 24.74 |
+
+The counterbalanced latency runs used a build host (CT 122), not a live bridge host. The bridge p50 increased by 1.0 ms.
+Harper alone used 2.195 ms of CPU time for each CoNLL-14 sentence, compared with 1.682 ms for Harper 2.4.0.
+
 ## Layers
 
 **Correction core (transport-agnostic):**

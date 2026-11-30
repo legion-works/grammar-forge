@@ -333,6 +333,25 @@ pub extern "C" fn harper_lint_group_set_rule_enabled(
     0
 }
 
+/// The result is 1 for an enabled rule, 0 for a disabled rule, and -1 for an unknown key or invalid input.
+#[no_mangle]
+pub extern "C" fn harper_lint_group_rule_state(
+    lint_group: *const LintGroup,
+    key: *const c_char,
+) -> c_int {
+    if lint_group.is_null() || key.is_null() {
+        return -1;
+    }
+    let Ok(key) = (unsafe { CStr::from_ptr(key) }).to_str() else {
+        return -1;
+    };
+    let group = unsafe { &*lint_group };
+    if !group.iter_keys().any(|registered| registered == key) {
+        return -1;
+    }
+    c_int::from(group.config.is_rule_enabled(key))
+}
+
 /// Frees a lint group created by harper_create_lint_group.
 #[no_mangle]
 pub extern "C" fn harper_free_lint_group(lint_group: *mut LintGroup) {

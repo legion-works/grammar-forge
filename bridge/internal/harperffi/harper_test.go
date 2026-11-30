@@ -4,11 +4,56 @@ package harperffi
 
 import (
 	"context"
+	"os"
 	"testing"
 
+	"github.com/grammarforge/bridge/internal/config"
 	"github.com/grammarforge/bridge/internal/correction"
 	"github.com/stretchr/testify/require"
 )
+
+func TestHarperDefaultDisabledRules(t *testing.T) {
+	h := New()
+	t.Cleanup(h.Close)
+	require.ElementsMatch(t, []string{"NotTo", "QuestionVerbAgreement", "PassedPast", "PreferenceAsVerb", "USUniversities", "Gonna"}, defaultDisabledRules[:])
+	for _, rule := range defaultDisabledRules {
+		require.Zero(t, lintGroupRuleState(h.grp, rule), "%s must be a registered, disabled rule", rule)
+	}
+	require.Equal(t, 1, lintGroupRuleState(h.grp, "SpellCheck"))
+	applyRuleOverrides(h.grp, []string{"UnknownHarperRule"}, false)
+	require.Equal(t, -1, lintGroupRuleState(h.grp, "UnknownHarperRule"))
+}
+
+func TestHarperGonnaRuleDefaultAndOverride(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		disabled string
+		enabled  string
+		want     bool
+	}{
+		{name: "default off"},
+		{name: "explicit enable wins", disabled: "Gonna", enabled: "Gonna", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GF_HARPER_DISABLED_RULES", tc.disabled)
+			t.Setenv("GF_HARPER_ENABLED_RULES", tc.enabled)
+			if tc.enabled == "" {
+				require.NoError(t, os.Unsetenv("GF_HARPER_DISABLED_RULES"))
+				require.NoError(t, os.Unsetenv("GF_HARPER_ENABLED_RULES"))
+			}
+			cfg := config.FromOS()
+			h := NewWithOptions(Options{
+				Markdown:      true,
+				DisabledRules: cfg.HarperDisabledRules,
+				EnabledRules:  cfg.HarperEnabledRules,
+			})
+			t.Cleanup(h.Close)
+			got, err := h.Correct(t.Context(), correction.Request{Text: "I am gonna leave soon."})
+			require.NoError(t, err)
+			require.Equal(t, tc.want, flagsWord(got, 5, 10), "%+v", got)
+		})
+	}
+}
 
 //nolint:misspell // "recieve"/"a apple" are intentional misspellings under test
 func TestHarperFindsSpellingByteOffsets(t *testing.T) {

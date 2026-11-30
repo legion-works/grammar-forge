@@ -110,6 +110,9 @@ Document* harper_create_document_markdown_with_dict(const MergedDict* dict, cons
 // (stored as an override in FlatConfig that never matches a registered rule).
 int32_t harper_lint_group_set_rule_enabled(LintGroup* lint_group, const char* key, int32_t enabled);
 
+// The result is 1 for an enabled rule, 0 for a disabled rule, and -1 for an unknown key or invalid input.
+int32_t harper_lint_group_rule_state(const LintGroup* lint_group, const char* key);
+
 // Free a lint group created by harper_create_lint_group[_with_dialect]
 void harper_free_lint_group(LintGroup* lint_group);
 

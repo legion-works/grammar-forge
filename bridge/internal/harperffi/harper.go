@@ -65,6 +65,17 @@ func DialectCode(name string) int {
 	}
 }
 
+// Five rules used CPU time but did not increase the measured scores.
+// Gonna flagged casual chat. See the fast-path measurements in ARCHITECTURE.md.
+var defaultDisabledRules = [...]string{
+	"NotTo",
+	"QuestionVerbAgreement",
+	"PassedPast",
+	"PreferenceAsVerb",
+	"USUniversities",
+	"Gonna",
+}
+
 // Options configures the Harper corrector.
 type Options struct {
 	// Markdown parses input as Markdown so code spans, fenced code blocks, math,
@@ -79,7 +90,7 @@ type Options struct {
 	Dialect int
 	// DisabledRules / EnabledRules are curated-rule keys (linter struct names,
 	// e.g. "LongSentences", "SpellCheck") to force off / on at construction.
-	// Disabled is applied first, then Enabled.
+	// The bridge applies these after its defaults. It applies Enabled last.
 	DisabledRules []string
 	EnabledRules  []string
 	// MaxInputLen skips correction for inputs longer than this many bytes
@@ -164,6 +175,7 @@ func buildGroup(opts Options) (*C.LintGroup, *C.MergedDict) {
 	} else {
 		grp = C.harper_create_lint_group_with_dialect(C.int32_t(opts.Dialect))
 	}
+	applyRuleOverrides(grp, defaultDisabledRules[:], false)
 	applyRuleOverrides(grp, opts.DisabledRules, false)
 	applyRuleOverrides(grp, opts.EnabledRules, true)
 	return grp, dict
@@ -182,6 +194,12 @@ func applyRuleOverrides(grp *C.LintGroup, keys []string, enabled bool) {
 		C.harper_lint_group_set_rule_enabled(grp, ck, en)
 		C.free(unsafe.Pointer(ck))
 	}
+}
+
+func lintGroupRuleState(grp *C.LintGroup, rule string) int {
+	key := C.CString(rule)
+	defer C.free(unsafe.Pointer(key))
+	return int(C.harper_lint_group_rule_state(grp, key))
 }
 
 // Close stops the user-dictionary watcher (if any) and frees the LintGroup. The

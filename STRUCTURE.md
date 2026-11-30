@@ -64,6 +64,7 @@ grammar-forge/
 
 **`bridge/native/`:**
 - Purpose: Bundled native libraries for CGo builds (`libharper_c.so`, `libonnxruntime.so`). Gitignored — populated by the Docker build context.
+- `harper-c/Cargo.toml` pins `harper-core` 3.3.0. `bridge/internal/harperffi/harper.go` sets the default rule list before it applies the environment overrides.
 
 **`bridge/scripts/`:**
 - Purpose: Bridge-side helper scripts.

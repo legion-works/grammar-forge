@@ -28,7 +28,7 @@ GrammarForge runs Harper and GECToR in the Go bridge. For some text, the bridge 
 
 | Stage | Engine | Examples |
 |---|---|---|
-| Fast path | Harper (Rust, in-process) | spelling, punctuation, style mechanics |
+| Fast path | Harper 3.3.0 (Rust, in-process) | spelling, punctuation, style mechanics |
 | Fast path | GECToR-2024 (ONNX INT8, in-process) | agreement, articles, tense, plurals |
 | Escalation | OpenAI-compatible LLM | review of the input text and fast-path edits |
 
@@ -201,7 +201,7 @@ Correction quality on these tests is almost the same. The fast path suggests mor
 
 For Discord and other casual chat, set `GF_FASTPATH_CHAT_FILTERS` and `GF_FASTPATH_PAIRED_CAPITALIZATION` to `"true"` in `services.bridge.environment`. See [Bridge configuration](#bridge-configuration). The default configuration keeps the two settings off.
 
-The table shows fast-path-only results measured on the development build.
+The table shows fast-path-only results for Harper 2.4.0. [Architecture](ARCHITECTURE.md#harper-fast-path) compares these results with Harper 3.3.0.
 
 | Configuration | CoNLL-14 F0.5 | BEA-2019 dev F0.5 | Clean sentences with false positives | Casual subset |
 |---|---:|---:|---:|---:|
@@ -229,9 +229,13 @@ Start the stack with `docker compose -f docker-compose.yml -f docker-compose.ove
 
 | Setting | Default | Effect |
 |---|---|---|
+| `GF_HARPER_DISABLED_RULES` | Empty | Disables more Harper rules by key. Use a comma-separated list. |
+| `GF_HARPER_ENABLED_RULES` | Empty | Enables Harper rules by key. Use a comma-separated list. The bridge applies this setting last. |
 | `GF_FASTPATH_CHAT_FILTERS` | `false` | Removes selected chat and code edits from Harper and GECToR before overlap resolution. This applies to the response and to streaming previews. |
 | `GF_FASTPATH_PAIRED_CAPITALIZATION` | `false` | Pairs a GECToR capitalization that the repair removed with punctuation that adds a sentence boundary. The bridge offers the pair as one edit in the response, not in previews. `GF_CAPITALIZATION_FIX` must be `true`. |
 | `GF_FASTPATH_PAIRED_CAPITALIZATION_MIN_CONFIDENCE` | `0.85` | Minimum confidence of the GECToR capitalization, not of the punctuation. If the value is not in `[0,1]`, the bridge uses the default. |
+
+See [Harper fast path](ARCHITECTURE.md#harper-fast-path) for the rules that the bridge disables by default.
 
 ### Ports
 

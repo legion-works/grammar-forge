@@ -112,8 +112,8 @@ type Config struct {
 	HarperDialect string
 	// HarperDisabledRules / HarperEnabledRules force individual curated rules
 	// off / on by their rule key (the linter struct name, e.g. "LongSentences",
-	// "SpellCheck"), as comma-separated lists. Empty = no override (curated
-	// defaults). Disabled is applied first, then Enabled.
+	// "SpellCheck"), as comma-separated lists. Empty keeps the bridge defaults.
+	// The bridge applies Enabled last.
 	HarperDisabledRules []string
 	HarperEnabledRules  []string
 	// HarperMaxInputLen skips Harper entirely for inputs longer than this many
