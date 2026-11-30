@@ -2,31 +2,19 @@ package correction
 
 import "slices"
 
-const maxSpellingRankWordLength = 32
+const maxSpellingWordLength = 32
 
-// SetFastPathSpellRanking enables the spelling filter. Call it before the service accepts requests.
-func (s *Service) SetFastPathSpellRanking(enabled bool) {
-	s.fastPathSpellRanking = enabled
+// SetFastPathSpellingFilter enables the spelling filter. Call it before the service accepts requests.
+func (s *Service) SetFastPathSpellingFilter(enabled bool) {
+	s.fastPathSpellingFilter = enabled
 }
 
 // filterAmbiguousHarperSpelling makes a new slice if it drops an edit.
 // It does not change the input, so the next preview can use the full list.
 func filterAmbiguousHarperSpelling(text string, suggestions []Suggestion) []Suggestion {
-	var kept []Suggestion
-	for index, suggestion := range suggestions {
-		if ambiguousHarperSpelling(text, suggestion, suggestions) {
-			if kept == nil {
-				kept = make([]Suggestion, 0, len(suggestions)-1)
-				kept = append(kept, suggestions[:index]...)
-			}
-		} else if kept != nil {
-			kept = append(kept, suggestion)
-		}
-	}
-	if kept == nil {
-		return suggestions
-	}
-	return kept
+	return filterSuggestions(suggestions, func(suggestion Suggestion) bool {
+		return ambiguousHarperSpelling(text, suggestion, suggestions)
+	})
 }
 
 // ambiguousHarperSpelling uses equal case-folded distances for the first two
@@ -41,7 +29,7 @@ func ambiguousHarperSpelling(text string, suggestion Suggestion, suggestions []S
 		return false
 	}
 	word := text[suggestion.Span.Start:suggestion.Span.End]
-	if !asciiSpellingRankWord(word) {
+	if !isShortASCIISpellingWord(word) {
 		return false
 	}
 	for _, other := range suggestions {
@@ -54,13 +42,13 @@ func ambiguousHarperSpelling(text string, suggestion Suggestion, suggestions []S
 	var distinct [maxCandidates]string
 	count, firstDistance := 0, 0
 	for _, candidate := range suggestion.Replacements {
-		if !asciiSpellingRankWord(candidate) {
+		if !isShortASCIISpellingWord(candidate) {
 			return false
 		}
 		if slices.Contains(distinct[:count], candidate) {
 			continue
 		}
-		distance := spellingRankDistance(word, candidate)
+		distance := spellingEditDistance(word, candidate)
 		if distance < 2 || (count == 1 && distance != firstDistance) {
 			return false
 		}
@@ -74,13 +62,12 @@ func ambiguousHarperSpelling(text string, suggestion Suggestion, suggestions []S
 }
 
 // Limit distance calculation to short ASCII words to bound the cost of the filter.
-func asciiSpellingRankWord(word string) bool {
-	if len(word) == 0 || len(word) > maxSpellingRankWordLength {
+func isShortASCIISpellingWord(word string) bool {
+	if len(word) == 0 || len(word) > maxSpellingWordLength {
 		return false
 	}
 	for index := range len(word) {
-		letter := word[index] | 0x20
-		if letter < 'a' || letter > 'z' {
+		if !isASCIILetter(word[index]) {
 			return false
 		}
 	}
@@ -88,23 +75,23 @@ func asciiSpellingRankWord(word string) bool {
 }
 
 // Use optimal string alignment so that an adjacent transposition costs one edit.
-func spellingRankDistance(source, candidate string) int {
-	var rows [3][maxSpellingRankWordLength + 1]int
+func spellingEditDistance(source, candidate string) int {
+	var rows [3][maxSpellingWordLength + 1]int
 	twoBack, previous, current := &rows[0], &rows[1], &rows[2]
 	for j := range len(candidate) + 1 {
 		previous[j] = j
 	}
 	for i := 1; i <= len(source); i++ {
 		current[0] = i
-		left := source[i-1] | 0x20
+		left := lowerASCII(source[i-1])
 		for j := 1; j <= len(candidate); j++ {
-			right := candidate[j-1] | 0x20
+			right := lowerASCII(candidate[j-1])
 			substitution := previous[j-1]
 			if left != right {
 				substitution++
 			}
 			distance := min(current[j-1]+1, previous[j]+1, substitution)
-			if i > 1 && j > 1 && left == candidate[j-2]|0x20 && right == source[i-2]|0x20 {
+			if i > 1 && j > 1 && left == lowerASCII(candidate[j-2]) && right == lowerASCII(source[i-2]) {
 				distance = min(distance, twoBack[j-2]+1)
 			}
 			current[j] = distance

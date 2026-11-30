@@ -170,10 +170,10 @@ type Service struct {
 	// sentence-start capitalizations are always preserved. Default false
 	// (zero value); enabled by SetCapitalizationFix(true) /
 	// GF_CAPITALIZATION_FIX=true (default true in config).
-	capitalizationFix    bool
-	chatFilters          bool
-	pairedCapitalization *pairedCapitalizationConfig
-	fastPathSpellRanking bool
+	capitalizationFix      bool
+	chatFilters            bool
+	pairedCapitalization   *pairedCapitalizationConfig
+	fastPathSpellingFilter bool
 	// sf collapses concurrent identical-key correctOnce calls onto ONE
 	// execution (singleflight escalation quick-win). Debounce races (a
 	// client re-sending the same keystroke-triggered check before the first
@@ -563,7 +563,7 @@ func (s *Service) Correct(ctx context.Context, req Request) (Correction, error) 
 		// below populates it, on a PER-SEGMENT sreq copy, never on this req).
 		// Task 6, GF_LLM_SENTENCE_CONTEXT: pinned by
 		// TestServiceSentenceContextWholeTextPathStaysEmpty.
-		key := sentenceCacheKey(s.baseModel, s.pb.Build(req).System, req.Text, req.Context, req.Picky)
+		key := s.sentenceRequestKey(req)
 		v, err, shared := s.sf.Do(key, func() (any, error) {
 			return s.correctOnce(ctx, req)
 		})
@@ -587,14 +587,14 @@ func (s *Service) Correct(ctx context.Context, req Request) (Correction, error) 
 	var lastErr error
 	for i, seg := range segs {
 		sentence := req.Text[seg.Start:seg.End]
-		sreq := Request{Text: sentence, Source: req.Source, Picky: req.Picky}
+		sreq := Request{Text: sentence, Source: req.Source, Picky: req.Picky, Advisory: req.Advisory}
 		// Task 6 (GF_LLM_SENTENCE_CONTEXT): populate the NEW sreq copy only —
 		// req (the caller's Request) is never mutated. Off (the default)
 		// leaves sreq.Context "" exactly as before this change.
 		if s.sentenceContext {
 			sreq.Context = neighborContext(req.Text, segs, i)
 		}
-		key := sentenceCacheKey(s.baseModel, s.pb.Build(sreq).System, sentence, sreq.Context, req.Picky)
+		key := s.sentenceRequestKey(sreq)
 		sugs, hit := s.sentenceCache.get(key)
 		if !hit {
 			// Singleflight-dedup: concurrent requests racing on the SAME
@@ -618,7 +618,7 @@ func (s *Service) Correct(ctx context.Context, req Request) (Correction, error) 
 			}
 			s.sentenceCache.add(key, sugs)
 		}
-		for _, segmentSuggestions := range append([][]Suggestion{sugs.suggestions, sugs.capitalizations}, sugs.fastPathSuggestionsBySegment...) {
+		for _, segmentSuggestions := range append([][]Suggestion{sugs.suggestions, sugs.capitalizations, sugs.advisoryCandidates}, sugs.fastPathSuggestionsBySegment...) {
 			for i := range segmentSuggestions {
 				segmentSuggestions[i].Span.Start += seg.Start
 				segmentSuggestions[i].Span.End += seg.Start
@@ -626,6 +626,7 @@ func (s *Service) Correct(ctx context.Context, req Request) (Correction, error) 
 		}
 		all.suggestions = append(all.suggestions, sugs.suggestions...)
 		all.capitalizations = append(all.capitalizations, sugs.capitalizations...)
+		all.advisoryCandidates = append(all.advisoryCandidates, sugs.advisoryCandidates...)
 		all.fastPathSuggestionsBySegment = append(all.fastPathSuggestionsBySegment, sugs.fastPathSuggestionsBySegment...)
 	}
 	if failures == len(segs) && lastErr != nil {
@@ -749,7 +750,9 @@ func (s *Service) correctOnce(ctx context.Context, req Request) (correctionCandi
 		all = s.appendStyleSuggestions(ctx, req, all)
 	}
 
-	return correctionCandidates{suggestions: all, capitalizations: fastCandidates.capitalizations}, nil
+	return correctionCandidates{
+		suggestions: all, capitalizations: fastCandidates.capitalizations, advisoryCandidates: fastCandidates.advisoryCandidates,
+	}, nil
 }
 
 // appendStyleSuggestions runs the best-effort style pass on top of the
@@ -1119,7 +1122,9 @@ func (s *Service) finalize(ctx context.Context, req Request, candidates correcti
 		}
 		all = pairFastPathCapitalizations(req.Text, all, caps, chat, rejectJoint)
 	}
-	result := Correction{Original: req.Text, Suggestions: all, Score: score(req.Text, all)}
+	normal := all
+	all = s.appendAdvisorySuggestions(ctx, req.Text, normal, candidates.advisoryCandidates, chat)
+	result := Correction{Original: req.Text, Suggestions: all, Score: score(req.Text, normal)}
 	if len(all) == 0 {
 		return result, nil
 	}
@@ -1143,7 +1148,7 @@ func (s *Service) finalize(ctx context.Context, req Request, candidates correcti
 	_, editIDs, err := s.store.LogCorrection(ctx, Event{
 		Source:     req.Source,
 		Original:   req.Text,
-		Suggestion: applyAll(req.Text, all),
+		Suggestion: applyAll(req.Text, normal),
 		Model:      dominantModel(all),
 		BaseModel:  s.baseModel,
 		Edits:      edits,
@@ -1255,12 +1260,7 @@ func (s *Service) runFast(ctx context.Context, req Request) correctionCandidates
 	if len(s.fast) == 0 {
 		return correctionCandidates{}
 	}
-	// With a nil pointer, the flag-off path does not use atomic access.
-	var gectorCompleted *atomic.Bool
-	if s.fastPathSpellRanking {
-		gectorCompleted = new(atomic.Bool)
-	}
-	repair := func(corrector Corrector, sugs []Suggestion) []Suggestion {
+	repair := func(sugs []Suggestion) []Suggestion {
 		// Repair Harper's irregular-plural possessive misfires before merging.
 		// Applied per-corrector so the fix fires on Harper's slice before
 		// GECToR suggestions are appended (safe: GECToR never emits
@@ -1270,31 +1270,39 @@ func (s *Service) runFast(ctx context.Context, req Request) correctionCandidates
 			// Leave paired capitalization candidates for the collection step.
 			sugs = dropMidSentenceCapitalization(s.capitalizationFix, req.Text, sugs)
 		}
-		// A failed GECToR run gives no evidence that a word was left unchanged.
-		if gectorCompleted != nil && corrector.Name() == ModelGECToR {
-			gectorCompleted.Store(true)
-		}
 		return sugs
 	}
 	results, done := s.runFastConcurrent(ctx, req, repair)
 	var raw, capitalizations []Suggestion
+	var gectorCompleted bool
 	for i := range results {
 		<-done[i]
-		suggestions := results[i]
+		if s.fastPathSpellingFilter && results[i].completed && s.fast[i].Name() == ModelGECToR {
+			gectorCompleted = true
+		}
+		suggestions := results[i].suggestions
 		if s.capitalizationFix && s.pairedCapitalization != nil {
 			capitalizations = append(capitalizations, s.pairedCapitalization.collectMidSentenceCapitalizations(req.Text, suggestions)...)
 			suggestions = dropMidSentenceCapitalization(true, req.Text, suggestions)
 		}
 		raw = append(raw, suggestions...)
 	}
-	if gectorCompleted != nil && gectorCompleted.Load() {
+	raw, advisories := partitionFastSuggestions(req, raw)
+	if !req.Advisory && gectorCompleted {
 		raw = filterAmbiguousHarperSpelling(req.Text, raw)
 	}
-	result := correctionCandidates{suggestions: mergeSuggestions(raw), capitalizations: capitalizations}
+	result := correctionCandidates{
+		suggestions: mergeSuggestions(raw), capitalizations: capitalizations, advisoryCandidates: advisories,
+	}
 	if s.chatFilters {
 		result.fastPathSuggestionsBySegment = [][]Suggestion{raw}
 	}
 	return result
+}
+
+type fastCorrectorResult struct {
+	suggestions []Suggestion
+	completed   bool
 }
 
 // runFastConcurrent launches one goroutine per configured fast corrector and
@@ -1317,9 +1325,9 @@ func (s *Service) runFast(ctx context.Context, req Request) correctionCandidates
 // any sibling corrector's goroutine — the same best-effort posture the
 // serial loop already gave errors, extended to panics because concurrent
 // goroutines cannot rely on the caller's stack to catch one for them.
-func (s *Service) runFastConcurrent(ctx context.Context, req Request, repair func(c Corrector, sugs []Suggestion) []Suggestion) ([][]Suggestion, []chan struct{}) {
+func (s *Service) runFastConcurrent(ctx context.Context, req Request, repair func([]Suggestion) []Suggestion) ([]fastCorrectorResult, []chan struct{}) {
 	n := len(s.fast)
-	results := make([][]Suggestion, n)
+	results := make([]fastCorrectorResult, n)
 	done := make([]chan struct{}, n)
 	for i := range done {
 		done[i] = make(chan struct{})
@@ -1340,7 +1348,7 @@ func (s *Service) runFastConcurrent(ctx context.Context, req Request, repair fun
 				}
 				// Remove bad spans before the merge. Otherwise a bad span can
 				// win a merge or style conflict against a correct suggestion.
-				results[i] = repair(c, s.dropInvalidSpans(req.Text, sugs))
+				results[i] = fastCorrectorResult{suggestions: repair(s.dropInvalidSpans(req.Text, sugs)), completed: true}
 			}()
 		}(i, c)
 	}
@@ -1388,57 +1396,50 @@ func (s *Service) runFastIncremental(ctx context.Context, req Request, onFast fu
 	// background. This preserves BOTH the deterministic "Harper preview,
 	// then Harper+GECToR combined" frame sequence AND the latency win (the
 	// two correctors' inference overlaps instead of running back-to-back).
-	// As in runFast, the flag-off path does not use atomic access.
-	var gectorCompleted *atomic.Bool
-	if s.fastPathSpellRanking {
-		gectorCompleted = new(atomic.Bool)
-	}
-	repair := func(corrector Corrector, sugs []Suggestion) []Suggestion {
+	repair := func(sugs []Suggestion) []Suggestion {
 		// Mirror runFast: repair irregular-plural possessive misfires before
 		// accumulating so the streaming first frame is also correct.
-		sugs = repairIrregularPluralPossessive(s.irregularPluralFix, sugs)
-		if gectorCompleted != nil && corrector.Name() == ModelGECToR {
-			gectorCompleted.Store(true)
-		}
-		return sugs
+		return repairIrregularPluralPossessive(s.irregularPluralFix, sugs)
 	}
 	results, done := s.runFastConcurrent(ctx, req, repair)
 	var accumulated []Suggestion
-	var gectorAvailable bool
+	var gectorCompleted bool
 	var chat *fastPathChatContext
 	if s.chatFilters {
 		chat = newFastPathChatContext(req.Text)
 	}
 	for i := range results {
 		<-done[i]
-		suggestions := results[i]
+		suggestions := results[i].suggestions
 		if s.capitalizationFix && s.pairedCapitalization != nil {
 			// Keep these edits out of the preview because the LLM can replace them.
 			suggestions = dropMidSentenceCapitalization(true, req.Text, suggestions)
 		}
-		if chat != nil && !s.fastPathSpellRanking {
+		if chat != nil && !s.fastPathSpellingFilter && !req.Advisory {
 			suggestions = chat.filter(suggestions)
 		}
 		accumulated = append(accumulated, suggestions...)
-		candidates := accumulated
-		if gectorCompleted != nil {
+		candidates, advisories := partitionFastSuggestions(req, accumulated)
+		if s.fastPathSpellingFilter {
 			// Use only the engines in this frame. The Harper-only frame can
 			// show a spelling edit that the GECToR frame drops.
-			if s.fast[i].Name() == ModelGECToR {
-				gectorAvailable = gectorCompleted.Load()
+			if results[i].completed && s.fast[i].Name() == ModelGECToR {
+				gectorCompleted = true
 			}
-			if gectorAvailable {
+			if !req.Advisory && gectorCompleted {
 				candidates = filterAmbiguousHarperSpelling(req.Text, candidates)
 			}
-			if chat != nil {
-				candidates = chat.filter(candidates)
-			}
+		}
+		if chat != nil && (s.fastPathSpellingFilter || req.Advisory) {
+			candidates = chat.filter(candidates)
 		}
 		preview := mergeSuggestions(candidates)
 		if s.allowlist != nil && len(preview) > 0 {
 			preview = s.dropAllowlisted(req.Text, preview)
 		}
-		onFast(Correction{Original: req.Text, Suggestions: preview, Score: score(req.Text, preview)})
+		onFast(Correction{
+			Original: req.Text, Suggestions: s.appendAdvisorySuggestions(ctx, req.Text, preview, advisories, chat), Score: score(req.Text, preview),
+		})
 	}
 }
 

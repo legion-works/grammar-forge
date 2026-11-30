@@ -63,15 +63,15 @@ func TestFilterAmbiguousHarperSpelling(t *testing.T) {
 	}
 }
 
-func TestSpellRankingDistanceCountsSingleEdits(t *testing.T) {
+func TestSpellingEditDistanceCountsSingleEdits(t *testing.T) {
 	t.Parallel()
 	for _, pair := range [][2]string{{"wrod", "word"}, {"wrd", "word"}, {"woord", "word"}, {"ward", "word"}} {
-		require.Equal(t, 1, spellingRankDistance(pair[0], pair[1]), pair)
+		require.Equal(t, 1, spellingEditDistance(pair[0], pair[1]), pair)
 	}
-	require.Zero(t, spellingRankDistance("WoRd", "word"))
+	require.Zero(t, spellingEditDistance("WoRd", "word"))
 }
 
-func TestServiceFastPathSpellRankingRequiresCompletedGECToR(t *testing.T) {
+func TestServiceFastPathSpellingFilterRequiresCompletedGECToR(t *testing.T) {
 	t.Parallel()
 	request := Request{Text: "zzzz words."}
 	spelling := Suggestion{
@@ -97,7 +97,7 @@ func TestServiceFastPathSpellRankingRequiresCompletedGECToR(t *testing.T) {
 			}
 			service := NewService(fakePB{}, correctors, nil, &fakeStore{}, "m", fastPolicy())
 			if tc.enabled {
-				service.SetFastPathSpellRanking(true)
+				service.SetFastPathSpellingFilter(true)
 			}
 			service.SetFastPathChatFilters(tc.chatFilters)
 			var frames []Correction

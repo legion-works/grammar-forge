@@ -16,7 +16,8 @@ type correctRequest struct {
 	// (Phase-2 P3). Omitted/false is the default — existing clients see no
 	// change. When true, the response may include suggestions with
 	// category="style" in addition to the usual grammar suggestions.
-	Picky bool `json:"picky,omitempty"`
+	Picky    bool `json:"picky,omitempty"`
+	Advisory bool `json:"advisory,omitempty"`
 }
 
 type signalRequest struct {
@@ -171,7 +172,7 @@ func (s *Server) handleCorrectStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	result, err := s.svc.CorrectStaged(r.Context(), correction.Request{
-		Text: req.Text, Source: correction.Source(req.Source), Picky: req.Picky,
+		Text: req.Text, Source: correction.Source(req.Source), Picky: req.Picky, Advisory: req.Advisory,
 	}, func(fast correction.Correction) {
 		writeEvent("fast", correctStreamFastPayload{Correction: fast, Stage: "fast"})
 	})
@@ -190,7 +191,7 @@ func (s *Server) handleCorrect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := s.svc.Correct(r.Context(), correction.Request{
-		Text: req.Text, Source: correction.Source(req.Source), Picky: req.Picky,
+		Text: req.Text, Source: correction.Source(req.Source), Picky: req.Picky, Advisory: req.Advisory,
 	})
 	if err != nil {
 		s.log.Error("correct failed", "err", err)

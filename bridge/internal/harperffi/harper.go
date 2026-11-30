@@ -375,11 +375,10 @@ func (h *Harper) Correct(_ context.Context, req correction.Request) ([]correctio
 			variants = append(variants, suggestionVariant{kind: int(sk), payload: vr, span: vs})
 		}
 
-		// Clients apply an empty replacement as a deletion, not as a warning.
-		if len(variants) == 0 {
-			continue
+		primary := suggestionVariant{span: span}
+		if len(variants) > 0 {
+			primary = variants[0]
 		}
-		primary := variants[0]
 		replacements := buildReplacementsFromVariants(variants, 5)
 		crule := C.harper_get_lint_rule_key(lint)
 		var ruleID string
@@ -404,6 +403,7 @@ func (h *Harper) Correct(_ context.Context, req correction.Request) ([]correctio
 			RuleID:       ruleID,
 			Confidence:   0.95,
 			Category:     categoryForLintKind(kind),
+			NoCandidate:  len(variants) == 0,
 		})
 		kinds = append(kinds, kind)
 	}

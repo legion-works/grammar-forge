@@ -13,12 +13,14 @@ type pairedCapitalizationConfig struct {
 type correctionCandidates struct {
 	suggestions                  []Suggestion
 	capitalizations              []Suggestion
+	advisoryCandidates           []Suggestion
 	fastPathSuggestionsBySegment [][]Suggestion
 }
 
 func (c correctionCandidates) clone() correctionCandidates {
 	c.suggestions = slices.Clone(c.suggestions)
 	c.capitalizations = slices.Clone(c.capitalizations)
+	c.advisoryCandidates = slices.Clone(c.advisoryCandidates)
 	c.fastPathSuggestionsBySegment = slices.Clone(c.fastPathSuggestionsBySegment)
 	for i, segmentSuggestions := range c.fastPathSuggestionsBySegment {
 		c.fastPathSuggestionsBySegment[i] = slices.Clone(segmentSuggestions)

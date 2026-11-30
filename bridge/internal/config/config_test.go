@@ -103,7 +103,7 @@ func TestFastPathChatFiltersOptIn(t *testing.T) {
 	}
 }
 
-func TestFastPathSpellRankingOptIn(t *testing.T) {
+func TestFastPathSpellingFilterOptIn(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		value string
@@ -116,7 +116,7 @@ func TestFastPathSpellRankingOptIn(t *testing.T) {
 		cfg := Load(func(key string) (string, bool) {
 			return tc.value, key == "GF_FASTPATH_SPELL_RANKING" && tc.value != ""
 		})
-		require.Equal(t, tc.want, cfg.FastPathSpellRanking)
+		require.Equal(t, tc.want, cfg.FastPathSpellingFilter)
 	}
 }
 

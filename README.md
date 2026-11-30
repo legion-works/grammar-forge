@@ -260,6 +260,16 @@ The optional `ruleId` field in `/correct` and `/correct/stream` identifies the r
 
 LanguageTool-compatible `/v2/check` puts this value in `rule.subId` when available. The `rule.id` field stays model-level, for example `GF_HARPER`.
 
+### API advisory suggestions
+
+To request advisory suggestions, include `"advisory": true` in the JSON body of `POST /correct` or `POST /correct/stream`. If the field is missing or set to `false`, you get the usual response. Other endpoints do not use this option.
+
+Show a suggestion with `"applyable": false` as a warning. This field tells the client not to use `replacement` as the default edit. The `replacements` list uses Harper's order. Apply a candidate only when the user selects it. If there is no candidate, the response contains `"replacement": ""` and `"replacements": []`. This is not a deletion.
+
+In advisory mode, suggestions are in order of span start. The bridge stores advisories as edit rows and includes their IDs in the full response for signals. The logged corrected text does not include advisory edits.
+
+If `applyable` is missing, use the default behavior. In this case, an empty `replacement` can be a deletion.
+
 ### End-to-end smoke (GPU host)
 
 ```bash

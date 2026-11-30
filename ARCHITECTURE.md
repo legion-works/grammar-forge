@@ -227,6 +227,14 @@ In the fast-path test, CoNLL-14 F0.5 increased from 59.64 to 59.80. BEA dev F0.5
 
 With the flag off, suggestions touched 432 gold spelling spans in the two corpora. With the flag on, 14 of those spans had no suggestion. For 7 of the 14, the Harper candidate list included the correct word with the flag off.
 
+**Advisory suggestions (`POST /correct`, `POST /correct/stream`):**
+
+- The request can set `advisory` to `true`. The bridge then keeps Harper lints without an edit and ambiguous spelling candidates, regardless of `GF_FASTPATH_SPELL_RANKING`. A conflicting GECToR candidate prevents the spelling suggestion from becoming advisory.
+- The bridge keeps advisory candidates out of usual edit selection and LLM routing. The sentence cache and singleflight key include advisory mode. The bridge checks advisory spans and applies the chat and dictionary filters. It also removes pairs that the user rejected.
+- After it selects the usual edits and pairs capitalization, `finalize` drops each advisory candidate that overlaps a usual edit. A zero-width insertion also conflicts at the start or the end of an advisory span. The bridge marks the remaining advisories with `applyable: false`. A streaming preview uses the same selection rule without capitalization pairing or logging.
+- The response sorts suggestions by span start in advisory mode. Candidate lists keep Harper's order. `applyable: false` tells clients not to use the first candidate as the default edit.
+- The bridge stores advisories as edit rows and includes their IDs in the full response for signals. Advisory edits do not change the logged corrected text or the quality score. Phase 2 must identify advisory rows for personalization and record the selected candidate.
+
 **LLM wire format selection:**
 - `GF_LLM_FORMAT=grmr_native` → `prompt.Builder` renders the GRMR-V3 native completion format; `llm.Client` posts to `/v1/completions`.
 - `GF_LLM_FORMAT=chat_instruct` (default) → `prompt.Builder` renders a chat-templated `system + user` block; `llm.Client` posts to `/v1/chat/completions`. `chat_template_kwargs:{enable_thinking:false}` is sent for reasoning-capable models.

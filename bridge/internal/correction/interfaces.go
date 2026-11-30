@@ -16,7 +16,8 @@ type Request struct {
 	// style suggestions into the result with category="style". Grammar
 	// suggestions are authoritative: any style edit that overlaps a grammar
 	// edit is dropped. Picky defaults to false; clients opt in.
-	Picky bool
+	Picky    bool
+	Advisory bool
 	// Context carries the ±1 sentence neighbor context for the LLM (Task 6,
 	// GF_LLM_SENTENCE_CONTEXT): prev + "\n" + next (see neighborContext in
 	// segment.go for the exact join semantics), or "" when the feature is

@@ -5,10 +5,19 @@ package harperffi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/grammarforge/bridge/internal/correction"
+	"github.com/grammarforge/bridge/internal/prompt"
+	"github.com/grammarforge/bridge/internal/restserver"
+	"github.com/grammarforge/bridge/internal/store"
 	"github.com/stretchr/testify/require"
 )
 
@@ -271,12 +280,71 @@ func TestResolveSuggestionEdit(t *testing.T) {
 	require.Equal(t, "we received it.", correction.Suggestion{Span: rmSpan, Replacement: rmRepl}.Apply(text))
 }
 
-func TestHarperDoesNotSuggestDeletionForUnknownWord(t *testing.T) {
+func TestHarperRetainsUnknownWordWithoutAnEdit(t *testing.T) {
 	h := New()
 	t.Cleanup(h.Close)
 	got, err := h.Correct(t.Context(), correction.Request{Text: "I use qwzxkvbnmplrt daily."})
 	require.NoError(t, err)
-	require.Empty(t, got)
+	require.Len(t, got, 1)
+	require.Equal(t, correction.Span{Start: 6, End: 19}, got[0].Span)
+	require.Equal(t, correction.CategorySpelling, got[0].Category)
+	require.True(t, got[0].NoCandidate)
+	require.Empty(t, got[0].Replacement)
+	require.Empty(t, got[0].Replacements)
+}
+
+func TestHarperNoCandidateAdvisoryWire(t *testing.T) {
+	h := New()
+	t.Cleanup(h.Close)
+	db, err := store.Open(filepath.Join(t.TempDir(), "corrections.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	svc := correction.NewService(prompt.New(""), []correction.Corrector{h}, nil, db, "test", correction.EscalationPolicy{})
+	svc.SetSentenceCache(8)
+	svc.SetFastPathChatFilters(true)
+	handler := restserver.New(restserver.Config{}, svc).Handler()
+	for _, tc := range []struct {
+		name, text, option string
+		wantCandidates     string
+		wantAdvisory       bool
+	}{
+		{name: "missing opt-in", text: "I use qwzxkvbnmplrt daily. It works."},
+		{name: "explicit false", text: "I use qwzxkvbnmplrt daily. It works.", option: `,"advisory":false`},
+		{name: "opt-in", text: "I use qwzxkvbnmplrt daily. It works.", option: `,"advisory":true`, wantCandidates: `[]`, wantAdvisory: true},
+		{name: "still no opt-in", text: "I use qwzxkvbnmplrt daily. It works."},
+		{name: "code span", text: "I use `qwzxkvbnmplrt` daily.", option: `,"advisory":true`},
+		{name: "real deletion", text: "Yes , I agree.", option: `,"advisory":true`, wantCandidates: `[""]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := fmt.Sprintf(`{"text":%q%s}`, tc.text, tc.option)
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/correct", strings.NewReader(body)))
+			require.Equal(t, http.StatusOK, recorder.Code)
+			var result struct {
+				Suggestions []map[string]json.RawMessage `json:"suggestions"`
+			}
+			require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &result))
+			if tc.wantCandidates == "" {
+				require.Empty(t, result.Suggestions)
+				return
+			}
+			require.Len(t, result.Suggestions, 1)
+			got := result.Suggestions[0]
+			require.Equal(t, `""`, string(got["replacement"]))
+			require.Equal(t, tc.wantCandidates, string(got["replacements"]))
+			if !tc.wantAdvisory {
+				require.NotContains(t, got, "applyable")
+				return
+			}
+			require.Equal(t, "false", string(got["applyable"]))
+			var id int64
+			require.NoError(t, json.Unmarshal(got["id"], &id))
+			require.Positive(t, id)
+			counts, err := db.CountSignals(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, correction.SignalCounts{TotalEdits: 1}, counts)
+		})
+	}
 }
 
 func TestHarperKeepsExplicitRemoveSuggestion(t *testing.T) {
@@ -287,6 +355,7 @@ func TestHarperKeepsExplicitRemoveSuggestion(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	require.Empty(t, got[0].Replacement)
+	require.False(t, got[0].NoCandidate)
 	require.Equal(t, []string{""}, got[0].Replacements)
 	require.Equal(t, "Yes, I agree.", got[0].Apply(text))
 }

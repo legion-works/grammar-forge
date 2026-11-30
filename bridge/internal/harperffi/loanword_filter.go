@@ -138,7 +138,8 @@ func filterLoanwordFalsePositives(text string, sugs []correction.Suggestion, kin
 			continue
 		}
 		gateableWord[i] = wi
-		flagged[wi] = true
+		// A lint without an edit must not extend the chain that suppresses edits.
+		flagged[wi] = flagged[wi] || !s.NoCandidate
 	}
 
 	// Seed foreignness from accented words, then propagate to fixpoint through

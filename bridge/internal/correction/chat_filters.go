@@ -37,9 +37,13 @@ func chatHasTerminalPunctuation(text string) bool {
 func chatUppercase(r rune) bool { return unicode.IsUpper(r) || unicode.IsTitle(r) }
 
 func (c *fastPathChatContext) filter(suggestions []Suggestion) []Suggestion {
+	return filterSuggestions(suggestions, c.suppress)
+}
+
+func filterSuggestions(suggestions []Suggestion, drop func(Suggestion) bool) []Suggestion {
 	var kept []Suggestion
 	for i, suggestion := range suggestions {
-		if c.suppress(suggestion) {
+		if drop(suggestion) {
 			if kept == nil {
 				kept = make([]Suggestion, 0, len(suggestions)-1)
 				kept = append(kept, suggestions[:i]...)

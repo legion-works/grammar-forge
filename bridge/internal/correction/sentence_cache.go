@@ -10,7 +10,7 @@ import (
 
 // sentenceCache stores candidate sets with spans relative to the sentence.
 // Finalization gives IDs for each request. The key includes the model, full
-// system prompt with personalization, sentence text, neighbor context, and picky mode.
+// system prompt with personalization, sentence text, neighbor context, picky mode, and advisory mode.
 // An entry with no candidates counts as a hit. The cache can keep fast-path
 // candidates until finalization. Finalization can remove all of them.
 type sentenceCache struct {
@@ -64,6 +64,14 @@ func sentenceCacheKey(baseModel, system, sentence, context string, picky bool) s
 		h.Write([]byte{1})
 	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (s *Service) sentenceRequestKey(req Request) string {
+	key := sentenceCacheKey(s.baseModel, s.pb.Build(req).System, req.Text, req.Context, req.Picky)
+	if req.Advisory {
+		key += ":advisory"
+	}
+	return key
 }
 
 func (c *sentenceCache) get(key string) (correctionCandidates, bool) {

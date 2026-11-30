@@ -4,6 +4,7 @@
 package correction
 
 import (
+	"encoding/json"
 	"fmt"
 	"unicode/utf8"
 )
@@ -117,6 +118,22 @@ type Suggestion struct {
 	// separately. Serialised with omitempty so the field is absent on JSON for
 	// grammar suggestions.
 	Category string `json:"category,omitempty"`
+	// Applyable is false when the client must not apply a default replacement.
+	Applyable *bool `json:"applyable,omitempty"`
+	// NoCandidate distinguishes a lint without an edit from a deletion.
+	NoCandidate bool `json:"-"`
+}
+
+// MarshalJSON includes an empty candidate list for an advisory without an edit.
+func (s Suggestion) MarshalJSON() ([]byte, error) {
+	type wireSuggestion Suggestion
+	if s.Applyable != nil && !*s.Applyable && len(s.Replacements) == 0 {
+		return json.Marshal(struct {
+			wireSuggestion
+			Replacements []string `json:"replacements"`
+		}{wireSuggestion(s), []string{}})
+	}
+	return json.Marshal(wireSuggestion(s))
 }
 
 // Apply returns original with this suggestion's byte span replaced. Caller
