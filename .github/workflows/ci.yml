@@ -134,8 +134,8 @@ jobs:
       - name: Test Harper native library
         working-directory: bridge/native/harper-c
         run: cargo test --locked
-      - name: Test Harper FFI
-        run: go test -race -count=1 ./internal/harperffi/...
+      - name: Test Harper FFI and REST integration
+        run: go test -race -count=1 ./internal/harperffi/... ./internal/restserver/...
       - name: Test Harper startup wiring
         run: go test -race -count=1 ./cmd/grammarforge/...
       - name: Vet Harper FFI
