@@ -1717,7 +1717,13 @@ describe('Feature 2: split rephrase/synonyms control (vencord parity)', () => {
         expect(bottom - Number.parseFloat(card?.style.bottom ?? '')).toBe(composerTop - 56 - 8)
     })
 
-    it.each([[true, 'direct'], [false, 'direct'], [true, 'retained'], [true, 'removed']] as const)('requires an explicit candidate (available: %s, final: %s)', async (hasCandidates, final) => {
+    it.each([
+        [true, 'direct', 'choose'],
+        [false, 'direct', 'dismiss'],
+        [true, 'retained', 'choose'],
+        [true, 'removed', 'none'],
+        [true, 'direct', 'dismiss'],
+    ] as const)('requires an explicit candidate (available: %s, final: %s, action: %s)', async (hasCandidates, final, action) => {
         const streamed = final !== 'direct'
         signalMock.mockClear()
         const text = 'wrod is fine'
@@ -1778,14 +1784,15 @@ describe('Feature 2: split rephrase/synonyms control (vencord parity)', () => {
         expect(card?.querySelectorAll('[data-action="apply-alt"]')).toHaveLength(hasCandidates ? 2 : 0)
         const candidate = root?.querySelector<HTMLButtonElement>(candidateSelector)
         expect(candidate?.textContent).toBe(hasCandidates ? 'word' : undefined)
-        const action = hasCandidates ? candidate : card?.querySelector<HTMLButtonElement>('[data-action="dismiss"]')
-        expect(action).not.toBeNull()
-        action?.click()
-        await vi.waitFor(() => expect(signalMock).toHaveBeenCalledExactlyOnceWith([hasCandidates
+        const button = action === 'choose' ? candidate : card?.querySelector<HTMLButtonElement>('[data-action="dismiss"]')
+        expect(button).toBeInstanceOf(HTMLButtonElement)
+        button?.click()
+        await vi.waitFor(() => expect(signalMock).toHaveBeenCalled(), { timeout: 4000 })
+        expect(signalMock).toHaveBeenCalledExactlyOnceWith([action === 'choose'
             ? { id: 42, action: 'accepted', category: 'spelling', source: 'vencord', replacement: 'word' }
             : { id: 42, action: 'rejected', category: 'spelling', source: 'vencord' },
-        ]), { timeout: 4000 })
-        expect(composer.textContent).toBe(hasCandidates ? 'word is fine' : text)
+        ])
+        expect(composer.textContent).toBe(action === 'choose' ? 'word is fine' : text)
     })
 
     it('a dblclick no longer auto-opens the synonyms popover (Feature 2c)', async () => {
