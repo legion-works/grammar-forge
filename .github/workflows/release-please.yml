@@ -32,5 +32,9 @@ jobs:
         if: ${{ !cancelled() && steps.rp.outputs.pr != '' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_PR_BRANCH: ${{ fromJSON(steps.rp.outputs.pr).headBranchName }}
-        run: gh workflow run ci.yml -R "${{ github.repository }}" --ref "$RELEASE_PR_BRANCH"
+          # GitHub evaluates step env even when `if` is false, so fromJSON on an
+          # empty output breaks the template. Parse the JSON in the shell.
+          RELEASE_PR: ${{ steps.rp.outputs.pr }}
+        run: |
+          branch=$(jq -er '.headBranchName' <<<"$RELEASE_PR")
+          gh workflow run ci.yml -R "${{ github.repository }}" --ref "$branch"
