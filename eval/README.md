@@ -330,16 +330,17 @@ Rollback changes only the configuration.
 `run_all.sh` reports results and exits 0 by default. With `GF_GATE=1`, all
 requested steps must give a `"pass"` result.
 
-- The golden step runs with `--require-exact`. The clean step runs with
-  `--max-fp-rate` derived from `clean_baseline.json` (`fp_rate`×100 rounded
-  to one decimal + 2pp — currently 11.6% + 2pp = 13.6, PERCENT units).
+- The golden step runs with `--require-exact`. The clean step sets
+  `--max-fp-rate` from `clean_baseline.json`. Multiply `fp_rate` by 100 and
+  round to one digit after the decimal point. Then add two percentage points.
+  The current limit is 13.6% (11.6% plus two percentage points).
 - Each run has a different log directory in `eval/logs/run_all/`.
   `lib_summary.py` reads these logs and writes `eval/run_all_summary.json`.
   The file contains the scores and one of four gate states for each step:
-  - `"pass"` — exit 0 with correct metrics and case counts.
-  - `"fail"` — the golden or clean score was outside its permitted range.
-  - `"skipped"` — the script did not start the step because of missing data or a flag.
-  - `"error"` — no status, an error exit, a request error, or missing or
+  - `"pass"`: exit 0 with correct metrics and case counts.
+  - `"fail"`: the golden or clean score was not in the permitted range.
+  - `"skipped"`: the script did not start the step because of missing data or a flag.
+  - `"error"`: no status, an error exit, a request error, or missing or
     invalid metrics or case counts.
 
 The summary lists the requested steps and explicit opt-outs. `GF_SKIP_RESTART=1`
@@ -537,12 +538,13 @@ GF_SKIP_RESTART=1 eval/run_all.sh http://127.0.0.1:8001
 - Uses `python3` if `eval/.venv/bin/python` is missing or not executable.
 - Steps continue after a failure. The script marks missing corpora as skipped.
   Run `get_benchmarks.sh` for CoNLL and BEA. See §2 for the JFLEG corpus.
-- Prints a per-step status table (`ok` / `fail(rc=N)` / `skipped`) and writes
-  `eval/run_all_summary.json` (timestamp, bridge commit, bridge URL, per-step headline
-  metrics + gate state — see §8 — and the list of per-step artifact files:
+- Prints a status table for each step (`ok` / `fail(rc=N)` / `skipped`). The
+  script writes the timestamp, bridge commit, bridge URL, scores, and gate states
+  to `eval/run_all_summary.json`. See §8 for the gate states. The summary lists
+  these output files:
   `results.json`, `results.latency.json`, `clean_corpus.runs.json`,
   `benchmarks/conll14/conll14_results.json`, `benchmarks/bea19/bea19_results.json`,
-  `jfleg_results.json`, `calibration_results.json`).
+  `jfleg_results.json`, `calibration_results.json`.
 - Set `GF_GATE=1` to use the gate (§8).
 
 `test_run_all_summary.py` uses a fake bridge to test the summary and request counts.
