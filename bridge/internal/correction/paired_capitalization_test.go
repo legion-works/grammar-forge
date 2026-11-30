@@ -215,7 +215,7 @@ func TestPairedCapitalizationSuppressedAfterRejectRefresh(t *testing.T) {
 		require.Positive(t, joint.ID)
 		require.Equal(t, ", they", store.lastEvent.Edits[0].Original)
 		require.Equal(t, ". They", store.lastEvent.Edits[0].Replacement)
-		require.NoError(t, svc.Signal(ctx, joint.ID, SignalRejected))
+		require.NoError(t, svc.Signal(ctx, joint.ID, SignalRejected, nil))
 		require.Equal(t, joint.ID, store.lastID)
 		require.Equal(t, SignalRejected, store.lastSignal)
 	}

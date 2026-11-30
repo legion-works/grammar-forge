@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
@@ -17,6 +18,129 @@ func newTestStore(t *testing.T) *SQLite {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.Close() })
 	return s
+}
+
+func TestOpenMigratesLegacyEditsWithoutChangingRows(t *testing.T) {
+	fresh, _ := createEditsFixture(t, schema)
+	freshShape := editColumnShape(t, fresh)
+	require.NoError(t, fresh.Close())
+	for _, tc := range []struct {
+		name, partialSchema, suggestion string
+		advisory                        int
+		applied                         sql.NullString
+	}{
+		{name: "legacy", suggestion: "dog"},
+		{
+			name: "applied replacement only", suggestion: "fox", applied: sql.NullString{String: "fox", Valid: true},
+			partialSchema: `ALTER TABLE edits ADD COLUMN applied_replacement TEXT;
+				UPDATE edits SET applied_replacement = 'fox' WHERE id = 11;`,
+		},
+		{
+			name: "advisory only", advisory: 1,
+			partialSchema: `ALTER TABLE edits ADD COLUMN advisory INTEGER NOT NULL DEFAULT 0;
+				UPDATE edits SET advisory = 1 WHERE id = 11;`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			legacy, path := createEditsFixture(t, legacyEditsFixture+tc.partialSchema)
+			require.NoError(t, legacy.Close())
+			for range 2 {
+				opened, err := Open(path)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = opened.Close() })
+				var advisory int
+				var applied sql.NullString
+				var signalTS int64
+				require.NoError(t, opened.db.QueryRow(`SELECT advisory, applied_replacement, signal_ts FROM edits WHERE id = 11`).Scan(&advisory, &applied, &signalTS))
+				require.Equal(t, tc.advisory, advisory)
+				require.Equal(t, tc.applied, applied)
+				require.EqualValues(t, 12, signalTS)
+				examples, err := opened.PersonalizationExamples(t.Context())
+				require.NoError(t, err)
+				var want []correction.EditPair
+				if tc.suggestion != "" {
+					want = append(want, correction.EditPair{Original: "cat", Suggestion: tc.suggestion, Count: 1})
+				}
+				want = append(want, correction.EditPair{Original: "extra", Suggestion: "", Count: 1})
+				require.Equal(t, want, examples.Accepted)
+				if tc.partialSchema == "" {
+					require.Equal(t, freshShape, editColumnShape(t, opened.db))
+				} else {
+					require.ElementsMatch(t, freshShape, editColumnShape(t, opened.db))
+				}
+				require.NoError(t, opened.Close())
+			}
+		})
+	}
+}
+
+func createEditsFixture(t *testing.T, fixtureSchema string) (*sql.DB, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "corrections.db")
+	db, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	_, err = db.Exec(fixtureSchema)
+	require.NoError(t, err)
+	return db, path
+}
+
+const legacyEditsFixture = `
+		CREATE TABLE corrections (
+			id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, source TEXT NOT NULL,
+			original TEXT NOT NULL, suggestion TEXT NOT NULL, model TEXT NOT NULL,
+			rule_id TEXT, context TEXT, base_model TEXT, adapter TEXT
+		);
+		CREATE TABLE edits (
+			id INTEGER PRIMARY KEY, correction_id INTEGER NOT NULL, span_start INTEGER NOT NULL,
+			span_end INTEGER NOT NULL, original TEXT NOT NULL, replacement TEXT NOT NULL,
+			model TEXT NOT NULL, category TEXT, rule_id TEXT, confidence REAL,
+			signal TEXT, signal_ts INTEGER
+		);
+		INSERT INTO corrections VALUES (7, 10, 'browser', 'cat', 'dog', 'harper', NULL, NULL, NULL, NULL);
+		INSERT INTO edits VALUES (11, 7, 0, 3, 'cat', 'dog', 'harper', 'spelling', 'SpellCheck', 0.9, 'accepted', 12);
+		INSERT INTO corrections VALUES (8, 10, 'browser', 'extra', '', 'harper', NULL, NULL, NULL, NULL);
+		INSERT INTO edits VALUES (12, 8, 0, 5, 'extra', '', 'harper', NULL, NULL, 0.9, 'accepted', 11);
+`
+
+type editColumn struct {
+	name, kind          string
+	defaultValue        sql.NullString
+	notNull, primaryKey bool
+}
+
+func editColumnShape(t *testing.T, db *sql.DB) []editColumn {
+	t.Helper()
+	rows, err := db.Query(`SELECT name, type, dflt_value, "notnull", pk FROM pragma_table_info('edits') ORDER BY cid`)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	var columns []editColumn
+	for rows.Next() {
+		var column editColumn
+		require.NoError(t, rows.Scan(&column.name, &column.kind, &column.defaultValue, &column.notNull, &column.primaryKey))
+		columns = append(columns, column)
+	}
+	require.NoError(t, rows.Err())
+	return columns
+}
+
+func TestAdvisoryMigrationTakesWriteLockBeforeInspection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "corrections.db")
+	writer, err := Open(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = writer.Close() })
+	tx, err := writer.db.Begin()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback() })
+	_, err = tx.Exec(`INSERT INTO corrections (ts, source, original, suggestion, model) VALUES (10, 'browser', 'cat', 'dog', 'harper')`)
+	require.NoError(t, err)
+	migration, err := sql.Open("sqlite", "file:"+path+"?mode=rw&_pragma=busy_timeout(0)")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = migration.Close() })
+	require.True(t, IsBusy(migrateAdvisoryEdits(migration)), "migration must take the write lock even when the columns exist")
+	require.NoError(t, tx.Commit())
+	require.NoError(t, migrateAdvisoryEdits(migration))
+	require.NoError(t, migrateAdvisoryEdits(migration))
 }
 
 func TestOpenChecksDatabaseWriteAccess(t *testing.T) {
@@ -136,8 +260,86 @@ func TestLogSignalUpdatesRow(t *testing.T) {
 		Edits: []correction.EditRecord{{Original: "a", Replacement: "b", Model: correction.ModelLLM}},
 	})
 	require.NoError(t, err)
-	require.NoError(t, s.LogSignal(ctx, editIDs[0], correction.SignalAccepted))
-	require.NoError(t, s.LogSignal(ctx, 99999, correction.SignalRejected)) // missing id: no error, no-op
+	require.NoError(t, s.LogSignal(ctx, editIDs[0], correction.SignalAccepted, nil))
+	require.NoError(t, s.LogSignal(ctx, 99999, correction.SignalRejected, nil)) // missing id: no error, no-op
+}
+
+func TestLatestSignalClearsReplacementUnlessAcceptedWithText(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	_, editIDs, err := s.LogCorrection(ctx, correction.Event{
+		Original: "cat", Edits: []correction.EditRecord{{SpanEnd: 3, Original: "cat", Replacement: "dog"}},
+	})
+	require.NoError(t, err)
+	id := editIDs[0]
+	text := "fox"
+	for _, tc := range []struct {
+		name        string
+		signal      correction.Signal
+		replacement *string
+	}{
+		{"ignored with text", correction.SignalIgnored, &text},
+		{"rejected with text", correction.SignalRejected, &text},
+		{"accepted without text", correction.SignalAccepted, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, s.LogSignal(ctx, id, correction.SignalAccepted, &text))
+			var logged sql.NullString
+			require.NoError(t, s.db.QueryRow(`SELECT applied_replacement FROM edits WHERE id = ?`, id).Scan(&logged))
+			require.Equal(t, sql.NullString{String: "fox", Valid: true}, logged)
+			require.NoError(t, s.LogSignal(ctx, id, tc.signal, tc.replacement))
+			var signal string
+			require.NoError(t, s.db.QueryRow(`SELECT signal, applied_replacement FROM edits WHERE id = ?`, id).Scan(&signal, &logged))
+			require.Equal(t, string(tc.signal), signal)
+			require.False(t, logged.Valid)
+		})
+	}
+}
+
+func TestPersonalizationLearnsAcceptedAdvisoryOnlyWithChosenCandidate(t *testing.T) {
+	empty, chosen := "", "book"
+	for _, tc := range []struct {
+		name    string
+		applied *string
+		want    []correction.EditPair
+	}{
+		{name: "omitted"},
+		{name: "empty", applied: &empty},
+		{name: "chosen", applied: &chosen, want: []correction.EditPair{{Original: "zzzz", Suggestion: "book", Count: 1}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestStore(t)
+			ctx := t.Context()
+			_, ids, err := s.LogCorrection(ctx, correction.Event{
+				Original: "zzzz", Edits: []correction.EditRecord{{SpanEnd: 4, Original: "zzzz", Replacement: "tree", Advisory: true}},
+			})
+			require.NoError(t, err)
+			require.NoError(t, s.LogSignal(ctx, ids[0], correction.SignalAccepted, tc.applied))
+			got, err := s.PersonalizationExamples(ctx)
+			require.NoError(t, err)
+			if tc.want == nil {
+				require.Empty(t, got.Accepted)
+			} else {
+				require.Equal(t, tc.want, got.Accepted)
+			}
+		})
+	}
+}
+
+func TestPersonalizationCountsDismissalsOfNoCandidateAdvisories(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	for _, signal := range []correction.Signal{correction.SignalRejected, correction.SignalIgnored, correction.SignalRejected} {
+		_, ids, err := s.LogCorrection(ctx, correction.Event{
+			Original: "zzzz", Edits: []correction.EditRecord{{SpanEnd: 4, Original: "zzzz", Advisory: true}},
+		})
+		require.NoError(t, err)
+		require.NoError(t, s.LogSignal(ctx, ids[0], signal, nil))
+	}
+	got, err := s.PersonalizationExamples(ctx)
+	require.NoError(t, err)
+	require.Empty(t, got.Accepted)
+	require.Equal(t, []correction.EditPair{{Original: "zzzz", Suggestion: "", Count: 3}}, got.Rejected)
 }
 
 // TestLogTone: tone_signals table exists, inserts a row with the JSON tag
@@ -194,7 +396,7 @@ func TestPersonalizationExamplesGroupsAcceptedAndRejected(t *testing.T) {
 			Edits: []correction.EditRecord{{SpanStart: 0, SpanEnd: 1, Original: orig, Replacement: sug, Model: correction.ModelLLM}},
 		})
 		require.NoError(t, err)
-		require.NoError(t, s.LogSignal(ctx, editIDs[0], correction.SignalAccepted))
+		require.NoError(t, s.LogSignal(ctx, editIDs[0], correction.SignalAccepted, nil))
 	}
 	mkAccepted("a", "b")
 	mkAccepted("c", "d")
@@ -207,7 +409,7 @@ func TestPersonalizationExamplesGroupsAcceptedAndRejected(t *testing.T) {
 			Edits: []correction.EditRecord{{SpanStart: 0, SpanEnd: 1, Original: orig, Replacement: sug, Model: correction.ModelLLM}},
 		})
 		require.NoError(t, err)
-		require.NoError(t, s.LogSignal(ctx, editIDs[0], correction.SignalRejected))
+		require.NoError(t, s.LogSignal(ctx, editIDs[0], correction.SignalRejected, nil))
 	}
 	for i := 0; i < 3; i++ {
 		mkRejected("x", "y")
@@ -257,7 +459,7 @@ func TestPersonalizationExamplesIgnoresSignallessRows(t *testing.T) {
 		Edits: []correction.EditRecord{{SpanStart: 0, SpanEnd: 1, Original: "r", Replacement: "s", Model: correction.ModelLLM}},
 	})
 	require.NoError(t, err)
-	require.NoError(t, s.LogSignal(ctx, id1[0], correction.SignalAccepted))
+	require.NoError(t, s.LogSignal(ctx, id1[0], correction.SignalAccepted, nil))
 
 	got, err := s.PersonalizationExamples(ctx)
 	require.NoError(t, err)
@@ -284,7 +486,7 @@ func TestPersonalizationExamplesRejectedOrderByRecency(t *testing.T) {
 			Edits: []correction.EditRecord{{SpanStart: 0, SpanEnd: len(orig), Original: orig, Replacement: sug, Model: correction.ModelLLM}},
 		})
 		require.NoError(t, err)
-		require.NoError(t, s.LogSignal(ctx, editIDs[0], correction.SignalRejected))
+		require.NoError(t, s.LogSignal(ctx, editIDs[0], correction.SignalRejected, nil))
 	}
 
 	// OLD pair with HIGH count (5x) — under the old ORDER BY c DESC this
@@ -332,8 +534,8 @@ func TestCountSignalsAggregatesBySignal(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	require.NoError(t, s.LogSignal(ctx, editIDs[0], correction.SignalAccepted))
-	require.NoError(t, s.LogSignal(ctx, editIDs[1], correction.SignalRejected))
+	require.NoError(t, s.LogSignal(ctx, editIDs[0], correction.SignalAccepted, nil))
+	require.NoError(t, s.LogSignal(ctx, editIDs[1], correction.SignalRejected, nil))
 	// editIDs[2] intentionally left unsignaled
 
 	got, err := s.CountSignals(ctx)
@@ -362,7 +564,7 @@ func TestPruneOlderThanKeepsSignaledRows(t *testing.T) {
 		Edits: []correction.EditRecord{{Original: "keep", Replacement: "kept", Model: "llm"}},
 	})
 	require.NoError(t, err)
-	require.NoError(t, s.LogSignal(context.Background(), keepIDs[0], correction.SignalAccepted))
+	require.NoError(t, s.LogSignal(context.Background(), keepIDs[0], correction.SignalAccepted, nil))
 	// Old row WITHOUT a signal (must be pruned).
 	_, _, err = s.LogCorrection(context.Background(), correction.Event{
 		Source: "browser", Original: "drop", Suggestion: "dropped", Model: "llm",
@@ -414,7 +616,7 @@ func TestLogSignalAttributesToOneEdit(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	require.NoError(t, s.LogSignal(context.Background(), editIDs[0], correction.SignalAccepted))
+	require.NoError(t, s.LogSignal(context.Background(), editIDs[0], correction.SignalAccepted, nil))
 	data, err := s.PersonalizationExamples(context.Background())
 	require.NoError(t, err)
 	require.Len(t, data.Accepted, 1)
@@ -433,7 +635,7 @@ func TestPersonalizationNegativePoolCountsIgnored(t *testing.T) {
 			Edits: []correction.EditRecord{{SpanStart: 0, SpanEnd: 4, Original: "grey", Replacement: "gray", Model: "llm"}},
 		})
 		require.NoError(t, err)
-		require.NoError(t, s.LogSignal(context.Background(), editIDs[0], correction.SignalIgnored))
+		require.NoError(t, s.LogSignal(context.Background(), editIDs[0], correction.SignalIgnored, nil))
 	}
 	data, err := s.PersonalizationExamples(context.Background())
 	require.NoError(t, err)
@@ -452,7 +654,7 @@ func TestPersonalizationNegativePoolCombinesRejectedAndIgnored(t *testing.T) {
 			Edits: []correction.EditRecord{{SpanStart: 2, SpanEnd: 3, Original: "e", Replacement: "a", Model: correction.ModelLLM}},
 		})
 		require.NoError(t, err)
-		require.NoError(t, store.LogSignal(ctx, ids[0], signal))
+		require.NoError(t, store.LogSignal(ctx, ids[0], signal, nil))
 	}
 	got, err := store.PersonalizationExamples(ctx)
 	require.NoError(t, err)
@@ -484,8 +686,8 @@ func TestPersonalizationExamplesReconstructsWordPairsFromFragments(t *testing.T)
 		},
 	})
 	require.NoError(t, err)
-	require.NoError(t, s.LogSignal(ctx, editIDs[0], correction.SignalAccepted))
-	require.NoError(t, s.LogSignal(ctx, editIDs[1], correction.SignalAccepted))
+	require.NoError(t, s.LogSignal(ctx, editIDs[0], correction.SignalAccepted, nil))
+	require.NoError(t, s.LogSignal(ctx, editIDs[1], correction.SignalAccepted, nil))
 
 	got, err := s.PersonalizationExamples(ctx)
 	require.NoError(t, err)
@@ -513,7 +715,7 @@ func TestPersonalizationExamplesReconstructsWordPairFromTailFragment(t *testing.
 		},
 	})
 	require.NoError(t, err)
-	require.NoError(t, s.LogSignal(ctx, editIDs[0], correction.SignalAccepted))
+	require.NoError(t, s.LogSignal(ctx, editIDs[0], correction.SignalAccepted, nil))
 
 	got, err := s.PersonalizationExamples(ctx)
 	require.NoError(t, err)
@@ -568,7 +770,7 @@ func seedPersonalizationEdit(t *testing.T, s *SQLite, original string, start, en
 	require.NoError(t, err)
 	_, err = s.db.ExecContext(ctx, `UPDATE edits SET span_start = ?, span_end = ? WHERE id = ?`, start, end, editIDs[0])
 	require.NoError(t, err)
-	require.NoError(t, s.LogSignal(ctx, editIDs[0], signal))
+	require.NoError(t, s.LogSignal(ctx, editIDs[0], signal, nil))
 }
 
 // An edit whose reconstruction produces pairOriginal == pairSuggestion is a
@@ -588,7 +790,7 @@ func TestPersonalizationExamplesSkipsIdenticalReconstructedPair(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	require.NoError(t, s.LogSignal(ctx, editIDs[0], correction.SignalAccepted))
+	require.NoError(t, s.LogSignal(ctx, editIDs[0], correction.SignalAccepted, nil))
 
 	got, err := s.PersonalizationExamples(ctx)
 	require.NoError(t, err)
@@ -609,7 +811,7 @@ func TestPersonalizationExamplesGroupsSameWordPairAcrossCorrections(t *testing.T
 			},
 		})
 		require.NoError(t, err)
-		require.NoError(t, s.LogSignal(ctx, editIDs[0], correction.SignalAccepted))
+		require.NoError(t, s.LogSignal(ctx, editIDs[0], correction.SignalAccepted, nil))
 	}
 	logAccepted()
 	logAccepted()
@@ -635,7 +837,7 @@ func TestPersonalizationExamplesRejectedHonorsCountThresholdOnReconstructedPair(
 			},
 		})
 		require.NoError(t, err)
-		require.NoError(t, s.LogSignal(ctx, editIDs[0], correction.SignalIgnored))
+		require.NoError(t, s.LogSignal(ctx, editIDs[0], correction.SignalIgnored, nil))
 	}
 	logIgnored()
 	logIgnored()
@@ -913,9 +1115,9 @@ func TestSignalRatesByModelCategory(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Len(t, editIDs, 3)
-	require.NoError(t, st.LogSignal(ctx, editIDs[0], correction.SignalAccepted))
-	require.NoError(t, st.LogSignal(ctx, editIDs[1], correction.SignalAccepted))
-	require.NoError(t, st.LogSignal(ctx, editIDs[2], correction.SignalRejected))
+	require.NoError(t, st.LogSignal(ctx, editIDs[0], correction.SignalAccepted, nil))
+	require.NoError(t, st.LogSignal(ctx, editIDs[1], correction.SignalAccepted, nil))
+	require.NoError(t, st.LogSignal(ctx, editIDs[2], correction.SignalRejected, nil))
 	// An ignored edit must appear in NEITHER count — log one and ignore it.
 	_, moreIDs, err := st.LogCorrection(ctx, correction.Event{
 		Source: correction.SourceBrowser, Original: "x", Suggestion: "y",
@@ -923,7 +1125,7 @@ func TestSignalRatesByModelCategory(t *testing.T) {
 		Edits: []correction.EditRecord{{SpanStart: 0, SpanEnd: 1, Original: "x", Replacement: "y", Model: correction.ModelLLM}},
 	})
 	require.NoError(t, err)
-	require.NoError(t, st.LogSignal(ctx, moreIDs[0], correction.SignalIgnored))
+	require.NoError(t, st.LogSignal(ctx, moreIDs[0], correction.SignalIgnored, nil))
 
 	rates, err := st.SignalRates(ctx)
 	require.NoError(t, err)

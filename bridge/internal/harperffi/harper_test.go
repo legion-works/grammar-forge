@@ -360,6 +360,46 @@ func TestHarperKeepsExplicitRemoveSuggestion(t *testing.T) {
 	require.Equal(t, "Yes, I agree.", got[0].Apply(text))
 }
 
+func TestHarperDeletionBesideNoCandidateAdvisory(t *testing.T) {
+	h := New()
+	t.Cleanup(h.Close)
+	db, err := store.Open(filepath.Join(t.TempDir(), "corrections.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	svc := correction.NewService(prompt.New(""), []correction.Corrector{h}, nil, db, "test", correction.EscalationPolicy{})
+	handler := restserver.New(restserver.Config{}, svc).Handler()
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/correct",
+		strings.NewReader(`{"text":"Yes , I agree. I use qwzxkvbnmplrt daily.","advisory":true}`)))
+	require.Equal(t, http.StatusOK, response.Code)
+	var result struct {
+		Suggestions []map[string]json.RawMessage `json:"suggestions"`
+	}
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &result))
+	require.Len(t, result.Suggestions, 2)
+	deletion, advisory := result.Suggestions[0], result.Suggestions[1]
+	require.Equal(t, `""`, string(deletion["replacement"]))
+	require.Equal(t, `[""]`, string(deletion["replacements"]))
+	require.NotContains(t, deletion, "applyable")
+	require.Equal(t, `""`, string(advisory["replacement"]))
+	require.Equal(t, `[]`, string(advisory["replacements"]))
+	require.Equal(t, "false", string(advisory["applyable"]))
+
+	for _, edit := range []map[string]json.RawMessage{deletion, advisory} {
+		response = httptest.NewRecorder()
+		body := fmt.Sprintf(`{"id":%s,"signal":"accepted"}`, edit["id"])
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/signal", strings.NewReader(body)))
+		require.Equal(t, http.StatusNoContent, response.Code)
+		require.Empty(t, response.Body.String())
+	}
+	counts, err := db.CountSignals(t.Context())
+	require.NoError(t, err)
+	require.EqualValues(t, 2, counts.Accepted)
+	examples, err := db.PersonalizationExamples(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []correction.EditPair{{Original: "Yes ,", Suggestion: "Yes,", Count: 1}}, examples.Accepted)
+}
+
 func TestHarperNoLintsCleanText(t *testing.T) {
 	h := New()
 	defer h.Close()

@@ -43,7 +43,9 @@ CREATE TABLE IF NOT EXISTS edits (
     rule_id       TEXT,
     confidence    REAL,
     signal        TEXT,
-    signal_ts     INTEGER
+    signal_ts     INTEGER,
+    applied_replacement TEXT,
+    advisory      INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_edits_correction ON edits(correction_id);
 CREATE INDEX IF NOT EXISTS idx_edits_category   ON edits(category);
@@ -84,7 +86,42 @@ func Open(path string) (*SQLite, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("create schema in %q: %w", path, err)
 	}
+	if err := migrateAdvisoryEdits(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("migrate edits in %q: %w", path, err)
+	}
 	return &SQLite{db: db}, nil
+}
+
+func migrateAdvisoryEdits(db *sql.DB) error {
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	// Get the write lock before the schema query. A WAL snapshot can prevent the write.
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return err
+	}
+	defer func() { _, _ = conn.ExecContext(ctx, "ROLLBACK") }()
+	// Earlier clients do not request advisories. Each row from the previous schema can use the default.
+	for _, column := range []struct{ name, statement string }{
+		{"applied_replacement", `ALTER TABLE edits ADD COLUMN applied_replacement TEXT`},
+		{"advisory", `ALTER TABLE edits ADD COLUMN advisory INTEGER NOT NULL DEFAULT 0`},
+	} {
+		var exists bool
+		if err := conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info('edits') WHERE name = ?)`, column.name).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			if _, err := conn.ExecContext(ctx, column.statement); err != nil {
+				return err
+			}
+		}
+	}
+	_, err = conn.ExecContext(ctx, "COMMIT")
+	return err
 }
 
 // IsBusy reports if SQLite could not get a lock on the database.
@@ -127,10 +164,10 @@ func (s *SQLite) LogCorrection(ctx context.Context, ev correction.Event) (int64,
 	for _, e := range ev.Edits {
 		r, err := tx.ExecContext(
 			ctx,
-			`INSERT INTO edits (correction_id, span_start, span_end, original, replacement, model, category, rule_id, confidence)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO edits (correction_id, span_start, span_end, original, replacement, model, category, rule_id, confidence, advisory)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			id, e.SpanStart, e.SpanEnd, e.Original, e.Replacement,
-			string(e.Model), e.Category, e.RuleID, e.Confidence,
+			string(e.Model), e.Category, e.RuleID, e.Confidence, e.Advisory,
 		)
 		if err != nil {
 			return 0, nil, fmt.Errorf("insert edit: %w", err)
@@ -147,12 +184,17 @@ func (s *SQLite) LogCorrection(ctx context.Context, ev correction.Event) (int64,
 	return id, editIDs, nil
 }
 
-// LogSignal records a user reaction on ONE edit. Unknown ids are a no-op.
-func (s *SQLite) LogSignal(ctx context.Context, editID int64, signal correction.Signal) error {
+// LogSignal records the latest reaction to one edit. Only an accepted signal
+// with a replacement stores that text. All other signals clear the value so a
+// dismissal uses the first candidate. It ignores unknown IDs.
+func (s *SQLite) LogSignal(ctx context.Context, editID int64, signal correction.Signal, appliedReplacement *string) error {
+	if signal != correction.SignalAccepted {
+		appliedReplacement = nil
+	}
 	_, err := s.db.ExecContext(
 		ctx,
-		`UPDATE edits SET signal = ?, signal_ts = ? WHERE id = ?`,
-		string(signal), time.Now().UnixMilli(), editID,
+		`UPDATE edits SET signal = ?, signal_ts = ?, applied_replacement = ? WHERE id = ?`,
+		string(signal), time.Now().UnixMilli(), appliedReplacement, editID,
 	)
 	if err != nil {
 		return fmt.Errorf("update signal: %w", err)
@@ -412,13 +454,15 @@ func countWords(s string) int {
 // (a single reject is not a strong signal; three is a pattern). Both
 // sets are capped at 20 rows. Rows with signal IS NULL (no user
 // reaction) are ignored on both paths.
+// An advisory has no default edit. Use only a non-empty applied replacement for an accepted example.
 func (s *SQLite) PersonalizationExamples(ctx context.Context) (correction.PersonalizationData, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT e.id, c.original, e.span_start, e.span_end, e.replacement, e.signal, COALESCE(e.signal_ts, 0)
+		SELECT e.id, c.original, e.span_start, e.span_end, COALESCE(e.applied_replacement, e.replacement), e.signal, COALESCE(e.signal_ts, 0)
 		FROM edits e
 		JOIN corrections c ON c.id = e.correction_id
 		WHERE e.signal IS NOT NULL
 		  AND e.signal IN ('accepted', 'rejected', 'ignored')
+		  AND (e.advisory = 0 OR e.signal <> 'accepted' OR COALESCE(e.applied_replacement, '') <> '')
 		ORDER BY COALESCE(e.signal_ts, 0) DESC, e.id DESC`)
 	if err != nil {
 		return correction.PersonalizationData{}, fmt.Errorf("query pairs: %w", err)

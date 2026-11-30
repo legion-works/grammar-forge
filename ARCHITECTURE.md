@@ -94,6 +94,16 @@ Harper alone used 2.195 ms of CPU time for each CoNLL-14 sentence, compared with
 - Depends on: `correction` (implements `correction.Store`).
 - Used by: `bridge/cmd/grammarforge/main.go`, `personalization`.
 
+New databases have `edits.advisory` and `edits.applied_replacement`. The store adds missing columns when it opens a database from a previous version.
+The migration does not change values in other columns. Rows from the previous schema have `advisory = 0` and `applied_replacement = NULL`.
+New advisory rows have `advisory = 1`.
+
+The latest signal replaces the previous signal. Only an `accepted` signal with a replacement stores that text. All other signals clear it.
+An advisory has no default replacement. `PersonalizationExamples` uses an accepted advisory only if it has a non-empty applied replacement. It uses that replacement in the example.
+A `rejected` or `ignored` advisory signal counts against the first candidate, or against an empty replacement if there is no candidate. Suppression removes the full advisory, not only that candidate.
+
+A rollback to a bridge version from before this migration keeps the two columns. The earlier bridge does not read them and does not apply the advisory filter to personalization examples.
+
 **Fast-path correctors:**
 - Harper checks spelling, style, and punctuation. GECToR checks structural grammar. Additional GECToR passes use the previous corrected text. The loop stops when a pass finds no edits. GECToR maps spans to the input text before `mergePasses` resolves conflicts.
 - Location: `bridge/internal/harperffi/` and `bridge/internal/gector/`
@@ -233,7 +243,7 @@ With the flag off, suggestions touched 432 gold spelling spans in the two corpor
 - The bridge keeps advisory candidates out of usual edit selection and LLM routing. The sentence cache and singleflight key include advisory mode. The bridge checks advisory spans and applies the chat and dictionary filters. It also removes pairs that the user rejected.
 - After it selects the usual edits and pairs capitalization, `finalize` drops each advisory candidate that overlaps a usual edit. A zero-width insertion also conflicts at the start or the end of an advisory span. The bridge marks the remaining advisories with `applyable: false`. A streaming preview uses the same selection rule without capitalization pairing or logging.
 - The response sorts suggestions by span start in advisory mode. Candidate lists keep Harper's order. `applyable: false` tells clients not to use the first candidate as the default edit.
-- The bridge stores advisories as edit rows and includes their IDs in the full response for signals. Advisory edits do not change the logged corrected text or the quality score. Phase 2 must identify advisory rows for personalization and record the selected candidate.
+- The bridge marks advisory edit rows and includes their IDs in the full response for signals. Advisory edits do not change the logged corrected text or the quality score.
 
 **LLM wire format selection:**
 - `GF_LLM_FORMAT=grmr_native` → `prompt.Builder` renders the GRMR-V3 native completion format; `llm.Client` posts to `/v1/completions`.
@@ -262,8 +272,8 @@ With the flag off, suggestions touched 432 gold spelling spans in the two corpor
 1. `restserver.handleSynonyms` → `Service.Synonyms` → `thesaurus.Lookup(word)`. Returns `[]` (always non-nil JSON) for unknown words, disabled feature, or nil thesaurus.
 
 **Signal logging (`POST /signal`):**
-1. `restserver.handleSignal` decodes `{id, signal}` — `bridge/internal/restserver/handlers.go`.
-2. `Service.Signal` validates `signal ∈ {accepted, rejected, ignored}` and calls `store.LogSignal(correctionID, signal)`.
+1. `restserver.handleSignal` reads the edit `id`, the `signal`, and the optional `replacement` string. The string limit is 256 bytes.
+2. `Service.Signal` checks the signal. `store.LogSignal` uses the replacement only for `accepted`.
 
 **Stats (`GET /stats`):**
 1. `restserver.handleStats` returns correction and signal counts, `top_issues`, `streak`, and `words_this_week`. It includes `cache_metrics` and optional `signal_rates`. The breaker can report `closed` before any request. `overedit_firings` omits rules with zero firings.

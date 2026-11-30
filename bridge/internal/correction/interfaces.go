@@ -214,6 +214,7 @@ type EditRecord struct {
 	Category    string
 	RuleID      string
 	Confidence  float64
+	Advisory    bool
 }
 
 // WordAllowlist reports whether a word is in the user dictionary. Injected
@@ -228,7 +229,7 @@ type Store interface {
 	// LogCorrection inserts the event plus one edits row per Event.Edits entry.
 	// Returns the correction row id and the edit row ids (parallel to Edits).
 	LogCorrection(ctx context.Context, ev Event) (id int64, editIDs []int64, err error)
-	LogSignal(ctx context.Context, correctionID int64, signal Signal) error
+	LogSignal(ctx context.Context, editID int64, signal Signal, appliedReplacement *string) error
 	// CountCorrections returns the total number of logged corrections.
 	CountCorrections(ctx context.Context) (int64, error)
 	// CountSignals aggregates the edits table by signal value for /stats.

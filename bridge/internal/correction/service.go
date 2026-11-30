@@ -1143,6 +1143,7 @@ func (s *Service) finalize(ctx context.Context, req Request, candidates correcti
 			Category:    sg.Category,
 			RuleID:      sg.RuleID,
 			Confidence:  sg.Confidence,
+			Advisory:    sg.Applyable != nil && !*sg.Applyable,
 		}
 	}
 	_, editIDs, err := s.store.LogCorrection(ctx, Event{
@@ -1443,14 +1444,14 @@ func (s *Service) runFastIncremental(ctx context.Context, req Request, onFast fu
 	}
 }
 
-// Signal records a user reaction to a logged correction.
-func (s *Service) Signal(ctx context.Context, correctionID int64, signal Signal) error {
+// Signal records a user reaction to a logged edit.
+func (s *Service) Signal(ctx context.Context, editID int64, signal Signal, appliedReplacement *string) error {
 	switch signal {
 	case SignalAccepted, SignalRejected, SignalIgnored:
 	default:
 		return fmt.Errorf("invalid signal %q", signal)
 	}
-	return s.store.LogSignal(ctx, correctionID, signal)
+	return s.store.LogSignal(ctx, editID, signal, appliedReplacement)
 }
 
 // CountCorrections exposes the store count for /stats.

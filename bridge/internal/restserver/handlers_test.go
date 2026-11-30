@@ -4,13 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/grammarforge/bridge/internal/correction"
+	"github.com/grammarforge/bridge/internal/prompt"
+	"github.com/grammarforge/bridge/internal/store"
 	"github.com/stretchr/testify/require"
 )
 
@@ -77,7 +81,7 @@ func (f *fakeService) CorrectStaged(ctx context.Context, req correction.Request,
 	return f.Correct(ctx, req)
 }
 
-func (f *fakeService) Signal(_ context.Context, id int64, s correction.Signal) error {
+func (f *fakeService) Signal(_ context.Context, id int64, s correction.Signal, _ *string) error {
 	f.lastID, f.lastSignal = id, s
 	return nil
 }
@@ -180,8 +184,164 @@ func TestSignalRecorded(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/signal", strings.NewReader(`{"id":7,"signal":"accepted"}`))
 	serve(svc).ServeHTTP(rr, req)
 	require.Equal(t, http.StatusNoContent, rr.Code)
+	require.Empty(t, rr.Body.String())
 	require.Equal(t, int64(7), svc.lastID)
 	require.Equal(t, correction.SignalAccepted, svc.lastSignal)
+}
+
+type advisoryCorrector struct {
+	suggestion correction.Suggestion
+}
+
+func (c advisoryCorrector) Correct(context.Context, correction.Request) ([]correction.Suggestion, error) {
+	return []correction.Suggestion{c.suggestion}, nil
+}
+
+func (advisoryCorrector) Name() correction.Model { return correction.ModelHarper }
+
+func newAdvisorySignalTest(t *testing.T, suggestion correction.Suggestion) (*store.SQLite, *correction.Service, http.Handler) {
+	t.Helper()
+	db, err := store.Open(filepath.Join(t.TempDir(), "corrections.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	svc := correction.NewService(prompt.New(""), []correction.Corrector{advisoryCorrector{suggestion}}, nil, db, "test", correction.EscalationPolicy{})
+	return db, svc, serve(svc)
+}
+
+func requestAdvisorySignalTest(t *testing.T, handler http.Handler) []correction.Suggestion {
+	t.Helper()
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/correct", strings.NewReader(`{"text":"zzzz","advisory":true}`)))
+	require.Equal(t, http.StatusOK, response.Code)
+	var result correction.Correction
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &result))
+	return result.Suggestions
+}
+
+func TestSignalUsesSelectedAdvisoryCandidate(t *testing.T) {
+	db, _, handler := newAdvisorySignalTest(t, correction.Suggestion{
+		Span: correction.Span{Start: 0, End: 4}, Model: correction.ModelHarper, Category: correction.CategorySpelling,
+		Replacement: "tree", Replacements: []string{"tree", "book"},
+	})
+	edits := requestAdvisorySignalTest(t, handler)
+	require.Len(t, edits, 1)
+	require.NotNil(t, edits[0].Applyable)
+	require.False(t, *edits[0].Applyable)
+	body := fmt.Sprintf(`{"id":%d,"signal":"accepted","replacement":"book"}`, edits[0].ID)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/signal", strings.NewReader(body)))
+	require.Equal(t, http.StatusNoContent, response.Code, response.Body.String())
+	require.Empty(t, response.Body.String())
+	examples, err := db.PersonalizationExamples(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []correction.EditPair{{Original: "zzzz", Suggestion: "book", Count: 1}}, examples.Accepted)
+}
+
+func TestSignalUsesSelectedNonAdvisoryCandidate(t *testing.T) {
+	db, _, handler := newAdvisorySignalTest(t, correction.Suggestion{
+		Span: correction.Span{Start: 0, End: 4}, Model: correction.ModelHarper,
+		Replacement: "tree", Replacements: []string{"tree", "book"},
+	})
+	edits := requestAdvisorySignalTest(t, handler)
+	require.Len(t, edits, 1)
+	require.Nil(t, edits[0].Applyable)
+	body := fmt.Sprintf(`{"id":%d,"signal":"accepted","replacement":"book"}`, edits[0].ID)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/signal", strings.NewReader(body)))
+	require.Equal(t, http.StatusNoContent, response.Code)
+	examples, err := db.PersonalizationExamples(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []correction.EditPair{{Original: "zzzz", Suggestion: "book", Count: 1}}, examples.Accepted)
+}
+
+func TestSignalKeepsExplicitEmptyReplacement(t *testing.T) {
+	db, _, handler := newAdvisorySignalTest(t, correction.Suggestion{
+		Span: correction.Span{Start: 0, End: 4}, Model: correction.ModelHarper, Replacement: "tree",
+	})
+	edits := requestAdvisorySignalTest(t, handler)
+	require.Len(t, edits, 1)
+	require.Nil(t, edits[0].Applyable)
+	body := fmt.Sprintf(`{"id":%d,"signal":"accepted","replacement":""}`, edits[0].ID)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/signal", strings.NewReader(body)))
+	require.Equal(t, http.StatusNoContent, response.Code)
+	examples, err := db.PersonalizationExamples(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []correction.EditPair{{Original: "zzzz", Suggestion: "", Count: 1}}, examples.Accepted)
+}
+
+func TestAcceptedNoCandidateAdvisoryIsNotAPersonalizationDeletion(t *testing.T) {
+	for _, tc := range []struct{ name, field string }{
+		{"omitted", ``}, {"empty", `,"replacement":""`}, {"null", `,"replacement":null`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, _, handler := newAdvisorySignalTest(t, correction.Suggestion{
+				Span: correction.Span{Start: 0, End: 4}, Model: correction.ModelHarper, Category: correction.CategorySpelling, NoCandidate: true,
+			})
+			edits := requestAdvisorySignalTest(t, handler)
+			require.Len(t, edits, 1)
+			require.NotNil(t, edits[0].Applyable)
+			require.False(t, *edits[0].Applyable)
+			body := fmt.Sprintf(`{"id":%d,"signal":"accepted"%s}`, edits[0].ID, tc.field)
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/signal", strings.NewReader(body)))
+			require.Equal(t, http.StatusNoContent, response.Code)
+			counts, err := db.CountSignals(t.Context())
+			require.NoError(t, err)
+			require.EqualValues(t, 1, counts.Accepted)
+			examples, err := db.PersonalizationExamples(t.Context())
+			require.NoError(t, err)
+			require.Empty(t, examples.Accepted)
+		})
+	}
+}
+
+func TestDismissedAdvisorySuppressesWholeSuggestionByFirstCandidate(t *testing.T) {
+	db, svc, handler := newAdvisorySignalTest(t, correction.Suggestion{
+		Span: correction.Span{Start: 0, End: 4}, Model: correction.ModelHarper, Category: correction.CategorySpelling,
+		Replacement: "tree", Replacements: []string{"tree", "book"},
+	})
+	for _, signal := range []correction.Signal{correction.SignalRejected, correction.SignalIgnored, correction.SignalRejected} {
+		edits := requestAdvisorySignalTest(t, handler)
+		require.Len(t, edits, 1)
+		require.Equal(t, []string{"tree", "book"}, edits[0].Replacements)
+		body := fmt.Sprintf(`{"id":%d,"signal":%q,"replacement":"book"}`, edits[0].ID, signal)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/signal", strings.NewReader(body)))
+		require.Equal(t, http.StatusNoContent, response.Code)
+	}
+	examples, err := db.PersonalizationExamples(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []correction.EditPair{{Original: "zzzz", Suggestion: "tree", Count: 3}}, examples.Rejected)
+	suppressor := correction.NewRejectSuppressor(db, time.Minute)
+	svc.SetRejectSuppressor(suppressor)
+	ctx := t.Context()
+	require.Eventually(t, func() bool { return suppressor.Suppressed(ctx, "zzzz", "tree") }, time.Second, 5*time.Millisecond)
+	require.False(t, suppressor.Suppressed(ctx, "zzzz", "book"))
+	require.Empty(t, requestAdvisorySignalTest(t, handler))
+}
+
+func TestSignalReplacementByteLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name, jsonValue string
+		status          int
+	}{
+		{"empty", `""`, http.StatusNoContent},
+		{"256 bytes", fmt.Sprintf(`%q`, strings.Repeat("é", 128)), http.StatusNoContent},
+		{"257 bytes", fmt.Sprintf(`%q`, strings.Repeat("é", 128)+"x"), http.StatusBadRequest},
+		{"number", `42`, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &fakeService{}
+			body := fmt.Sprintf(`{"id":7,"signal":"accepted","replacement":%s}`, tc.jsonValue)
+			response := httptest.NewRecorder()
+			serve(svc).ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/signal", strings.NewReader(body)))
+			require.Equal(t, tc.status, response.Code, response.Body.String())
+			if tc.status == http.StatusBadRequest {
+				require.Zero(t, svc.lastID)
+			}
+		})
+	}
 }
 
 func TestStats(t *testing.T) {

@@ -21,9 +21,12 @@ type correctRequest struct {
 }
 
 type signalRequest struct {
-	ID     int64  `json:"id"`
-	Signal string `json:"signal"`
+	ID          int64   `json:"id"`
+	Signal      string  `json:"signal"`
+	Replacement *string `json:"replacement"`
 }
+
+const maxSignalReplacementBytes = 256
 
 // completeRequest is the JSON shape of POST /complete. MaxTokens and
 // Temperature are optional (accepted for forward-compatibility; the v1
@@ -207,7 +210,11 @@ func (s *Server) handleSignal(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
 		return
 	}
-	if err := s.svc.Signal(r.Context(), req.ID, correction.Signal(req.Signal)); err != nil {
+	if req.Replacement != nil && len(*req.Replacement) > maxSignalReplacementBytes {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "replacement exceeds 256 bytes"})
+		return
+	}
+	if err := s.svc.Signal(r.Context(), req.ID, correction.Signal(req.Signal), req.Replacement); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}

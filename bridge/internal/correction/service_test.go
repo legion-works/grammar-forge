@@ -100,7 +100,7 @@ func (f *fakeStore) LogCorrection(_ context.Context, ev Event) (int64, []int64, 
 	return 42, editIDs, nil
 }
 
-func (f *fakeStore) LogSignal(_ context.Context, id int64, s Signal) error {
+func (f *fakeStore) LogSignal(_ context.Context, id int64, s Signal, _ *string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.lastID, f.lastSignal = id, s
@@ -175,10 +175,10 @@ func TestServiceCorrectSurfacesLLMError(t *testing.T) {
 func TestServiceSignal(t *testing.T) {
 	st := &fakeStore{}
 	svc := NewService(fakePB{}, nil, fakeLLM{}, st, "m", fastPolicy())
-	require.NoError(t, svc.Signal(context.Background(), 7, SignalAccepted))
+	require.NoError(t, svc.Signal(context.Background(), 7, SignalAccepted, nil))
 	require.Equal(t, int64(7), st.lastID)
 	require.Equal(t, SignalAccepted, st.lastSignal)
-	require.Error(t, svc.Signal(context.Background(), 7, Signal("bogus"))) // invalid enum
+	require.Error(t, svc.Signal(context.Background(), 7, Signal("bogus"), nil)) // invalid enum
 }
 
 // failingStore returns an error from LogCorrection — logging is best-effort and

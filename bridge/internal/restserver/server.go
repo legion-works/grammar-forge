@@ -24,7 +24,7 @@ type CorrectionService interface {
 	// CorrectStaged is Correct plus a pre-LLM fast-path preview callback,
 	// consumed by the SSE /correct/stream handler.
 	CorrectStaged(ctx context.Context, req correction.Request, onFast func(correction.Correction)) (correction.Correction, error)
-	Signal(ctx context.Context, correctionID int64, signal correction.Signal) error
+	Signal(ctx context.Context, editID int64, signal correction.Signal, appliedReplacement *string) error
 	CountCorrections(ctx context.Context) (int64, error)
 	CountSignals(ctx context.Context) (correction.SignalCounts, error)
 	// CountStatsExtended backs the retention field block on /stats

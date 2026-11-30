@@ -270,6 +270,18 @@ In advisory mode, suggestions are in order of span start. The bridge stores advi
 
 If `applyable` is missing, use the default behavior. In this case, an empty `replacement` can be a deletion.
 
+### API signals
+
+Use `POST /signal` with the suggestion `id` and a `signal`: `accepted`, `rejected`, or `ignored`.
+When the user selects and applies a candidate, send its text in the optional `replacement` string.
+
+```json
+{"id":42,"signal":"accepted","replacement":"book"}
+```
+
+The limit for `replacement` is 256 bytes. A longer string or a value other than a string or `null` gives HTTP 400. A `null` value has the same effect as a missing field.
+Do not send `replacement` if the user did not select a candidate. On success, the response has status 204.
+
 ### End-to-end smoke (GPU host)
 
 ```bash
