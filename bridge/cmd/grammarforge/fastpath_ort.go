@@ -31,6 +31,7 @@ func buildFastPath(cfg config.Config) ([]correction.Corrector, func()) {
 			UserDictPath:    cfg.HarperUserDictPath,
 		})
 		fast = append(fast, harper)
+		// Log the warning here because `config` supplies the environment names and the adapter supplies only the keys.
 		unknown := harper.UnknownRuleOverrides()
 		for _, rule := range unknown.DisabledRules {
 			slog.Warn("unknown Harper rule override", "setting", config.EnvHarperDisabledRules, "rule", rule)

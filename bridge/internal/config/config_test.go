@@ -430,10 +430,8 @@ func TestFastHintsDefaultsOffAndReadsEnv(t *testing.T) {
 		"GF_FAST_HINTS=false must explicitly disable, not fall through to the default")
 }
 
-// GF_LLM_SENTENCE_CONTEXT (Task 6, default off): default false leaves the
-// LLM wire payload byte-identical to before this feature; the env value must
-// round-trip both ways (an explicit "false" must not fall through to some
-// other default).
+// Sentence context is off by default to keep adjacent sentences out of the LLM request.
+// An explicit `false` value must also keep them out.
 func TestLLMSentenceContextDefaultsOffAndReadsEnv(t *testing.T) {
 	empty := func(string) (string, bool) { return "", false }
 	require.False(t, Load(empty).LLMSentenceContext, "default must be off")
@@ -680,12 +678,8 @@ func TestLoad_DialectSpellingGuardOverrides(t *testing.T) {
 	})
 }
 
-// Task 3: display-only confidence calibration. Config discipline is
-// exception-free — every new GF_* gate defaults to the legacy behaviour
-// (calibrator unconstructed, response confidences untouched) so existing
-// deploys are byte-identical until the operator opts in. TTL and min-samples
-// mirror the ConfidenceCalibrator constructor arguments exactly (see
-// correction.NewConfidenceCalibrator).
+// Display calibration is off by default so it does not change response confidence.
+// If the operator enables it, the default TTL is 300 seconds and the minimum is 10 samples.
 func TestLoad_ConfidenceCalibrationDefaults(t *testing.T) {
 	cfg := Load(func(string) (string, bool) { return "", false })
 	require.False(t, cfg.ConfidenceCalibration,
@@ -708,11 +702,7 @@ func TestLoad_ConfidenceCalibrationOverrides(t *testing.T) {
 	require.Equal(t, 25, cfg.CalibrationMinSamples)
 }
 
-// Task 5: calibrated escalation. GF_ESCALATION_CALIBRATED is independent of
-// GF_CONFIDENCE_CALIBRATION — main.go's calibrator-construction condition is
-// the OR of both flags (see the ConfidenceCalibration doc comment), but each
-// flag's own default must be false so legacy deploys stay byte-identical
-// until an operator opts in.
+// Escalation calibration is off by default so it does not change routing without an explicit setting.
 func TestLoad_EscalationCalibratedDefaultsFalse(t *testing.T) {
 	cfg := Load(func(string) (string, bool) { return "", false })
 	require.False(t, cfg.EscalationCalibrated,
@@ -729,9 +719,7 @@ func TestLoad_EscalationCalibratedOverride(t *testing.T) {
 	require.True(t, cfg.EscalationCalibrated)
 }
 
-// Task 7: iterative GECToR passes. Default 1 keeps the fast path
-// byte-identical to today; GF_GECTOR_PASSES is clamped to [1,3] so a
-// misconfigured deploy cannot silently pay unbounded per-request latency.
+// GECToR runs one time by default. The range of one to three limits work for each request.
 func TestLoad_GECToRPassesDefaultsOne(t *testing.T) {
 	cfg := Load(func(string) (string, bool) { return "", false })
 	require.Equal(t, 1, cfg.GECToRPasses,
@@ -777,8 +765,7 @@ func TestClampGECToRPasses(t *testing.T) {
 	require.Equal(t, 1, clampGECToRPasses(-5))
 }
 
-// Task 8: N-best LLM sampling (GF_LLM_NBEST). Default 1 = off = byte-identical
-// legacy single-candidate behaviour.
+// One candidate keeps N-best off. Sequential mode works with backends without an `n` parameter.
 func TestLoad_NBestDefaults(t *testing.T) {
 	cfg := Load(func(string) (string, bool) { return "", false })
 	require.Equal(t, 1, cfg.LLMNBest, "GF_LLM_NBEST must default to 1 (off)")

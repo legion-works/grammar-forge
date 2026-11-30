@@ -49,6 +49,23 @@ func TestHarperReportsUnknownRuleOverridesWithoutLogging(t *testing.T) {
 	require.Empty(t, logs.String())
 }
 
+func TestHarperUnknownRuleOverridesAfterClose(t *testing.T) {
+	h := NewWithOptions(Options{
+		DisabledRules: []string{"AnA", "UnknownDisable"},
+		EnabledRules:  []string{"Gonna", "UnknownEnable"},
+	})
+	t.Cleanup(h.Close)
+	require.Equal(t, UnknownRuleOverrides{
+		DisabledRules: []string{"UnknownDisable"},
+		EnabledRules:  []string{"UnknownEnable"},
+	}, h.UnknownRuleOverrides())
+
+	h.Close()
+	closed := h.UnknownRuleOverrides()
+	require.Empty(t, closed.DisabledRules)
+	require.Empty(t, closed.EnabledRules)
+}
+
 func TestHarperGonnaRuleDefaultAndOverride(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -202,10 +219,8 @@ func flagsWord(sugs []correction.Suggestion, start, end int) bool {
 	return false
 }
 
-// TestHarperMarkdownMasksCodeSpan is a real-Harper golden test for Task 3: a
-// misspelled word inside a Markdown inline-code span must NOT be flagged when
-// Markdown parsing is on (code is unlintable), but the SAME word IS flagged with
-// plain-English parsing. This proves both the masking and the Markdown toggle.
+// Markdown parsing prevents spelling checks in inline code.
+// Plain English checks the same text for spelling errors.
 //
 //nolint:misspell // "recieve" is an intentional misspelling under test
 func TestHarperMarkdownMasksCodeSpan(t *testing.T) {
@@ -231,8 +246,7 @@ func TestHarperMarkdownMasksCodeSpan(t *testing.T) {
 		"plain-English parsing should flag the misspelling (sanity check the fixture); got %+v", got)
 }
 
-// TestResolveSuggestionEdit directly covers the Task 5 suggestion-kind mapping,
-// including the InsertAfter zero-width-span case the reviewer flagged.
+// InsertAfter must use a zero-width span at the lint end so the edit does not replace text.
 func TestResolveSuggestionEdit(t *testing.T) {
 	lint := correction.Span{Start: 4, End: 9}
 

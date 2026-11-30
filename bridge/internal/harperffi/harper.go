@@ -211,6 +211,10 @@ func applyRuleOverrides(grp *C.LintGroup, keys []string, enabled bool) {
 func (h *Harper) ruleState(rule string) int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.ruleStateLocked(rule)
+}
+
+func (h *Harper) ruleStateLocked(rule string) int {
 	if h.grp == nil {
 		return -1
 	}
@@ -220,15 +224,20 @@ func (h *Harper) ruleState(rule string) int {
 }
 
 // UnknownRuleOverrides lists unique unknown keys in input order for each option.
-// Call this method before Close.
+// The lists are empty after Close.
 func (h *Harper) UnknownRuleOverrides() UnknownRuleOverrides {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.grp == nil {
+		return UnknownRuleOverrides{}
+	}
 	return UnknownRuleOverrides{
-		DisabledRules: h.unknownRules(h.opts.DisabledRules),
-		EnabledRules:  h.unknownRules(h.opts.EnabledRules),
+		DisabledRules: h.unknownRulesLocked(h.opts.DisabledRules),
+		EnabledRules:  h.unknownRulesLocked(h.opts.EnabledRules),
 	}
 }
 
-func (h *Harper) unknownRules(rules []string) []string {
+func (h *Harper) unknownRulesLocked(rules []string) []string {
 	var unknown []string
 	seen := make(map[string]struct{}, len(rules))
 	for _, rule := range rules {
@@ -236,7 +245,7 @@ func (h *Harper) unknownRules(rules []string) []string {
 			continue
 		}
 		seen[rule] = struct{}{}
-		if h.ruleState(rule) == -1 {
+		if h.ruleStateLocked(rule) == -1 {
 			unknown = append(unknown, rule)
 		}
 	}
