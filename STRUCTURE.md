@@ -18,19 +18,17 @@ grammar-forge/
 ├── models/llm/             # LLM GGUF weights (gitignored)
 ├── ngrams/                 # Optional LT n-gram dataset (gitignored, ~16 GB)
 ├── .opencode/              # Maintainer design docs (specs/, plans/, skills/, agents/, notes/) — gitignored
-├── .github/workflows/      # CI: dorny/paths-filter → per-service matrix + ci-complete + gitleaks always-on
+├── .github/workflows/      # CI jobs, ci-complete, and release workflows
 ├── AGENTS.md               # Repo-wide agent instructions + per-service conventions
 ├── README.md
 ├── LICENSE
 ├── docker-compose.yml      # Bridge + llama.cpp (+ optional languagetool profile)
-├── docker-compose.override.yml
 ├── Taskfile.yml            # Root Taskfile; fans out to bridge/Taskfile.yml
 ├── .env.example            # Placeholder env (no secrets); real .env is gitignored
 ├── .editorconfig           # Tabs for Go, 2-sp YAML/JSON, 4-sp Python/TS
 ├── .yamllint               # YAML lint config
 ├── .dclintrc               # docker-compose lint config
-├── lefthook.yml            # Pre-commit: gitleaks on staged changes only
-└── GrammarForge.zip        # Pre-built browser extension zip (release artefact)
+└── lefthook.yml            # Pre-commit: gitleaks on staged changes only
 ```
 
 ## Directory Purposes
@@ -63,8 +61,8 @@ grammar-forge/
 - Contains: `ml_server.proto`. Generated Go bindings land in `bridge/internal/ltgrpc/pb/` via `buf generate`.
 
 **`bridge/native/`:**
-- Purpose: Bundled native libraries for CGo builds (`libharper_c.so`, `libonnxruntime.so`). Gitignored — populated by the Docker build context.
-- `harper-c/Cargo.toml` pins `harper-core` 3.3.0. `bridge/internal/harperffi/harper.go` sets the default rule list before it applies the environment overrides.
+- Local CGo builds use native libraries in this directory. Git ignores the binaries. Docker builds get their own libraries.
+- `harper-c/Cargo.toml` pins the Git revision of `harper-core` 3.3.0. `bridge/internal/harperffi/harper.go` sets the default rule list before it applies the environment overrides.
 
 **`bridge/scripts/`:**
 - Purpose: Bridge-side helper scripts.
@@ -114,7 +112,9 @@ grammar-forge/
 
 **`.github/workflows/`:**
 - Purpose: CI configuration.
-- `ci.yml` runs gitleaks for all pull requests. It selects other checks by changed path and combines the results in `ci-complete`.
+- `ci.yml` runs `changes` and `secrets` for all pull requests. `ci-complete` checks that each gives `success`. It accepts `skipped` only for a check with a `false` path filter.
+- For Go changes, `go` checks the non-CGo build. `harper-cgo` tests Harper, its REST integration, and startup code. It also runs the GECToR and startup tests with `-tags ORT`.
+- `gate-regressions` tests the eval, script, and CI checks when their path filter is `true`. It does not run a live model eval.
 - `release-artifacts.yml` runs the smoke test for each bridge image on its native runner. The workflow makes the multi-architecture manifest only after the two native runners report success.
 
 ## Key File Locations
@@ -148,7 +148,8 @@ grammar-forge/
 - `bridge/internal/correction/capitalization.go`: Removes incorrect mid-sentence capitalizations (`GF_CAPITALIZATION_FIX`).
 - `bridge/internal/correction/chat_filters.go`: Removes selected chat and code edits before overlap resolution (`GF_FASTPATH_CHAT_FILTERS`).
 - `bridge/internal/correction/paired_capitalization.go`: Pairs an eligible GECToR capitalization with a punctuation edit in the response (`GF_FASTPATH_PAIRED_CAPITALIZATION`).
-- `bridge/internal/correction/spelling_ranking.go`: Drops some ambiguous Harper spelling suggestions before the merge (`GF_FASTPATH_SPELL_RANKING`).
+- `bridge/internal/correction/fast_path_spelling_filter.go`: Tests Harper spelling suggestions for ambiguity. `GF_FASTPATH_SPELL_RANKING` can remove them from the fast path.
+- `bridge/internal/correction/advisory.go`: Keeps advisories out of LLM routing. It adds the advisories that do not conflict with the selected edits.
 - `bridge/internal/correction/dialect_lexicon.go`: Embedded VarCon-derived British lexicon (`dialect_lexicon_british.txt`, 12,888 pairs, lazily parsed via `sync.Once`); constructor is `BritishLexicon() map[string]string`.
 - `bridge/internal/correction/dialect_repair.go`: `NewDialectSpellingRepair(lexicon)` — appendable `OverEditRule` reverting LLM Americanization of British input (`GF_DIALECT_SPELLING_GUARD`, British-only).
 - `bridge/internal/correction/calibration.go`: `ConfidenceCalibrator` caches Laplace-smoothed acceptance rates. `SetConfidenceCalibrator` and `SetEscalationCalibrator` can use the same instance.

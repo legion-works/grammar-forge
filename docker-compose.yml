@@ -1,7 +1,7 @@
 # GrammarForge stack: bridge (REST + native LT-compatible /v2/check) + llama.cpp.
-# `docker compose up`. llama.cpp needs an NVIDIA GPU. To use a different backend
-# (CPU host, remote, vLLM, Ollama), point the bridge service's GF_LLM_BASE_URL /
-# GF_LLM_MODEL / GF_LLM_FORMAT below at it (see the commented BYO blocks).
+# The default llama.cpp service uses an NVIDIA GPU. For a different backend,
+# see the CPU-only and macOS examples in README.md. Set `GF_LLM_BASE_URL`,
+# `GF_LLM_MODEL`, and `GF_LLM_FORMAT` in a Compose override.
 #
 # The bridge serves the LanguageTool wire protocol itself (POST /v2/check,
 # GET /v2/languages on the REST port), so a LanguageTool container is OPTIONAL:
@@ -35,7 +35,8 @@ services:
       GF_GECTOR_MODEL_DIR: "/models/gector"
       GF_DB_PATH: "/data/corrections.db"
       GF_HARPER_USER_DICT: "/data/user-dict.txt"  # user dictionary (Add to dictionary); gitignored data volume
-      # GF_LLM_API_KEY: set via an .env file or secret if your backend needs it (never commit)
+      # If a key is necessary, set `GF_LLM_API_KEY` in the bridge service environment.
+      # Do not put the key in Git.
     ports:
       - "127.0.0.1:8000:8000"  # REST (/correct, /rephrase, /signal, /health, /stats, /v2/check)
       - "127.0.0.1:8082:8082"  # gRPC (LanguageTool RemoteRule; used only by the optional LT profile)

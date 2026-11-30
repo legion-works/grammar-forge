@@ -5,7 +5,7 @@ GrammarForge underlines issues in the OpenCode composer. It changes text only wh
 ## Install
 
 1. Start the [GrammarForge bridge](../../README.md).
-2. In `clients/opencode`, run `pnpm install`.
+2. Run `pnpm install` in `clients/browser` and in `clients/opencode`.
 3. Run `pnpm build` to make `clients/opencode/dist/`.
 4. Add this entry to `plugins` in `~/.config/opencode/cli.json`.
 5. Replace the example path with the absolute path to your `dist` directory.
@@ -26,7 +26,7 @@ Use the directory path, not a file path. OpenCode loads `tui.ts` and supplies Op
 
 Use Bun `1.4.3` or a subsequent version. The Bun version in OpenCode 2.4.2 is compatible. A host patch is not necessary.
 
-The plugin shows a warning on OpenCode versions without live tests. If the composer API changed, the plugin stops and shows the cause.
+The plugin has live test results for OpenCode `2.3.2` and `2.4.2`. It shows a warning on other versions. If the composer API changed, the plugin stops and shows the cause.
 
 ## Options
 
@@ -37,13 +37,15 @@ Set these fields in `options`:
 | `bridgeUrl` | `http://127.0.0.1:8000` | Sets the bridge URL. |
 | `allowRemoteBridge` | `false` | Set to `true` to use a URL that is not loopback. |
 | `realtimeDelayMs` | `500` | Sets the interval after a text change, in milliseconds. |
-| `applyAllHotkey` | `alt+;` | Applies all current suggestions. |
-| `applyPinnedHotkey` | `alt+.` | Applies the suggestion at the cursor. |
+| `advisorySuggestions` | `false` | Requests advisory suggestions from the bridge. |
+| `applyAllHotkey` | `alt+;` | Applies all corrections and skips advisories. |
+| `applyPinnedHotkey` | `alt+.` | Applies the correction or the selected advisory candidate at the cursor. |
 | `ignorePinnedHotkey` | `alt+x` | Ignores the suggestion at the cursor. |
 | `nextIssueHotkey` | `alt+j` | Moves the cursor to the next issue. |
 | `prevIssueHotkey` | `alt+k` | Moves the cursor to the previous issue. |
-| `cycleNextHotkey` | `alt+n` | Selects the next issue when the cursor has a suggestion. |
-| `cyclePrevHotkey` | `alt+p` | Selects the previous issue when the cursor has a suggestion. |
+| `cycleNextHotkey` | `alt+n` | Selects the next candidate if the advisory has candidates. With other open suggestions, moves to the next issue. |
+| `cyclePrevHotkey` | `alt+p` | Selects the previous candidate if the advisory has candidates. With other open suggestions, moves to the previous issue. |
+| `addToDictionaryHotkey` | `alt+shift+d` | Adds the word from a spelling advisory to the user dictionary. |
 
 Each hotkey must include `Ctrl`, `Alt`, `Meta`, or `Super`.
 If a hotkey uses an OpenCode default key, GrammarForge uses its own default key.
@@ -51,8 +53,10 @@ If a hotkey uses an OpenCode default key, GrammarForge uses its own default key.
 ## Use
 
 - Move the cursor to an underline to open the `suggestion card`. It opens at the bottom of the home screen or above the session composer.
-- The `suggestion card` shows the initial text, the replacement, and the rule message if available.
-- Use `Alt+.` to apply the suggestion or `Alt+X` to ignore it. With the `suggestion card` open, use `Alt+N` and `Alt+P` to cycle through suggestions.
+- The `suggestion card` shows the initial text and the rule message if available. It lists advisory candidates and puts brackets around the selected candidate.
+- Use `Alt+.` to apply a correction or `Alt+X` to ignore a suggestion. Use `Alt+J` and `Alt+K` to move between issues.
+- For an advisory, select a candidate with `Alt+N` or `Alt+P` before you use `Alt+.`. If you use `Alt+.` first, the plugin shows `Pick a candidate first: Alt+N / Alt+P`.
+- If an advisory has no candidate, `Alt+.` shows `No replacement candidates` and does not change the text.
 - Move the cursor away from the suggestion to close the `suggestion card`. `Return`, `Escape`, and `x` keep their OpenCode functions.
 - The footer shows the issue count and bridge state. If the bridge is unavailable, type again to retry.
 - Rephrase, ghost text, and mouse shortcuts are not available.

@@ -28,7 +28,7 @@ GrammarForge runs Harper and GECToR in the Go bridge. For some text, the bridge 
 
 | Stage | Engine | Examples |
 |---|---|---|
-| Fast path | Harper 3.3.0 (Rust, in-process) | spelling, punctuation, style mechanics |
+| Fast path | Harper 3.3.0 (Rust, in-process) | grammar, spelling, punctuation |
 | Fast path | GECToR-2024 (ONNX INT8, in-process) | agreement, articles, tense, plurals |
 | Escalation | OpenAI-compatible LLM | review of the input text and fast-path edits |
 
@@ -229,6 +229,12 @@ Start the stack with `docker compose -f docker-compose.yml -f docker-compose.ove
 
 | Setting | Default | Effect |
 |---|---|---|
+| `GF_HARPER_ENABLED` | `true` | Runs Harper in the native build. |
+| `GF_HARPER_MARKDOWN` | `true` | Parses the input as Markdown. |
+| `GF_HARPER_IGNORE_LINK_TITLE` | `false` | Skips Markdown `link titles`. |
+| `GF_HARPER_DIALECT` | `american` | Selects `american`, `british`, `canadian`, `australian`, or `indian`. Harper uses American English for unknown values. |
+| `GF_HARPER_MAX_INPUT_LEN` | `0` | Sets the maximum number of input bytes for a Harper check. A value of `0` gives no limit. |
+| `GF_HARPER_USER_DICT` | `/data/user-dict.txt` | Sets the path to the user dictionary. |
 | `GF_HARPER_DISABLED_RULES` | Empty | Disables more Harper rules by key. Use a comma-separated list. |
 | `GF_HARPER_ENABLED_RULES` | Empty | Enables Harper rules by key. Use a comma-separated list. The bridge applies this setting last. |
 | `GF_FASTPATH_CHAT_FILTERS` | `false` | Removes selected chat and code edits from Harper and GECToR before overlap resolution. This applies to the response and to streaming previews. |
@@ -239,6 +245,7 @@ Start the stack with `docker compose -f docker-compose.yml -f docker-compose.ove
 `QuestionVerbAgreement` is on by default. It corrected 8 more of 30 Harper examples. It did not add flags on negative examples or British clean sentences. To turn it off, set `GF_HARPER_DISABLED_RULES=QuestionVerbAgreement`.
 
 See [Harper fast path](ARCHITECTURE.md#harper-fast-path) for the rules that the bridge disables by default.
+Rule keys are case-sensitive. At startup, the bridge logs the setting and each unknown key. An unknown key does not change the rule set.
 
 ### Ports
 
@@ -264,6 +271,8 @@ LanguageTool-compatible `/v2/check` puts this value in `rule.subId` when availab
 
 To request advisory suggestions, include `"advisory": true` in the JSON body of `POST /correct` or `POST /correct/stream`. If the field is missing or set to `false`, you get the usual response. Other endpoints do not use this option.
 
+Without advisory mode, the bridge skips Harper lints that have no candidate. With advisory mode, it can show these lints and some ambiguous spelling suggestions.
+
 Show a suggestion with `"applyable": false` as a warning. This field tells the client not to use `replacement` as the default edit. The `replacements` list uses Harper's order. Apply a candidate only when the user selects it. If there is no candidate, the response contains `"replacement": ""` and `"replacements": []`. This is not a deletion.
 
 In advisory mode, suggestions are in order of span start. The bridge stores advisories as edit rows and includes their IDs in the full response for signals. The logged corrected text does not include advisory edits.
@@ -279,7 +288,7 @@ When the user selects and applies a candidate, send its text in the optional `re
 {"id":42,"signal":"accepted","replacement":"book"}
 ```
 
-The limit for `replacement` is 256 bytes. A longer string or a value other than a string or `null` gives HTTP 400. A `null` value has the same effect as a missing field.
+The limit for `replacement` is 256 bytes. A longer string or a value other than a string or `null` gives HTTP 400. A `null` value has the same effect as a missing field. An empty string is a replacement value.
 Do not send `replacement` if the user did not select a candidate. On success, the response has status 204.
 
 ### End-to-end smoke (GPU host)
@@ -292,7 +301,8 @@ Builds the stack, waits for health, and asserts corrections surface through both
 
 ## Install the clients
 
-Each release ships browser and Vencord packages. The bridge must be running first (Quickstart above).
+Each release supplies browser and Vencord packages. Start the bridge before you use a client (see [Quickstart](#quickstart)).
+The browser, Vencord, and OpenCode clients request advisory suggestions only if you enable the option in that client.
 
 ### Browser (Chrome / Firefox)
 
@@ -318,7 +328,7 @@ The ZIP contains the `grammarForge` directory.
 
 ### OpenCode
 
-Install the dependencies in `clients/opencode`. Run `pnpm build` there. Use `clients/opencode/dist` as the plugin directory. See the [OpenCode installation instructions](clients/opencode/README.md).
+Install the dependencies in `clients/browser` and `clients/opencode`. In `clients/opencode`, run `pnpm build`. Use `clients/opencode/dist` as the plugin directory. See the [OpenCode installation instructions](clients/opencode/README.md).
 
 See the [runtime requirements](clients/opencode/README.md#install). No host patch is necessary.
 

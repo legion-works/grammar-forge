@@ -8,7 +8,7 @@
 - Install the native libraries before you run `task bridge:build`. See `bridge/Dockerfile` for the Harper build.
 - Run `scripts/fetch-models.sh` for model and ONNX runtime assets. It does not build Harper.
 - If the bridge image has the native libraries, run `scripts/fetch-models.sh --gector-only` to get the GECToR assets.
-- CI builds without CGo do not include the fast-path correctors.
+- `go` builds without CGo. `harper-cgo` tests the native code.
 
 ### Clients (TypeScript)
 
@@ -22,9 +22,13 @@ Follow the [eval setup instructions](../eval/README.md). Run `.venv/bin/python -
 
 ## Gates
 
-CI runs gitleaks and checks the applicable Go, proto, Compose, and client changes. See [the CI workflow](workflows/ci.yml) for the commands.
+CI runs `changes` and `secrets` on each pull request. It uses path filters for Go, proto, Docker, client, and gate regression checks. See [the CI workflow](workflows/ci.yml) for the commands.
 
-Run `task bridge:test` locally for Go race and coverage checks. Run the Python lint and unit tests locally for eval changes. CI does not run these checks.
+`harper-cgo` tests Rust, the Harper FFI, REST integration, and startup code. It also runs race tests and vet with `-tags ORT` for GECToR and bridge startup.
+`gate-regressions` runs Python tests for eval and `ci-complete`. It also runs the shell tests for the script checks.
+For `ci-complete` to succeed, `changes` and `secrets` must give `success`. Other checks must give `success`, or `skipped` with a `false` path filter.
+
+Run `task bridge:test` locally for the full Go race and coverage checks. Run Python lint locally for eval changes.
 
 ### Golden eval
 

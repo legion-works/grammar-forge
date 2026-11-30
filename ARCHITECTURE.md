@@ -18,7 +18,7 @@ The correction core runs Harper and GECToR in process and caches sentence result
 
 ## Harper fast path
 
-The bridge uses `harper-core` 3.3.0. It keeps `SpellCheck` on and disables these rules by default:
+`bridge/native/harper-c/Cargo.toml` pins the Git revision of `harper-core` 3.3.0. The bridge keeps `SpellCheck` on and disables seven rules by default:
 
 - `NotTo`, `PassedPast`, `PreferenceAsVerb`, and `USUniversities`. These rules used CPU time, and disabling them did not change the CoNLL-14, BEA-2019 or clean-text results.
 - `Gonna`, `Gotta`, and `Wanna`. These rules flag casual contractions.
@@ -37,7 +37,7 @@ With the current defaults, the fast path gave these results:
 
 The rule `QuestionVerbAgreement` did not change these results. In one counterbalanced run on a shared build host, it increased the bridge p50 by 0.53 ms for CoNLL-14 and by 0.84 ms for British clean text.
 
-`GF_HARPER_DISABLED_RULES` disables more rules. `GF_HARPER_ENABLED_RULES` applies last. For example, `GF_HARPER_ENABLED_RULES=Gonna` enables `Gonna` again.
+`GF_HARPER_DISABLED_RULES` disables more rules. `GF_HARPER_ENABLED_RULES` applies last. For example, `GF_HARPER_ENABLED_RULES=Gonna` enables `Gonna` again. The bridge logs unknown keys at startup and ignores them.
 
 The 2026-11-30 benchmark used the fast path only. It set `GF_FASTPATH_CHAT_FILTERS` and `GF_FASTPATH_PAIRED_CAPITALIZATION` to `true`. It kept `SpellCheck` on for the two versions.
 The rule set of the Harper 3.3.0 benchmark is different from the current defaults for three rules. The benchmark disabled `QuestionVerbAgreement`. It did not disable `Gotta` or `Wanna`.
@@ -100,12 +100,12 @@ New advisory rows have `advisory = 1`.
 
 The latest signal replaces the previous signal. Only an `accepted` signal with a replacement stores that text. All other signals clear it.
 An advisory has no default replacement. `PersonalizationExamples` uses an accepted advisory only if it has a non-empty applied replacement. It uses that replacement in the example.
-A `rejected` or `ignored` advisory signal counts against the first candidate, or against an empty replacement if there is no candidate. Suppression removes the full advisory, not only that candidate.
+A `rejected` or `ignored` advisory signal counts against the first candidate, or against an empty replacement if there is no candidate. The negative list uses a minimum of three such signals for each pair. If suppression is on, it removes the full advisory for a pair in this list.
 
 A rollback to a bridge version from before this migration keeps the two columns. The earlier bridge does not read them and does not apply the advisory filter to personalization examples.
 
 **Fast-path correctors:**
-- Harper checks spelling, style, and punctuation. GECToR checks structural grammar. Additional GECToR passes use the previous corrected text. The loop stops when a pass finds no edits. GECToR maps spans to the input text before `mergePasses` resolves conflicts.
+- Harper checks grammar, spelling, and punctuation. The bridge skips Harper style lints. GECToR checks structural grammar. Each GECToR iteration uses the previous output and stops the loop if it finds no edits. GECToR maps spans to the input text before `mergePasses` resolves conflicts.
 - Location: `bridge/internal/harperffi/` and `bridge/internal/gector/`
 - `harperffi/harper.go` uses CGo and `libharper_c.so`. `gector/gector.go` uses ONNX Runtime, CGo, and `-tags ORT`. The bridge uses `fastpath_stub.go` if CGo or `-tags ORT` are off.
 - Depends on: `correction` (implements `correction.Corrector`).
@@ -171,6 +171,7 @@ The correction service writes the rule ID of each suggestion to `edits.rule_id`.
 - Location: `clients/browser/`
 - Entry points: `src/entrypoints/background.ts` and the content, options, popup, and settings entry points. The relay and router are in `src/background`.
 - The content script gives `BridgeClient` the background transport. The background relay makes the HTTP request.
+- The browser, Vencord, and OpenCode clients do not request advisories by default. The browser and Vencord can show advisory previews. The user cannot apply a candidate from a preview.
 - Used by: end users (MV3 install on Chrome/Firefox).
 
 **Vencord client:**
@@ -239,7 +240,8 @@ With the flag off, suggestions touched 432 gold spelling spans in the two corpor
 
 **Advisory suggestions (`POST /correct`, `POST /correct/stream`):**
 
-- The request can set `advisory` to `true`. The bridge then keeps Harper lints without an edit and ambiguous spelling candidates, regardless of `GF_FASTPATH_SPELL_RANKING`. A conflicting GECToR candidate prevents the spelling suggestion from becoming advisory.
+- Without advisory mode, the bridge skips Harper lints that have no candidate. With `advisory: true`, it keeps these lints and some ambiguous Harper spelling suggestions. Advisory mode does not use `GF_FASTPATH_SPELL_RANKING` to select them.
+- A conflicting GECToR candidate prevents the bridge from making the spelling suggestion advisory.
 - The bridge keeps advisory candidates out of usual edit selection and LLM routing. The sentence cache and singleflight key include advisory mode. The bridge checks advisory spans and applies the chat and dictionary filters. It also removes pairs that the user rejected.
 - After it selects the usual edits and pairs capitalization, `finalize` drops each advisory candidate that overlaps a usual edit. A zero-width insertion also conflicts at the start or the end of an advisory span. The bridge marks the remaining advisories with `applyable: false`. A streaming preview uses the same selection rule without capitalization pairing or logging.
 - The response sorts suggestions by span start in advisory mode. Candidate lists keep Harper's order. `applyable: false` tells clients not to use the first candidate as the default edit.
@@ -272,7 +274,7 @@ With the flag off, suggestions touched 432 gold spelling spans in the two corpor
 1. `restserver.handleSynonyms` → `Service.Synonyms` → `thesaurus.Lookup(word)`. Returns `[]` (always non-nil JSON) for unknown words, disabled feature, or nil thesaurus.
 
 **Signal logging (`POST /signal`):**
-1. `restserver.handleSignal` reads the edit `id`, the `signal`, and the optional `replacement` string. The string limit is 256 bytes.
+1. `restserver.handleSignal` reads the edit `id`, the `signal`, and the optional `replacement` string. The string limit is 256 bytes. A `null` value is the same as a missing field.
 2. `Service.Signal` checks the signal. `store.LogSignal` uses the replacement only for `accepted`.
 
 **Stats (`GET /stats`):**
@@ -400,7 +402,7 @@ With the flag off, suggestions touched 432 gold spelling spans in the two corpor
 - **Rephrase error:** surfaced to the caller (no fast path to fall back to; rephrase is a chat-model feature).
 - **Tone error:** swallowed; tone is advisory — returns empty tags rather than failing the request.
 - **Completion error:** surfaced to the caller (no fast path; completion is a chat-model feature). The handler maps it to `502 Bad Gateway`. Completion is never logged to the store (no signal lifecycle).
-- **User dictionary missing/unwriteable:** logged at `Warn`, feature disabled (the `restserver` `/dictionary` routes 503, the LLM re-flag suppression is a no-op). Never crashes startup.
+- **User dictionary path error:** The bridge stops at startup if it cannot open or write the configured dictionary.
 - **Thesaurus missing:** logged at `Warn`, `/synonyms` returns empty arrays until the operator runs `bridge/scripts/fetch-thesaurus.sh`. Never crashes startup.
 - **Request body >256 KiB:** rejected by `MaxBytesReader`; handlers' `decodeStrict` maps the read error to `400 Bad Request`.
 - **Truncated style output:** logged at `Warn`; the grammar result is returned unchanged.
@@ -445,5 +447,5 @@ With the flag off, suggestions touched 432 gold spelling spans in the two corpor
 **Format conventions:**
 - Bridge spans are BYTE offsets into UTF-8 text (load-bearing for `applyAll`).
 - LT-compat adapter converts to UTF-16 code units (Java `String` semantics) — the single most important detail of `ltcompat`.
-- `replacements` on a suggestion is always non-empty when there is an edit; clients render the first as "Apply" and the rest via a "Show N more" expander.
+- A suggestion with `applyable: false` can have an empty `replacements` list. If this list has candidates, the user must select one before the client applies it.
 - `correction.Suggestion` does not include `category` in JSON when the value is `CategoryGrammar` (the empty string).

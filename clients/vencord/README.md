@@ -26,9 +26,12 @@ For a release ZIP, unzip it into `Vencord/src/userplugins/` as an alternative to
 | Bridge URL          | `http://localhost:8000` | localhost/127.0.0.1 work out of the box (Vencord CSP allow-list). LAN/HTTPS hosts additionally need "Allow remote bridge" AND a Vencord CSP override + Discord restart. |
 | Allow remote bridge | off                     | Privacy guard — your message drafts are sent to the bridge URL.                                                                                                         |
 | Idle delay          | 500 ms                  | Debounce before checking.                                                                                                                                               |
-| Accept hotkey       | `ctrl+.`                | Applies the first suggestion. Tab is deliberately not used (Discord autocomplete).                                                                                      |
+| Accept hotkey       | `ctrl+.`                | Applies the first suggestion if it is not an advisory. |
 | Rephrase hotkey     | `Ctrl+Shift+Slash`      | Rephrases the selection or, if there is no selection, the full composer text. |
 | `Check pasted text` | off                     | When off, a paste does not start a check. The next edit or manual check can check the current composer text. |
+| Advisory suggestions | off | Shows warnings without a default edit. |
+
+To correct an advisory, select a candidate in its popover after the check finishes. If there is no candidate, the warning has no edit to apply.
 
 ## Chat-bar button
 
@@ -39,8 +42,8 @@ status pill anchored to the chat-bar (300 ms leave-grace, so dragging
 into the pill keeps it open). Click the button to toggle the
 corrections panel:
 
-- **Apply all** — accept every suggestion in the active composer.
-- **Apply one** — accept a single suggestion from the list.
+- **Apply all** accepts all corrections in the active composer and skips advisories.
+- **Apply one** accepts one correction from the list. To correct an advisory, use its popover.
 - **Recheck** — re-run the bridge on the current text.
 - **Undo** — reverts the last apply (per-field; single slot).
 - **Rephrase** — rephrase the current text selection; if there is no
@@ -67,7 +70,7 @@ shows an Undo toast that re-enables them.
 10. Stop the bridge → typing logs no console errors (silent idle); restart bridge → next edit checks.
 11. Hover the chat-bar button → status pill appears anchored to it.
 12. Click the chat-bar button → corrections panel opens with the active composer's items.
-13. **Apply all** on a multi-error message → every underlined token is fixed; the badge clears.
+13. Select **Apply all** on a message with two or more corrections. Make sure the client applies the corrections and skips advisories.
 14. After applying, **Undo** on the panel → text restored to the pre-apply state; Undo button disables.
 15. Select a sentence and click **Rephrase** on the panel → pending card → result card → Apply rewrites the selection; with no selection, the Rephrase card covers the whole field.
 16. On a spelling suggestion, popover's **Add to dictionary** adds the word, suppresses future suggestions, and the toast's **Undo** re-enables them.

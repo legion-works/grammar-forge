@@ -1,9 +1,6 @@
 # GECToR model bundle (bridge fast path)
 
-This directory holds the **GECToR** ONNX model + tokenizer + supporting files
-used by the `internal/gector` package. The files in this directory are
-**gitignored** — they are large (the INT8 model is ~345 MB) and must be
-re-fetched in CI / Docker via `scripts/fetch-models.sh`.
+This directory holds the GECToR ONNX model, tokenizer, and configuration files for `internal/gector`. Git ignores the assets. The INT8 model is approximately 345 MB.
 
 ## Source
 
@@ -42,19 +39,19 @@ To get the GECToR bundle for the Docker smoke test, run this command from the re
 ./scripts/fetch-models.sh --gector-only
 ```
 
+In CI, `harper-cgo` uses `--gector-ci` to fetch and check the model with `scripts/gector-ci.sha256`. It uses `--ort-native-only` for the native libraries.
+
 ## Test in development
 
-The `internal/gector` test suite skips when `model.onnx` is absent
-(`GF_GECTOR_MODEL_DIR` env, default `../../models/gector`). For local
-iteration, set the env to point at the staged model dir:
+The model tests use `GF_GECTOR_MODEL_DIR`, with `../../models/gector` as the default. If `model.onnx` is missing, `CI=true` makes this a test failure. Local runs can skip the tests. Run this command from `bridge/`:
 
 ```bash
-GF_GECTOR_MODEL_DIR=~/projects/grammar-forge-spike/gector2024/hugot-layout \
-  CGO_ENABLED=1 GF_ORT_LIB_DIR=$PWD/native LD_LIBRARY_PATH=$PWD/native \
+CGO_ENABLED=1 CGO_LDFLAGS="-L$PWD/native" \
+  GF_ORT_LIB_DIR="$PWD/native" LD_LIBRARY_PATH="$PWD/native" \
   go test -tags ORT -v ./internal/gector/
 ```
 
 ## Gitignore + native libs note
 
 Only `README.md` is in Git.
-To get the native libraries for a local build, run `scripts/fetch-models.sh` without `--gector-only`.
+On Linux x64, run `scripts/fetch-models.sh --ort-native-only` from the repository root to get the ONNX Runtime and tokenizer libraries. Docker builds get their own native libraries.

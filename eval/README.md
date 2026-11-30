@@ -40,21 +40,24 @@ services:
     ports: !override
       - "127.0.0.1:8001:8000"
     volumes:
-      - eval-data:/data
-volumes:
-  eval-data: {}
+      - type: bind
+        source: ./data/eval-${COMPOSE_PROJECT_NAME}
+        target: /data
+        bind:
+          create_host_path: false
 ```
 
-Use a new project name for each run. This isolates the image tag, network, and `eval-data` volume from the default stack. Stop the first stack before you use port `8001` for the second.
+Use a new project name and an empty data directory for each run. Set `GF_UID` and `GF_GID` as in [Bridge data ownership](../README.md#bridge-data-ownership). Stop the first stack before you start the second.
 
 ```bash
+mkdir -p ./data/eval-gf-eval-candidate
 docker compose -p gf-eval-candidate -f docker-compose.yml -f compose.eval.yml up -d --build --wait
 python3 eval/run_eval.py http://127.0.0.1:8001
 python3 eval/clean_eval.py http://127.0.0.1:8001 eval/clean_corpus.jsonl --out eval/clean_corpus.runs.json
 docker compose -p gf-eval-candidate -f docker-compose.yml -f compose.eval.yml down
 ```
 
-Save the candidate results before you run the control. The scripts can overwrite their output files. Run the commands again from the base checkout with the same override and a new project name.
+Save the candidate results before you run the control. The scripts can overwrite their output files. From the base checkout, run the commands again with the same override. Replace `gf-eval-candidate` in the directory and project names.
 
 A prior prompt change gave good results on a 20-case probe. The full golden result decreased from 119 to 117. Use the full 125 cases in the report.
 
@@ -115,8 +118,7 @@ only ever existed in a terminal scrollback). Each run's entry carries corpus GLE
 +/- reference-choice std, from the canonical multi-reference procedure), a 95%
 **bootstrap CI** (sentence-resampling — the complementary "how much would this vary with
 a different sample of 754 sentences" uncertainty), and latency percentiles (p50/p95/p99).
-`--runs N` repeats the full pass N times and additionally reports cross-run
-mean/stdev/min/max GLEU (LLM sampling is stochastic; a single pass has no error bars).
+`--runs N` runs the full corpus N times. It reports the mean, standard deviation, minimum, and maximum GLEU across runs. The bootstrap interval for one run measures variation across sentences, not across runs.
 
 ## 3. Standard academic benchmarks — comparable F0.5 (`conll14_eval.py`, `bea19_eval.py`)
 
@@ -359,6 +361,7 @@ GF_GATE=1 GF_SKIP_RESTART=1 eval/run_all.sh http://127.0.0.1:8001
 ```
 
 `eval/lib_summary.py` applies the optional local thresholds. `eval/test_run_all_summary.py` tests them. These thresholds do not set pull request policy.
+In CI, `gate-regressions` runs the eval tests without a live model. It does not run `eval/run_all.sh` against a live bridge.
 
 **Dialect/threshold pairing caveat:** the in-suite clean step gates against
 the 13.6% ceiling derived from `clean_baseline.json`, which was measured
