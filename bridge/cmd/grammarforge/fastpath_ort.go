@@ -8,7 +8,6 @@ import (
 	"github.com/grammarforge/bridge/internal/config"
 	"github.com/grammarforge/bridge/internal/correction"
 	"github.com/grammarforge/bridge/internal/gector"
-	"github.com/grammarforge/bridge/internal/harperffi"
 	"github.com/grammarforge/bridge/internal/semverify"
 )
 
@@ -21,24 +20,7 @@ func buildFastPath(cfg config.Config) ([]correction.Corrector, func()) {
 	var fast []correction.Corrector
 
 	if cfg.HarperEnabled {
-		harper := harperffi.NewWithOptions(harperffi.Options{
-			Markdown:        cfg.HarperMarkdown,
-			IgnoreLinkTitle: cfg.HarperIgnoreLinkTitle,
-			Dialect:         harperffi.DialectCode(cfg.HarperDialect),
-			DisabledRules:   cfg.HarperDisabledRules,
-			EnabledRules:    cfg.HarperEnabledRules,
-			MaxInputLen:     cfg.HarperMaxInputLen,
-			UserDictPath:    cfg.HarperUserDictPath,
-		})
-		fast = append(fast, harper)
-		// Log the warning here because `config` supplies the environment names and the adapter supplies only the keys.
-		unknown := harper.UnknownRuleOverrides()
-		for _, rule := range unknown.DisabledRules {
-			slog.Warn("unknown Harper rule override", "setting", config.EnvHarperDisabledRules, "rule", rule)
-		}
-		for _, rule := range unknown.EnabledRules {
-			slog.Warn("unknown Harper rule override", "setting", config.EnvHarperEnabledRules, "rule", rule)
-		}
+		fast = append(fast, buildHarper(cfg))
 		slog.Info("fast path: harper enabled",
 			"markdown", cfg.HarperMarkdown,
 			"dialect", cfg.HarperDialect,
