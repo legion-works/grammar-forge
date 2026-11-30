@@ -28,7 +28,7 @@
 // `panel-model.ts` builder — this file is the render layer ONLY. No
 // network, no recomputation, no domain math.
 
-import { formatIssueCounts } from '@/lib/issue-counts'
+import { formatIssueCounts, hasFewerFixes } from '@/lib/issue-counts'
 import { isAdvisory } from '@/lib/pipeline'
 import { diffInnerHTML } from '@/overlay/diff-view'
 import { installOutsideDismiss, type OutsideDismissHandle } from '@/overlay/dismiss'
@@ -592,9 +592,9 @@ function renderReviewBodyContent(
     const sub = el(right, 'div', 'gf-panel__sub')
     sub.textContent = m.suggestionCount === 0
         ? 'No issues remaining \u2014 ready to send.'
-        : m.suggestionCount === m.fixCount
-          ? `${String(m.suggestionCount)} suggestion${m.suggestionCount === 1 ? '' : 's'} as you type`
-          : formatIssueCounts(m.suggestionCount, m.fixCount)
+        : hasFewerFixes(m.suggestionCount, m.fixCount)
+          ? formatIssueCounts(m.suggestionCount, m.fixCount)
+          : `${formatIssueCounts(m.suggestionCount, undefined, { issueLabel: 'suggestion' })} as you type`
 
     // Insights
     const insights = el(body, 'div', 'gf-panel__insights')

@@ -45,9 +45,11 @@ function ringArc(orb: HTMLElement): SVGGeometryElement {
 
 describe('renderStatusButton (W2 score orb — hover panel retired in W2b)', () => {
     it.each([
-        [0, 0, '0 issues · 0 available fixes', 'No grammar issues'],
+        [0, 0, null, 'No grammar issues'],
         [1, 0, '1 issue · 0 available fixes', '1 grammar issue'],
-        [1, 1, '1 issue · 1 available fix', '1 grammar issue'],
+        [1, 1, null, '1 grammar issue'],
+        [3, 3, null, '3 grammar issues'],
+        [3, 1, '3 issues · 1 available fix', '3 grammar issues'],
         [3, 2, '3 issues · 2 available fixes', '3 grammar issues'],
     ] as const)(
         'formats the orb title and accessible label (%i issues, %i fixes)', (count, fixCount, title, label) => {
@@ -57,6 +59,14 @@ describe('renderStatusButton (W2 score orb — hover panel retired in W2b)', () 
             expect(root.querySelector('.gf-orb__body')?.getAttribute('aria-label')).toBe(label)
         },
     )
+    it('removes the orb title after the issue and fix counts become equal', () => {
+        const root = mkRoot()
+        const handle = renderStatusButton(root, mkOptions({ count: 3, fixCount: 2 }))
+        const body = root.querySelector('.gf-orb__body')
+        expect(body?.getAttribute('title')).toBe('3 issues · 2 available fixes')
+        handle.update(mkOptions({ count: 2, fixCount: 2 }))
+        expect(body?.hasAttribute('title')).toBe(false)
+    })
     it('renders a .gf-orb root (the W2 redesign — no more .gf-pill)', () => {
         const root = mkRoot()
         renderStatusButton(root, mkOptions({ count: 2 }))

@@ -5,7 +5,7 @@
 // keeps the field fully editable/selectable under it; the orchestrator
 // shows/hides it.
 import { CATEGORY_META } from '@/api/category'
-import { diffInnerHTML } from '@/overlay/diff-view'
+import { diffInnerHTML, escapeText } from '@/overlay/diff-view'
 import type { Category } from '@/api/types'
 
 const TOOLTIP_WIDTH_MAX = 320
@@ -31,6 +31,7 @@ export interface TooltipOptions {
     /** True when the correction removes the text (no green side). */
     diffIsDeletion: boolean
     advisory?: boolean
+    message?: string
     /** Quick-accept callback — fires when the user clicks the ✓ button in
      *  the hover pill. The orchestrator applies the primary replacement,
      *  shows the Undo toast, and hides the tooltip. Optional: omit to
@@ -176,7 +177,9 @@ function renderInnerHTML(badge: string, opts: TooltipOptions): string {
         : ''
     return (
         `<span class="gf-tip__dot" style="background:${badge}"></span>` +
-        (opts.advisory ? '<span>Possible misspelling</span>' : diffInnerHTML(opts.diffOriginal, opts.diffCorrected, opts.diffIsDeletion)) +
+        (opts.advisory
+            ? `<span>${escapeText(opts.message || 'Possible misspelling')}</span>`
+            : diffInnerHTML(opts.diffOriginal, opts.diffCorrected, opts.diffIsDeletion)) +
         acceptBtn +
         `<span class="gf-tip__tail" aria-hidden="true"></span>`
     )

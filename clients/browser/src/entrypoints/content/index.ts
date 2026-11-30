@@ -1414,6 +1414,7 @@ function wireRuntime(
                 diffCorrected: hoveredItem.diffCorrected,
                 diffIsDeletion: hoveredItem.diffIsDeletion,
                 advisory: isAdvisory(hoveredItem),
+                message: hoveredItem.message,
                 // Quick-accept: apply the primary replacement directly from
                 // the hover pill (DC: .gf-pillok ✓ button). Hides the tooltip,
                 // applies the fix, shows the Undo toast. Only provided when

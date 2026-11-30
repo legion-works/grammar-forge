@@ -391,6 +391,27 @@ describe("OpenCode 2 setup", () => {
         });
     });
 
+    it.each([
+        [1, 1, "1 issue · the · alt+. apply"],
+        [3, 3, "3 issues · the · alt+. apply"],
+        [3, 1, "3 issues · 1 fix · the · alt+. apply"],
+        [3, 2, "3 issues · 2 fixes · the · alt+. apply"],
+    ])("formats the footer slot (%i issues, %i fixes)", async (total, fixCount, expected) => {
+        const { createRoot } = await import("solid-js");
+        const controller = createDetailsPanelController();
+        controller.setView({
+            kind: "suggestion", item: { category: "spelling", original: "teh", replacement: "the", isDeletion: false },
+            index: 0, total, fixCount, displayStart: 0, cycleNextKey: "alt+n", cyclePrevKey: "alt+p",
+        });
+        createRoot((dispose) => {
+            try {
+                expect(statusModule.renderStatusSlot(controller, () => "idle", () => undefined, "alt+.")).toMatchObject({ text: expected });
+            } finally {
+                dispose();
+            }
+        });
+    });
+
     it("isolates a slot render error and disables GrammarForge once", async () => {
         const context = host();
         setupModule.setupOc2(context);

@@ -1,3 +1,4 @@
+import { formatIssueCounts, hasFewerFixes } from "@/lib/issue-counts";
 import { composerHotkeyDefaults } from "./hotkey-defaults";
 
 export interface StatusLineInput {
@@ -36,11 +37,6 @@ const CATEGORY_TICK: Record<string, string> = {
     unknown: "▆",
 };
 
-export function issueFixCounts(issues: number, fixes?: number): string {
-    const issueText = `${issues} ${issues === 1 ? "issue" : "issues"}`;
-    return fixes === undefined ? issueText : `${issueText} · ${fixes} ${fixes === 1 ? "fix" : "fixes"}`;
-}
-
 /**
  * Build the status-line text from state + bound keys. Pure function —
  * no I/O. Returns a single-line string with dim formatting.
@@ -58,7 +54,7 @@ export function buildStatusLine(input: StatusLineInput): string {
                 .join("");
             const n = input.issueCount ?? 0;
             const applyAll = input.fixCount === 0 ? "" : ` · ${input.applyAllKey ?? composerHotkeyDefaults.applyAllHotkey} fix all`;
-            return `▍ ${issueFixCounts(n, input.fixCount)}${applyAll}  ${ticks}`;
+            return `▍ ${formatIssueCounts(n, input.fixCount, { short: true })}${applyAll}  ${ticks}`;
         }
         case "pinned": {
             // Terse for the same reason — the pinned card directly above shows
@@ -68,7 +64,9 @@ export function buildStatusLine(input: StatusLineInput): string {
             const total = input.issueCount ?? 0;
             const cn = input.cycleNextKey ?? composerHotkeyDefaults.cycleNextHotkey;
             const cp = input.cyclePrevKey ?? composerHotkeyDefaults.cyclePrevHotkey;
-            const counts = input.fixCount === undefined ? "" : `${issueFixCounts(total, input.fixCount)} · `;
+            const counts = hasFewerFixes(total, input.fixCount)
+                ? `${formatIssueCounts(total, input.fixCount, { short: true })} · `
+                : "";
             return `${counts}‹ ${idx}/${total} › · ${cn} ${cp} cycle`;
         }
         case "rephrase-loading": {

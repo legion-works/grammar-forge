@@ -58,12 +58,17 @@ function mkOptions(overrides: Partial<PanelOptions> = {}): PanelOptions {
 
 describe('showPanel (W2b review panel)', () => {
     it.each([
-        [undefined, '2 suggestions as you type'],
-        [false, '2 issues · 1 available fix'],
-    ] as const)('uses advisory counts only when needed (applyable %s)', (applyable, expected) => {
+        [0, 0, 'No issues remaining — ready to send.'],
+        [1, 1, '1 suggestion as you type'],
+        [2, 2, '2 suggestions as you type'],
+        [1, 0, '1 issue · 0 available fixes'],
+        [2, 1, '2 issues · 1 available fix'],
+        [3, 2, '3 issues · 2 available fixes'],
+    ] as const)('formats the panel sub-line (%i issues, %i fixes)', (count, fixCount, expected) => {
         const root = mkRoot()
-        showPanel(root, mkOptions({ items: [item({ id: 1 }), item({ id: 2, applyable })] }))
-        expect(root.textContent).toContain(expected)
+        const items = Array.from({ length: count }, (_, index) => item({ id: index + 1, applyable: index < fixCount }))
+        showPanel(root, mkOptions({ items }))
+        expect(root.querySelector('.gf-panel__sub')?.textContent).toBe(expected)
     })
     it('mounts a .gf-panel-aside in the shadow root (NOT the W1 .gf-pill-panel)', () => {
         const root = mkRoot()

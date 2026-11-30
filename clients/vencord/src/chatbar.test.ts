@@ -9,10 +9,13 @@ describe('tooltipFor', () => {
     })
     it('singularises at exactly one issue', () => {
         expect(tooltipFor({ count: 1, paused: false })).toBe('GrammarForge: 1 issue')
-        expect(tooltipFor({ count: 1, fixCount: 1, paused: false })).toBe('GrammarForge: 1 issue · 1 available fix')
+        expect(tooltipFor({ count: 1, fixCount: 1, paused: false })).toBe('GrammarForge: 1 issue')
+        expect(tooltipFor({ count: 5, fixCount: 1, paused: false })).toBe('GrammarForge: 5 issues · 1 available fix')
     })
     it('pluralises at zero and many issues', () => {
         expect(tooltipFor({ count: 0, paused: false })).toBe('GrammarForge: 0 issues')
+        expect(tooltipFor({ count: 0, fixCount: 0, paused: false })).toBe('GrammarForge: 0 issues')
+        expect(tooltipFor({ count: 5, fixCount: 5, paused: false })).toBe('GrammarForge: 5 issues')
         expect(tooltipFor({ count: 5, fixCount: 2, paused: false })).toBe('GrammarForge: 5 issues · 2 available fixes')
         expect(tooltipFor({ count: 42, paused: false })).toBe('GrammarForge: 42 issues')
     })

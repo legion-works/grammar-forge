@@ -2,6 +2,24 @@ import { describe, expect, test } from "vitest";
 import { buildStatusLine, type StatusLineInput } from "./status-line";
 
 describe("buildStatusLine", () => {
+    test.each([
+        [1, 1, "▍ 1 issue · alt+; fix all  "],
+        [3, 3, "▍ 3 issues · alt+; fix all  "],
+        [3, 1, "▍ 3 issues · 1 fix · alt+; fix all  "],
+        [3, 2, "▍ 3 issues · 2 fixes · alt+; fix all  "],
+    ])("formats the flagged line (%i issues, %i fixes)", (issueCount, fixCount, expected) => {
+        expect(buildStatusLine({ state: "flagged", issueCount, fixCount })).toBe(expected);
+    });
+
+    test.each([
+        [1, 1, "‹ 1/1 › · alt+n alt+p cycle"],
+        [3, 3, "‹ 1/3 › · alt+n alt+p cycle"],
+        [3, 1, "3 issues · 1 fix · ‹ 1/3 › · alt+n alt+p cycle"],
+        [3, 2, "3 issues · 2 fixes · ‹ 1/3 › · alt+n alt+p cycle"],
+    ])("formats the pinned line (%i issues, %i fixes)", (issueCount, fixCount, expected) => {
+        expect(buildStatusLine({ state: "pinned", issueCount, fixCount, pinnedIndex: 1 })).toBe(expected);
+    });
+
     test("shows an advisory-only count without a fix-all hint", () => {
         const status = buildStatusLine({ state: "flagged", issueCount: 2, fixCount: 0 });
         expect(status).toContain("2 issues · 0 fixes");

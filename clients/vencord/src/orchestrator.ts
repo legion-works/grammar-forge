@@ -1934,6 +1934,7 @@ export function startOrchestrator(
                 diffCorrected: item.diffCorrected,
                 diffIsDeletion: item.diffIsDeletion,
                 advisory: isAdvisory(item),
+                message: item.message,
             })
         }
         const onFieldMouseLeave = (): void => {

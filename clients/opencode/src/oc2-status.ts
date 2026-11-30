@@ -1,7 +1,7 @@
+import { formatIssueCounts } from "@/lib/issue-counts";
 import { createElement, effect, insert, setProp } from "@opentui/solid";
 import { createSignal, onCleanup } from "solid-js";
 import type { PanelController } from "./details-panel-view";
-import { issueFixCounts } from "./status-line";
 
 export type BridgeState = "idle" | "checking" | "ready" | "unavailable";
 
@@ -41,7 +41,7 @@ export function renderStatusSlot(
             if (state === "unavailable") return "GrammarForge: bridge unavailable";
             return "";
         }
-        const count = suggestion ? issueFixCounts(suggestion.total, suggestion.fixCount) : text;
+        const count = suggestion ? formatIssueCounts(suggestion.total, suggestion.fixCount, { short: true }) : text;
         const bridgeText = state === "checking" ? "checking…" : state === "idle" ? "" : `bridge ${state}`;
         return [count, hint, bridgeText].filter(Boolean).join(" · ");
     });

@@ -10,6 +10,24 @@ function mkRoot(): ShadowRoot {
 const ANCHOR = new DOMRect(100, 100, 40, 16)
 
 describe('showTooltip (preview pill)', () => {
+    it.each([
+        ['Check <this> spelling', 'Check <this> spelling'],
+        ['', 'Possible misspelling'],
+    ])('prefers the advisory message (%s) as plain text', (message, expected) => {
+        const root = mkRoot()
+        const options = {
+            anchorRect: ANCHOR,
+            category: 'spelling' as const,
+            diffOriginal: 'teh',
+            diffCorrected: 'the',
+            diffIsDeletion: false,
+            advisory: true,
+            message,
+        }
+        showTooltip(root, options)
+        expect(root.querySelector('.gf-tip')?.textContent).toBe(expected)
+    })
+
     it('mounts a .gf-tip pill with the category dot and red->green diff, no buttons/message', () => {
         const root = mkRoot()
         showTooltip(root, {
