@@ -170,14 +170,17 @@ def regenerate_reference_m2(pairs, work_dir: Path) -> Path:
 
 def parse_errant_compare_output(out: str):
     """Parse the TP/FP/FN/P/R/F0.5 data row from errant_compare stdout."""
-    p = r = f = 0.0
     lines = [ln for ln in out.splitlines() if ln.strip()]
-    for i, ln in enumerate(lines):
-        if ln.replace("\t", " ").split()[:3] == ["TP", "FP", "FN"]:
-            vals = lines[i + 1].split()
-            p, r, f = float(vals[3]), float(vals[4]), float(vals[5])
-            break
-    return p, r, f
+    for header, row in zip(lines, lines[1:]):
+        if header.split()[:3] == ["TP", "FP", "FN"]:
+            fields = row.split()
+            if len(fields) < 6:
+                break
+            p, r, f = map(float, fields[3:6])
+            if not all(0 <= score <= 1 for score in (p, r, f)):
+                raise ValueError("metric outside [0, 1]")
+            return p, r, f
+    raise ValueError("missing TP/FP/FN/P/R/F0.5 data row")
 
 
 def _parse_args(argv):
@@ -249,8 +252,17 @@ def main():
         capture_output=True,
         text=True,
     )
+    if res.returncode != 0:
+        print(f"errant_compare exited with status {res.returncode}", file=sys.stderr)
+        if res.stderr:
+            print(res.stderr, end="", file=sys.stderr)
+        return 1
+    try:
+        p, r, fscore = parse_errant_compare_output(res.stdout)
+    except ValueError as error:
+        print(f"Invalid errant_compare output: {error}", file=sys.stderr)
+        return 1
     print(res.stdout)
-    p, r, fscore = parse_errant_compare_output(res.stdout)
 
     # ERRANT per-error-type breakdown (task 2): re-annotate source->hyp and
     # source->gold-correction sentence-by-sentence with the same in-process

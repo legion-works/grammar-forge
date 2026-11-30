@@ -8,9 +8,8 @@ four-state gate per step:
   "pass"    — the step ran, exited zero, and its metrics parsed
   "fail"    — the step ran and its own threshold said no (--require-exact
               failures, clean FP rate over --max-fp-rate)
-  "skipped" — the step was never launched: a DECLARED precondition
-              (missing corpus/venv, GF_SKIP_BENCHMARKS=1, GF_SKIP_RESTART=1)
-              failed before the run
+  "skipped" — the script did not start the step. A missing corpus prevents
+              the gate from passing. An operator opt-out does not.
   "error"   — the step RAN but exited nonzero without a threshold verdict,
               or its metrics could not be parsed from its log
 

@@ -6,7 +6,9 @@ user-visible underline even when applying it would be a no-op).
 
 Usage: python3 clean_eval.py [bridge_url] [corpus_file] [--max-fp-rate PCT]
                               [--runs N] [--out FILE]
-Exit 0 when fp_rate <= --max-fp-rate (default 100 = report-only), else 1.
+If --max-fp-rate is not set, the score has no limit. Exit 1 if the score
+is above the supplied limit. A limit or GF_GATE=1 makes an empty corpus an
+error. Request errors cause exit 1 with or without a limit.
 
 --runs N (default 1): repeat the FULL corpus run N times and report
 mean +/- stdev and min/max per metric (fp_rate, plus flagged counts per

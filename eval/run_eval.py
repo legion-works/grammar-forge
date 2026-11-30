@@ -3,12 +3,15 @@
 apply the returned byte-offset suggestions, and score against gold.
 
 Usage: python3 eval/run_eval.py [bridge_url] [cases_file] [--require-exact]
-  bridge_url  default http://127.0.0.1:8000
-  cases_file  default eval/golden.jsonl (JSONL of {id,cat,input,golden})
-  --require-exact  exit 1 unless every case passed (default: exit 0)
+                                [--results-out FILE]
 
-results are written next to the cases file as <cases_stem>.results.json
-(golden.jsonl -> golden.results.json; keeps multiple eval sets side by side).
+The default bridge URL is http://127.0.0.1:8000.
+The default cases file is eval/golden.jsonl (JSONL of {id,cat,input,golden}).
+With --require-exact, exit 1 if a result does not equal the gold text.
+With --results-out, write results to FILE.
+
+Without --results-out, the default corpus uses eval/results.json.
+An explicit corpus uses <cases_stem>.results.json in the corpus directory.
 """
 
 import argparse

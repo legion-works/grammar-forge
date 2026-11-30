@@ -34,15 +34,6 @@ from lib_eval_run import record_case_attempt, request_errors_fail_gate
 from lib_latency import format_latency_line, summarize_latencies
 from lib_m2 import detokenize
 
-try:
-    from nltk.tokenize import word_tokenize
-except LookupError:
-    import nltk
-
-    nltk.download("punkt", quiet=True)
-    nltk.download("punkt_tab", quiet=True)
-    from nltk.tokenize import word_tokenize
-
 HERE = Path(__file__).parent
 GOLD = HERE / "benchmarks" / "conll14" / "official-2014.combined.m2"
 M2SCORER = HERE / "benchmarks" / "m2scorer" / "m2scorer"
@@ -96,16 +87,28 @@ def gold_correction_pairs(path, annotator: int = 0):
     return [(detokenize(src), detokenize(cor)) for src, cor in pairs]
 
 
+def word_tokenize(text):
+    from nltk.tokenize import word_tokenize as tokenize_words
+
+    return tokenize_words(text)
+
+
 def parse_m2scorer_output(out: str):
-    p = r = f = 0.0
+    expected = ("Precision", "Recall", "F_0.5")
+    scores = {}
     for line in out.splitlines():
-        if line.startswith("Precision"):
-            p = float(line.split(":")[1])
-        elif line.startswith("Recall"):
-            r = float(line.split(":")[1])
-        elif line.startswith("F_0.5") or line.startswith("F0.5"):
-            f = float(line.split(":")[1])
-    return p, r, f
+        label, separator, value = line.partition(":")
+        label = label.strip()
+        if label == "F0.5":
+            label = "F_0.5"
+        if separator and label in expected:
+            scores[label] = float(value)
+    missing = [label for label in expected if label not in scores]
+    if missing:
+        raise ValueError("missing metrics: " + ", ".join(missing))
+    if not all(0 <= score <= 1 for score in scores.values()):
+        raise ValueError("metric outside [0, 1]")
+    return scores["Precision"], scores["Recall"], scores["F_0.5"]
 
 
 def main():
@@ -151,8 +154,17 @@ def main():
     res = subprocess.run(
         [str(M2SCORER), str(sysout), str(gold)], capture_output=True, text=True
     )
+    if res.returncode != 0:
+        print(f"m2scorer exited with status {res.returncode}", file=sys.stderr)
+        if res.stderr:
+            print(res.stderr, end="", file=sys.stderr)
+        return 1
+    try:
+        p, r, fscore = parse_m2scorer_output(res.stdout)
+    except ValueError as error:
+        print(f"Invalid m2scorer output: {error}", file=sys.stderr)
+        return 1
     print(res.stdout)
-    p, r, fscore = parse_m2scorer_output(res.stdout)
 
     # ERRANT per-error-type breakdown (task 2) — see module docstring.
     breakdown_json = {}

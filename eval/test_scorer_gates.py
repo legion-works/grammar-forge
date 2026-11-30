@@ -11,6 +11,7 @@ import calibration_eval
 import clean_eval
 import conll14_eval
 import jfleg_eval
+from lib_summary import build_summary
 
 
 @pytest.fixture
@@ -73,6 +74,53 @@ def test_scorer_rejects_partial_measurement_only_in_gate(
     assert len(fake_bridge) == 2
     captured = capsys.readouterr()
     assert "Request errors: 1" in captured.out + captured.err
+
+
+@pytest.mark.parametrize(
+    "scorer,stage,zero_metrics",
+    [
+        pytest.param(
+            conll14_eval, "conll14", "Precision: 0\nRecall: 0\nF_0.5: 0\n", id="conll14"
+        ),
+        pytest.param(
+            bea19_eval, "bea19", "TP FP FN Prec Rec F0.5\n0 0 1 0 0 0\n", id="bea19"
+        ),
+    ],
+)
+@pytest.mark.parametrize("failure", ["nonzero-exit", "empty-output", "none"])
+def test_comparator_measurement_controls_step_gate(
+    scorer, stage, zero_metrics, failure, tmp_path, monkeypatch, capsys, fake_bridge
+):
+    monkeypatch.setenv("GF_GATE", "1")
+    case_log = tmp_path / "cases"
+    monkeypatch.setenv("GF_EVAL_CASE_LOG", str(case_log))
+    _prepare_scorer(scorer, tmp_path, monkeypatch, "This is also a good sentence.")
+    comparator = tmp_path / "compare"
+    metrics = "" if failure == "empty-output" else zero_metrics
+    status = 7 if failure == "nonzero-exit" else 0
+    comparator.write_text(f"#!/bin/sh\nprintf '%s' '{metrics}'\nexit {status}\n")
+
+    code = scorer.main()
+    captured = capsys.readouterr()
+    output = tmp_path / "scorer.log"
+    output.write_text(captured.out + captured.err)
+    steps = {
+        stage: {
+            "status": f"fail(rc={code})" if code else "ok",
+            "log": str(output),
+            "attempted": len(case_log.read_bytes()),
+        }
+    }
+    step = build_summary(steps, {stage: 2})["steps"][stage]
+    assert len(fake_bridge) == 2
+    assert step["gate"] == ("pass" if failure == "none" else "error")
+    assert code == int(failure != "none")
+    if failure == "none":
+        assert step["metrics"] == {"p": 0, "r": 0, "f05": 0}
+    else:
+        assert "metrics" not in step
+        assert "F0.5 =" not in captured.out
+        assert not (tmp_path / "scores.json").exists()
 
 
 @pytest.mark.parametrize(
