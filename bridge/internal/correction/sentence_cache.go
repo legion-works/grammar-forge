@@ -36,20 +36,15 @@ func newSentenceCache(size int) *sentenceCache {
 	return &sentenceCache{lru: c}
 }
 
-// sentenceCacheKey derives the content-addressed key. \x00 separators prevent
-// ambiguous concatenations ("ab"+"c" vs "a"+"bc").
+// sentenceCacheKey hashes the inputs. The \x00 separators distinguish adjacent
+// inputs ("ab"+"c" and "a"+"bc").
 //
-// context (Task 6, GF_LLM_SENTENCE_CONTEXT) is the ±1 sentence neighbor
-// context (see neighborContext), hashed UNCONDITIONALLY and separately from
-// system: the rendered System prompt gains only a FIXED sentence when
-// context != "" (see prompt.Builder.Build), so two requests with the SAME
-// sentence/system/picky but DIFFERENT neighbor text would otherwise collide
-// on one key even though the LLM sees different User content. Hashing raw
-// context (not its presence/absence) keeps different neighbor text from
-// sharing a cache entry or singleflight flight. This changes the key layout
-// unconditionally (both call sites in service.go pass context — "" on the
-// whole-text path, sreq.Context on the segment-loop path), so the in-memory
-// LRU and singleflight groups simply repopulate on restart; no migration.
+// The system prompt uses the same instruction for all non-empty context.
+// Hash the full context so requests with different neighbor text use different keys.
+//
+// The last slot records advisory mode. There is a \x00 between the mode slots.
+// Requests with different advisory settings do not share a cache entry or a singleflight result.
+// The cache and singleflight group are in memory. Migration is not necessary.
 func sentenceCacheKey(baseModel, system, sentence, context string, picky, advisory bool) string {
 	h := sha256.New()
 	h.Write([]byte(baseModel))

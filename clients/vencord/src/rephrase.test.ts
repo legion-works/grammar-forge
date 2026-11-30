@@ -68,7 +68,7 @@ describe('openRephraseFor — goals-seeded tone', () => {
             >)
 
         const client = {
-            rephrase: vi.fn<(req: unknown) => Promise<unknown>>(async () => ({
+            rephrase: vi.fn<BridgeClient['rephrase']>(async () => ({
                 original: 'hello',
                 rephrased: 'hi',
                 alternatives: [],
@@ -107,7 +107,7 @@ describe('openRephraseFor — goals-seeded tone', () => {
         cardSpy.mockClear()
 
         const client = {
-            rephrase: vi.fn<(req: unknown) => Promise<unknown>>(async () => ({
+            rephrase: vi.fn<BridgeClient['rephrase']>(async () => ({
                 original: 'hello',
                 rephrased: 'hi',
                 alternatives: [],
@@ -215,7 +215,7 @@ describe('openRephraseFor — undo toast composer clearance', () => {
         document.body.appendChild(rootHost)
         const overlayRoot = rootHost.attachShadow({ mode: 'open' })
         const client = {
-            rephrase: vi.fn<() => Promise<unknown>>(async () => ({
+            rephrase: vi.fn<BridgeClient['rephrase']>(async () => ({
                 original: 'hello',
                 rephrased: 'hi',
                 alternatives: [],
@@ -268,7 +268,7 @@ describe('openRephraseFor — anchors to the supplied rect, not the composer (pl
             >)
         pendingSpy.mockClear()
         cardSpy.mockClear()
-        const rephrase = vi.fn<(req: unknown) => Promise<unknown>>(async () => ({
+        const rephrase = vi.fn<BridgeClient['rephrase']>(async () => ({
             original: 'hello',
             rephrased: 'hi',
             alternatives: [],
