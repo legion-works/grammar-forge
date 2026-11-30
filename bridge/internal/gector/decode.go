@@ -147,6 +147,7 @@ func decodeToSuggestions(text string, entities []pipelines.Entity, vocab VerbVoc
 			Span:        span,
 			Replacement: repl,
 			Model:       correction.ModelGECToR,
+			RuleID:      gectorRuleID(tag),
 			Confidence:  float64(w.tagEntity.Score),
 		})
 	}
@@ -154,6 +155,17 @@ func decodeToSuggestions(text string, entities []pipelines.Entity, vocab VerbVoc
 		slog.Default().Debug("gector: verb-form transforms skipped (unmapped)", "count", skippedTransforms)
 	}
 	return out, nil
+}
+
+func gectorRuleID(tag string) string {
+	switch {
+	case strings.HasPrefix(tag, tagPrefixR):
+		return "GECTOR_REPLACE"
+	case strings.HasPrefix(tag, tagPrefixA):
+		return "GECTOR_APPEND"
+	default:
+		return "GECTOR_" + strings.TrimPrefix(tag, "$")
+	}
 }
 
 // GECToR tag prefixes (per gotutiyan/gector-deberta-large-5k labels.json).

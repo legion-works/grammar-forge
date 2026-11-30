@@ -9,11 +9,16 @@ use std::sync::Arc;
 // Import some basic things from Harper
 use harper_core::{
     core_version,
-    linting::{Lint, LintGroup, Linter, Suggestion},
+    linting::{Lint as CoreLint, LintGroup, Suggestion},
     parsers::MarkdownOptions,
     spell::{Dictionary, FstDictionary, MergedDictionary, MutableDictionary},
     DictWordMetadata, Document,
 };
+
+pub struct Lint {
+    lint: CoreLint,
+    rule_key: Arc<str>,
+}
 
 /// Gets the version of the Harper Core library as a string.
 /// Returns a newly allocated string that must be freed by the caller using free().
@@ -379,23 +384,24 @@ pub extern "C" fn harper_get_lints(
     let doc = unsafe { &*doc };
     let lint_group = unsafe { &mut *lint_group };
 
-    let lints = lint_group.lint(doc);
-
-    // Convert Vec<Lint> to Vec<Box<Lint>>
-    let boxed_lints: Vec<Box<Lint>> = lints.into_iter().map(Box::new).collect();
-
-    // Convert to raw pointers
-    let mut raw_lints: Vec<*mut Lint> = boxed_lints.into_iter().map(Box::into_raw).collect();
-
-    // Set the count
+    // Keep the same rule and lint order as LintGroup::lint, which flattens this map.
+    let mut raw_lints = Vec::new();
+    for (rule_key, lints) in lint_group.organized_lints(doc) {
+        if lints.is_empty() {
+            continue;
+        }
+        let rule_key: Arc<str> = rule_key.into();
+        raw_lints.extend(lints.into_iter().map(|lint| {
+            Box::into_raw(Box::new(Lint {
+                lint,
+                rule_key: Arc::clone(&rule_key),
+            }))
+        }));
+    }
     unsafe {
         *count = raw_lints.len() as c_int;
     }
-
-    // Return the array
-    let result = raw_lints.as_mut_ptr();
-    std::mem::forget(raw_lints); // Prevent deallocation
-    result
+    Box::into_raw(raw_lints.into_boxed_slice()).cast()
 }
 
 /// Frees an array of lints created by harper_get_lints.
@@ -406,11 +412,8 @@ pub extern "C" fn harper_free_lints(lints: *mut *mut Lint, count: c_int) {
     }
 
     unsafe {
-        // Convert back to Vec
-        let lints_vec = Vec::from_raw_parts(lints, count as usize, count as usize);
-
-        // Free each lint
-        for lint in lints_vec {
+        let lints = Box::from_raw(ptr::slice_from_raw_parts_mut(lints, count as usize));
+        for &lint in &*lints {
             if !lint.is_null() {
                 let _ = Box::from_raw(lint);
             }
@@ -427,7 +430,7 @@ pub extern "C" fn harper_get_lint_message(lint: *const Lint) -> *mut c_char {
         return ptr::null_mut();
     }
 
-    let lint = unsafe { &*lint };
+    let lint = unsafe { &(*lint).lint };
     let message = lint.message.to_string();
 
     match CString::new(message) {
@@ -450,9 +453,24 @@ pub extern "C" fn harper_get_lint_kind(lint: *const Lint) -> *mut c_char {
         return ptr::null_mut();
     }
 
-    let lint = unsafe { &*lint };
+    let lint = unsafe { &(*lint).lint };
 
     match CString::new(lint.lint_kind.to_string_key()) {
+        Ok(cstr) => cstr.into_raw(),
+        Err(_) => ptr::null_mut(),
+    }
+}
+
+/// Returns the rule key that the lint group uses to enable or disable this rule.
+/// The caller must free the string with free(). Returns NULL on error.
+#[no_mangle]
+pub extern "C" fn harper_get_lint_rule_key(lint: *const Lint) -> *mut c_char {
+    if lint.is_null() {
+        return ptr::null_mut();
+    }
+
+    let lint = unsafe { &*lint };
+    match CString::new(lint.rule_key.as_bytes()) {
         Ok(cstr) => cstr.into_raw(),
         Err(_) => ptr::null_mut(),
     }
@@ -470,7 +488,7 @@ pub extern "C" fn harper_get_lint_range(lint: *const Lint, start: *mut c_int, en
         return;
     }
 
-    let lint = unsafe { &*lint };
+    let lint = unsafe { &(*lint).lint };
     unsafe {
         *start = lint.span.start as c_int;
         *end = lint.span.end as c_int;
@@ -485,7 +503,7 @@ pub extern "C" fn harper_get_suggestion_count(lint: *const Lint) -> c_int {
         return -1;
     }
 
-    let lint = unsafe { &*lint };
+    let lint = unsafe { &(*lint).lint };
     lint.suggestions.len() as c_int
 }
 
@@ -498,7 +516,7 @@ pub extern "C" fn harper_get_suggestion_text(lint: *const Lint, index: c_int) ->
         return ptr::null_mut();
     }
 
-    let lint = unsafe { &*lint };
+    let lint = unsafe { &(*lint).lint };
 
     if index as usize >= lint.suggestions.len() {
         return ptr::null_mut();
@@ -541,7 +559,7 @@ pub extern "C" fn harper_get_suggestion(
         return -1;
     }
 
-    let lint = unsafe { &*lint };
+    let lint = unsafe { &(*lint).lint };
     if index as usize >= lint.suggestions.len() {
         return -1;
     }

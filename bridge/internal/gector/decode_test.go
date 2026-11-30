@@ -43,6 +43,7 @@ func TestDecodeSentenceInitialNoSpuriousLeadingSpace(t *testing.T) {
 	require.Len(t, sugs, 1)
 	require.Equal(t, correction.Span{Start: 0, End: 3}, sugs[0].Span)
 	require.Equal(t, "The", sugs[0].Replacement, "no spurious leading space at position 0")
+	require.Equal(t, "GECTOR_REPLACE", sugs[0].RuleID)
 	require.Equal(t, "The cat sat.", applyAll(text, sugs))
 }
 
@@ -61,6 +62,7 @@ func TestDecodeAppendInsertsSpace(t *testing.T) {
 	require.Len(t, sugs, 1)
 	require.Equal(t, correction.Span{Start: 7, End: 13}, sugs[0].Span, "span covers 'listen', not the leading space")
 	require.Equal(t, "listen to", sugs[0].Replacement)
+	require.Equal(t, "GECTOR_APPEND", sugs[0].RuleID)
 	require.Equal(t, "Please listen to me carefully.", applyAll(text, sugs))
 }
 
@@ -129,6 +131,7 @@ func TestDecodeMidSentenceTransformCleanSpan(t *testing.T) {
 	require.Len(t, sugs, 1)
 	require.Equal(t, correction.Span{Start: 2, End: 6}, sugs[0].Span)
 	require.Equal(t, "saw", sugs[0].Replacement)
+	require.Equal(t, "GECTOR_TRANSFORM_VERB_VBN_VBD", sugs[0].RuleID)
 	require.Equal(t, "I saw it yesterday.", applyAll(text, sugs))
 }
 
@@ -147,6 +150,7 @@ func TestDecodeDeleteKeepsLeadingSpaceNoDoubleSpace(t *testing.T) {
 	require.Len(t, sugs, 1)
 	require.Equal(t, correction.Span{Start: 8, End: 15}, sugs[0].Span, "delete span keeps the leading space")
 	require.Equal(t, "", sugs[0].Replacement)
+	require.Equal(t, "GECTOR_DELETE", sugs[0].RuleID)
 	require.Equal(t, "I really want", applyAll(text, sugs))
 }
 

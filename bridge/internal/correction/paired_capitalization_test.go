@@ -50,6 +50,7 @@ func TestServicePairedCapitalizationRules(t *testing.T) {
 				require.Equal(t, ". They", joint.Replacement)
 				require.Equal(t, []string{". They"}, joint.Replacements)
 				require.Equal(t, ModelHarper, joint.Model)
+				require.Equal(t, "GF_PAIRED_CAPITALIZATION", joint.RuleID)
 				require.Equal(t, CategoryPunctuation, joint.Category)
 				require.Equal(t, .8, joint.Confidence)
 			}

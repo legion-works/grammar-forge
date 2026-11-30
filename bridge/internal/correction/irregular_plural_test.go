@@ -17,6 +17,7 @@ func spellingPossessive(spanText, replacement string, alts ...string) Suggestion
 		Replacements: repls,
 		Message:      "Did you mean to spell `" + spanText + "` this way?",
 		Model:        ModelHarper,
+		RuleID:       "SpellCheck",
 		Confidence:   0.95,
 		Category:     CategorySpelling,
 	}
@@ -40,6 +41,7 @@ func TestRepairIrregularPluralPossessive_ToothsToTeeth(t *testing.T) {
 	out := repairIrregularPluralPossessive(true, []Suggestion{in})
 	require.Len(t, out, 1)
 	assert.Equal(t, "teeth", out[0].Replacement, "tooths→tooth's must become teeth")
+	assert.Equal(t, "GF_IRREGULAR_PLURAL_POSSESSIVE", out[0].RuleID)
 	assert.Equal(t, "teeth", out[0].Replacements[0], "primary replacement in list must be teeth")
 	// bare "tooth" alternative must be preserved unchanged
 	assert.Equal(t, "tooth", out[0].Replacements[1])
@@ -106,6 +108,7 @@ func TestRepairIrregularPluralPossessive_UnrelatedSpellingPreserved(t *testing.T
 	out := repairIrregularPluralPossessive(true, []Suggestion{in})
 	require.Len(t, out, 1)
 	assert.Equal(t, "receive", out[0].Replacement, "unrelated spelling fix must be untouched")
+	assert.Equal(t, "SpellCheck", out[0].RuleID)
 }
 
 // A regular plural (books) with no possessive replacement must be untouched.

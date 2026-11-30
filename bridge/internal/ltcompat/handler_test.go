@@ -61,6 +61,7 @@ func TestCheckHandlerMapsSuggestionsToLTMatches(t *testing.T) {
 	require.Equal(t, "had", reps[0].(map[string]any)["value"])
 	rule := m["rule"].(map[string]any)
 	require.Equal(t, "GF_LLM", rule["id"])
+	require.NotContains(t, rule, "subId")
 	require.Equal(t, true, rule["isPremium"])
 }
 
@@ -72,6 +73,7 @@ func TestCheckHandlerPreservesDeletionReplacement(t *testing.T) {
 			Span:         correction.Span{Start: 10, End: 14},
 			Replacements: []string{""},
 			Model:        correction.ModelHarper,
+			RuleID:       "RepeatedWords",
 		}},
 	}}
 	rec, body := postCheck(t, NewHandler(svc, "v"), url.Values{"text": {text}, "language": {"en-US"}})
@@ -82,6 +84,9 @@ func TestCheckHandlerPreservesDeletionReplacement(t *testing.T) {
 	require.EqualValues(t, 10, match["offset"])
 	require.EqualValues(t, 4, match["length"])
 	require.Equal(t, []any{map[string]any{"value": ""}}, match["replacements"])
+	rule := match["rule"].(map[string]any)
+	require.Equal(t, "GF_HARPER", rule["id"])
+	require.Equal(t, "RepeatedWords", rule["subId"])
 }
 
 func TestCheckHandlerRejectsMissingTextAndDataParam(t *testing.T) {

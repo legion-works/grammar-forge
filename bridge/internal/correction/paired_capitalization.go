@@ -81,6 +81,7 @@ func pairFastPathCapitalizations(text string, selected, capitalizations []Sugges
 			joint := Suggestion{
 				Span: span, Replacement: replacement, Replacements: []string{replacement},
 				Model: punctuation.Model, Category: punctuation.Category,
+				RuleID:     "GF_PAIRED_CAPITALIZATION",
 				Confidence: min(punctuation.Confidence, capitalization.Confidence),
 			}
 			if chat != nil && (chat.suppress(joint) || chat.suppress(punctuation)) {

@@ -56,6 +56,7 @@ type ltCategory struct {
 
 type ltRule struct {
 	ID          string     `json:"id"`
+	SubID       string     `json:"subId,omitempty"`
 	Description string     `json:"description"`
 	IssueType   string     `json:"issueType"`
 	Category    ltCategory `json:"category"`
@@ -170,6 +171,7 @@ func suggestionToLTMatch(text string, s correction.Suggestion) ltMatch {
 		Context:      contextWindow(text, byteStart, byteEnd),
 		Rule: ltRule{
 			ID:          "GF_" + strings.ToUpper(string(s.Model)),
+			SubID:       s.RuleID,
 			Description: message,
 			IssueType:   issueTypeFor(s.Category),
 			Category:    categoryFor(s.Category),

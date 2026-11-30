@@ -110,6 +110,24 @@ func TestLogCorrectionRejectsInvalidEditSpansAtomically(t *testing.T) {
 	}
 }
 
+func TestLogCorrectionRoundTripsEditRuleIDs(t *testing.T) {
+	s := newTestStore(t)
+	_, editIDs, err := s.LogCorrection(t.Context(), correction.Event{
+		Original: "a dog go",
+		Edits: []correction.EditRecord{
+			{SpanEnd: 1, Original: "a", Replacement: "the", Model: correction.ModelHarper, RuleID: "AnA"},
+			{SpanStart: 6, SpanEnd: 8, Original: "go", Replacement: "goes", Model: correction.ModelGECToR, RuleID: "GECTOR_TRANSFORM_VERB_VB_VBZ"},
+		},
+	})
+	require.NoError(t, err)
+	require.Len(t, editIDs, 2)
+	for index, want := range []string{"AnA", "GECTOR_TRANSFORM_VERB_VB_VBZ"} {
+		var ruleID string
+		require.NoError(t, s.db.QueryRowContext(t.Context(), `SELECT rule_id FROM edits WHERE id = ?`, editIDs[index]).Scan(&ruleID))
+		require.Equal(t, want, ruleID)
+	}
+}
+
 func TestLogSignalUpdatesRow(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()

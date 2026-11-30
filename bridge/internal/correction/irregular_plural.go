@@ -94,6 +94,7 @@ func fixIrregularPossessive(s Suggestion) (Suggestion, bool) {
 
 	fixed := s
 	fixed.Replacement = corrected
+	fixed.RuleID = "GF_IRREGULAR_PLURAL_POSSESSIVE"
 	// Rewrite the Replacements list: replace every entry that was the
 	// possessive form with the correct plural; leave other alternatives
 	// (e.g. "tooth" bare singular) intact.

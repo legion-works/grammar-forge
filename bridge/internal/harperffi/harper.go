@@ -355,6 +355,12 @@ func (h *Harper) Correct(_ context.Context, req correction.Request) ([]correctio
 		}
 		primary := variants[0]
 		replacements := buildReplacementsFromVariants(variants, 5)
+		crule := C.harper_get_lint_rule_key(lint)
+		ruleID := C.GoString(crule)
+		freeCString(crule)
+		if ruleID == "" {
+			ruleID = "HARPER_UNKNOWN"
+		}
 
 		out = append(out, correction.Suggestion{
 			Span:         primary.span,
@@ -362,6 +368,7 @@ func (h *Harper) Correct(_ context.Context, req correction.Request) ([]correctio
 			Replacements: replacements,
 			Message:      msg,
 			Model:        correction.ModelHarper,
+			RuleID:       ruleID,
 			Confidence:   0.95,
 			Category:     categoryForLintKind(kind),
 		})

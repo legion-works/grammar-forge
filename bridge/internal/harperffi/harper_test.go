@@ -158,6 +158,38 @@ func TestHarperCorrect_KeepsRealGrammarError_Golden(t *testing.T) {
 	require.NotEmpty(t, got, "the SVA error must still be flagged")
 }
 
+func TestHarperSuggestionRuleIDs(t *testing.T) {
+	for _, tc := range []struct {
+		name, text, replacement, rule string
+	}{
+		{"agreement", "He go to school.", "goes", "PronounVerbAgreement"},
+		{"spelling", "I recieve letters.", "receive", "SpellCheck"}, //nolint:misspell // intentional fixture
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := New()
+			t.Cleanup(h.Close)
+			got, err := h.Correct(t.Context(), correction.Request{Text: tc.text})
+			require.NoError(t, err)
+			var ids []string
+			for _, s := range got {
+				if s.Replacement == tc.replacement {
+					ids = append(ids, s.RuleID)
+				}
+			}
+			require.Contains(t, ids, tc.rule, "%+v", got)
+
+			withoutRule := NewWithOptions(Options{Markdown: true, DisabledRules: []string{tc.rule}})
+			t.Cleanup(withoutRule.Close)
+			require.Zero(t, withoutRule.ruleState(tc.rule))
+			got, err = withoutRule.Correct(t.Context(), correction.Request{Text: tc.text})
+			require.NoError(t, err)
+			for _, s := range got {
+				require.NotEqual(t, tc.rule, s.RuleID)
+			}
+		})
+	}
+}
+
 // flagsWord reports whether any suggestion's span overlaps the byte range
 // [start,end) of the word under test.
 func flagsWord(sugs []correction.Suggestion, start, end int) bool {

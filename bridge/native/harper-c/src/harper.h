@@ -139,6 +139,10 @@ char* harper_get_lint_message(const Lint* lint);
 // Returns NULL on error
 char* harper_get_lint_kind(const Lint* lint);
 
+// Get the rule key used by harper_lint_group_set_rule_enabled.
+// The caller must free the string with free(). Returns NULL on error.
+char* harper_get_lint_rule_key(const Lint* lint);
+
 // Get the range of a lint in the document (character offsets, not byte offsets)
 // Sets start and end to -1 on error
 void harper_get_lint_range(const Lint* lint, int32_t* start, int32_t* end);

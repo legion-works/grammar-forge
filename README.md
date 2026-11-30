@@ -247,6 +247,17 @@ See [Harper fast path](ARCHITECTURE.md#harper-fast-path) for the rules that the 
 | LanguageTool | `localhost:8081` | optional compose profile, for LT's native Java rules on top |
 | llama.cpp | internal only | clients hit the bridge, never the LLM |
 
+### API rule IDs
+
+The optional `ruleId` field in `/correct` and `/correct/stream` identifies the rule for a suggestion:
+
+- Harper: the case-sensitive rule key, such as `SpellCheck`. Use this same key in `GF_HARPER_DISABLED_RULES`. `HARPER_UNKNOWN` means the rule key was not available.
+- GECToR: the tag family with a `GECTOR_` prefix, such as `GECTOR_REPLACE`, `GECTOR_APPEND`, `GECTOR_DELETE`, or `GECTOR_TRANSFORM_VERB_VB_VBZ`. For replacement and append tags, the ID does not include the text from the tag.
+- Bridge: `GF_PAIRED_CAPITALIZATION` for a paired edit, or `GF_IRREGULAR_PLURAL_POSSESSIVE` for a plural repair.
+- LLM: no rule ID.
+
+LanguageTool-compatible `/v2/check` puts this value in `rule.subId` when available. The `rule.id` field stays model-level, for example `GF_HARPER`.
+
 ### End-to-end smoke (GPU host)
 
 ```bash
