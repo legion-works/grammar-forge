@@ -249,13 +249,29 @@ jobs:
         run: |
           if [ "${{ needs.changes.result }}" != "success" ]; then echo "changes failed"; exit 1; fi
           if [ "${{ needs.secrets.result }}" != "success" ]; then echo "secrets failed"; exit 1; fi
-          if [ "${{ needs.go.result }}" != "success" ] && [ "${{ needs.go.result }}" != "skipped" ]; then echo "go failed"; exit 1; fi
+          if [ "${{ needs.go.result }}" != "success" ] &&
+             { [ "${{ needs.go.result }}" != "skipped" ] || [ "${{ needs.changes.outputs.go }}" != "false" ]; }; then
+            echo "go failed"
+            exit 1
+          fi
           if [ "${{ needs.harper-cgo.result }}" != "success" ] &&
              { [ "${{ needs.harper-cgo.result }}" != "skipped" ] || [ "${{ needs.changes.outputs.go }}" != "false" ]; }; then
             echo "harper-cgo failed"
             exit 1
           fi
-          if [ "${{ needs.proto.result }}" != "success" ] && [ "${{ needs.proto.result }}" != "skipped" ]; then echo "proto failed"; exit 1; fi
-          if [ "${{ needs.docker.result }}" != "success" ] && [ "${{ needs.docker.result }}" != "skipped" ]; then echo "docker failed"; exit 1; fi
-          if [ "${{ needs.clients.result }}" != "success" ] && [ "${{ needs.clients.result }}" != "skipped" ]; then echo "clients failed"; exit 1; fi
+          if [ "${{ needs.proto.result }}" != "success" ] &&
+             { [ "${{ needs.proto.result }}" != "skipped" ] || [ "${{ needs.changes.outputs.proto }}" != "false" ]; }; then
+            echo "proto failed"
+            exit 1
+          fi
+          if [ "${{ needs.docker.result }}" != "success" ] &&
+             { [ "${{ needs.docker.result }}" != "skipped" ] || [ "${{ needs.changes.outputs.docker }}" != "false" ]; }; then
+            echo "docker failed"
+            exit 1
+          fi
+          if [ "${{ needs.clients.result }}" != "success" ] &&
+             { [ "${{ needs.clients.result }}" != "skipped" ] || [ "${{ needs.changes.outputs.clients }}" != "false" ]; }; then
+            echo "clients failed"
+            exit 1
+          fi
           echo "ci-complete: ok"
