@@ -50,7 +50,7 @@ func newSentenceCache(size int) *sentenceCache {
 // unconditionally (both call sites in service.go pass context — "" on the
 // whole-text path, sreq.Context on the segment-loop path), so the in-memory
 // LRU and singleflight groups simply repopulate on restart; no migration.
-func sentenceCacheKey(baseModel, system, sentence, context string, picky bool) string {
+func sentenceCacheKey(baseModel, system, sentence, context string, picky, advisory bool) string {
 	h := sha256.New()
 	h.Write([]byte(baseModel))
 	h.Write([]byte{0})
@@ -63,15 +63,15 @@ func sentenceCacheKey(baseModel, system, sentence, context string, picky bool) s
 	if picky {
 		h.Write([]byte{1})
 	}
+	h.Write([]byte{0})
+	if advisory {
+		h.Write([]byte{1})
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
 func (s *Service) sentenceRequestKey(req Request) string {
-	key := sentenceCacheKey(s.baseModel, s.pb.Build(req).System, req.Text, req.Context, req.Picky)
-	if req.Advisory {
-		key += ":advisory"
-	}
-	return key
+	return sentenceCacheKey(s.baseModel, s.pb.Build(req).System, req.Text, req.Context, req.Picky, req.Advisory)
 }
 
 func (c *sentenceCache) get(key string) (correctionCandidates, bool) {

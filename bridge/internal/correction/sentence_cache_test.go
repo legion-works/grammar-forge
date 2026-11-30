@@ -9,7 +9,7 @@ import (
 func TestSentenceCacheRoundTrip(t *testing.T) {
 	c := newSentenceCache(8)
 	sugs := []Suggestion{{Span: Span{2, 5}, Replacement: "have", Model: ModelLLM}}
-	key := sentenceCacheKey("model-a", "sys", "I has a cat.", "", false)
+	key := sentenceCacheKey("model-a", "sys", "I has a cat.", "", false, false)
 	c.add(key, correctionCandidates{suggestions: sugs})
 	got, ok := c.get(key)
 	require.True(t, ok)
@@ -18,7 +18,7 @@ func TestSentenceCacheRoundTrip(t *testing.T) {
 
 func TestSentenceCacheReturnsCopies(t *testing.T) {
 	c := newSentenceCache(8)
-	key := sentenceCacheKey("m", "s", "text", "", false)
+	key := sentenceCacheKey("m", "s", "text", "", false, false)
 	c.add(key, correctionCandidates{
 		suggestions:     []Suggestion{{Span: Span{0, 1}, Replacement: "X", Model: ModelLLM}},
 		capitalizations: []Suggestion{{Span: Span{2, 6}, Replacement: "They", Model: ModelGECToR}},
@@ -32,11 +32,22 @@ func TestSentenceCacheReturnsCopies(t *testing.T) {
 }
 
 func TestSentenceCacheKeyVariesOnAllInputs(t *testing.T) {
-	base := sentenceCacheKey("m", "sys", "text", "", false)
-	require.NotEqual(t, base, sentenceCacheKey("m2", "sys", "text", "", false), "model must vary key")
-	require.NotEqual(t, base, sentenceCacheKey("m", "sys2", "text", "", false), "system prompt (personalization) must vary key")
-	require.NotEqual(t, base, sentenceCacheKey("m", "sys", "text2", "", false), "sentence must vary key")
-	require.NotEqual(t, base, sentenceCacheKey("m", "sys", "text", "", true), "picky must vary key")
+	base := sentenceCacheKey("m", "sys", "text", "", false, false)
+	require.NotEqual(t, base, sentenceCacheKey("m2", "sys", "text", "", false, false), "model must vary key")
+	require.NotEqual(t, base, sentenceCacheKey("m", "sys2", "text", "", false, false), "system prompt (personalization) must vary key")
+	require.NotEqual(t, base, sentenceCacheKey("m", "sys", "text2", "", false, false), "sentence must vary key")
+}
+
+func TestSentenceCacheKeyVariesOnPickyAndAdvisory(t *testing.T) {
+	keys := make(map[string]struct{}, 4)
+	for _, picky := range []bool{false, true} {
+		for _, advisory := range []bool{false, true} {
+			key := sentenceCacheKey("m", "sys", "text", "", picky, advisory)
+			require.Equal(t, key, sentenceCacheKey("m", "sys", "text", "", picky, advisory))
+			keys[key] = struct{}{}
+		}
+	}
+	require.Len(t, keys, 4)
 }
 
 // Task 6 (GF_LLM_SENTENCE_CONTEXT): the same sentence/system/picky with a
@@ -45,12 +56,12 @@ func TestSentenceCacheKeyVariesOnAllInputs(t *testing.T) {
 // prompt.Builder.Build), so two different neighbor texts render the SAME
 // System but DIFFERENT User content; the key must still diverge.
 func TestSentenceCacheKeyVariesOnContext(t *testing.T) {
-	base := sentenceCacheKey("m", "sys", "text", "", false)
-	require.NotEqual(t, base, sentenceCacheKey("m", "sys", "text", "prev sentence.", false),
+	base := sentenceCacheKey("m", "sys", "text", "", false, false)
+	require.NotEqual(t, base, sentenceCacheKey("m", "sys", "text", "prev sentence.", false, false),
 		"empty vs non-empty context must vary the key")
 	require.NotEqual(t,
-		sentenceCacheKey("m", "sys", "text", "prev sentence.", false),
-		sentenceCacheKey("m", "sys", "text", "different neighbor.", false),
+		sentenceCacheKey("m", "sys", "text", "prev sentence.", false, false),
+		sentenceCacheKey("m", "sys", "text", "different neighbor.", false, false),
 		"two DIFFERENT non-empty contexts must vary the key even with identical system/sentence/picky")
 }
 
@@ -58,13 +69,13 @@ func TestSentenceCacheKeyVariesOnContext(t *testing.T) {
 // must agree on the key — this is the byte-identical-behind-the-flag pin.
 func TestSentenceCacheKeyEmptyContextIsStable(t *testing.T) {
 	require.Equal(t,
-		sentenceCacheKey("m", "sys", "text", "", false),
-		sentenceCacheKey("m", "sys", "text", "", false))
+		sentenceCacheKey("m", "sys", "text", "", false, false),
+		sentenceCacheKey("m", "sys", "text", "", false, false))
 }
 
 func TestSentenceCacheCachesEmptyResults(t *testing.T) {
 	c := newSentenceCache(8)
-	key := sentenceCacheKey("m", "s", "Clean sentence.", "", false)
+	key := sentenceCacheKey("m", "s", "Clean sentence.", "", false, false)
 	c.add(key, correctionCandidates{})
 	got, ok := c.get(key)
 	require.True(t, ok, "a clean sentence (no suggestions) is the MOST valuable cache entry")
@@ -78,7 +89,7 @@ func TestSentenceCacheStatsCountsHitsAndMisses(t *testing.T) {
 	require.Zero(t, hits)
 	require.Zero(t, misses)
 
-	key := sentenceCacheKey("m", "s", "text", "", false)
+	key := sentenceCacheKey("m", "s", "text", "", false, false)
 	_, ok := c.get(key)
 	require.False(t, ok)
 	hits, misses = c.stats()
