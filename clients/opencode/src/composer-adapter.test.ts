@@ -93,6 +93,53 @@ describe("OC2 composer adapter", () => {
         }
     });
 
+    it("reports the settled cursor on a composer click without a buffer event", async () => {
+        const editor = fakeEditor("He go to school every day.");
+        const renderer = new FakeRenderer(editor);
+        const adapter = mount(renderer);
+        const cursor = vi.fn(() => adapter.prompt.ref()?.cursorOffset);
+        adapter.prompt.onCursorChange!(cursor);
+        const click = { isStart: true, behavior: "cell", touchedRenderables: [editor] };
+        try {
+            await Promise.resolve();
+            cursor.mockClear();
+            renderer.emit("selection", click);
+            editor.cursorOffset = 4;
+            expect(cursor).not.toHaveBeenCalled();
+            await Promise.resolve();
+            expect(cursor).toHaveBeenCalledExactlyOnceWith();
+            expect(cursor).toHaveReturnedWith(4);
+        } finally {
+            adapter.dispose();
+        }
+    });
+
+    it.each(["drag", "word selection", "outside click", "unexpected payload"] as const)("ignores a renderer %s", async (scenario) => {
+        const editor = fakeEditor();
+        const renderer = new FakeRenderer(editor);
+        const adapter = mount(renderer);
+        const cursor = vi.fn();
+        adapter.prompt.onCursorChange!(cursor);
+        const click = { isStart: true, behavior: "cell", touchedRenderables: [editor] };
+        const payloads = {
+            drag: { ...click, isStart: false, selectedRenderables: [editor] },
+            "word selection": { ...click, behavior: "word", selectedRenderables: [editor] },
+            "outside click": { ...click, touchedRenderables: [fakeEditor()] },
+            "unexpected payload": { ...click, touchedRenderables: undefined },
+        } as const;
+        try {
+            await Promise.resolve();
+            cursor.mockClear();
+            editor.cursorOffset = 4;
+            renderer.emit("selection", payloads[scenario]);
+            await Promise.resolve();
+            expect(cursor).not.toHaveBeenCalled();
+            expect(adapter.prompt.ref()?.cursorOffset).toBe(4);
+        } finally {
+            adapter.dispose();
+        }
+    });
+
     it("does not attach a widget with a clipboard method inherited from its prototype", () => {
         class Palette {
             getClipboardText() { return "search"; }
@@ -126,6 +173,7 @@ describe("OC2 composer adapter", () => {
         await Promise.resolve();
         expect(adapter.prompt.ref()?.text).toBe("New composer");
         expect(first.editBuffer.listenerCount("content-changed")).toBe(0);
+        expect(renderer.listenerCount("selection")).toBe(1);
         adapter.dispose();
         expect(second.editBuffer.eventNames()).toEqual([]);
         expect(renderer.eventNames()).toEqual([]);

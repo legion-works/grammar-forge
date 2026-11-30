@@ -29,10 +29,18 @@ interface Editor {
     focus(): void;
 }
 
+interface RendererSelection {
+    readonly isStart?: unknown;
+    readonly behavior?: unknown;
+    readonly touchedRenderables?: unknown;
+}
+
 interface Renderer {
     readonly currentFocusedEditor: unknown;
     on(event: "focused_editor", listener: (current: unknown, previous: unknown) => void): void;
+    on(event: "selection", listener: (selection?: RendererSelection | null) => void): void;
     off(event: "focused_editor", listener: (current: unknown, previous: unknown) => void): void;
+    off(event: "selection", listener: (selection?: RendererSelection | null) => void): void;
     setFrameCallback?(callback: Frame): void;
     removeFrameCallback?(callback: Frame): void;
 }
@@ -223,6 +231,10 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
         };
         const content = () => observe(true, false);
         const cursor = () => observe(false, true);
+        const cursorFromClick = (selection?: RendererSelection | null): void => {
+            if (selection?.isStart === true && selection.behavior === "cell" &&
+                Array.isArray(selection.touchedRenderables) && selection.touchedRenderables.includes(editor)) cursor();
+        };
 
         const ref: PromptRef = {
             get text() { return guarded("read composer text", "", () => alive() ? editor.plainText : ""); },
@@ -292,10 +304,12 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
             listen() {
                 editor.editBuffer.on("content-changed", content);
                 editor.editBuffer.on("cursor-changed", cursor);
+                renderer.on("selection", cursorFromClick);
             },
             dispose() {
                 release("remove content listener", () => editor.editBuffer.off("content-changed", content));
                 release("remove cursor listener", () => editor.editBuffer.off("cursor-changed", cursor));
+                release("remove selection listener", () => renderer.off("selection", cursorFromClick));
                 release("remove issue marks", () => {
                     if (!editor.isDestroyed) for (const mark of ownMarks()) editor.extmarks.delete(mark.id);
                 });
