@@ -145,7 +145,7 @@ describe('openRephraseFor — scope/tone/regenerate re-issue the bridge call', (
                 typeof rephraseCard.showRephraseCard
             >)
         cardSpy.mockClear()
-        const rephrase = vi.fn(async (req: { tone?: string }) => ({
+        const rephrase = vi.fn<BridgeClient['rephrase']>(async (req) => ({
             original: 'hello',
             rephrased: `hi (${req.tone ?? 'none'})`,
             alternatives: [],
