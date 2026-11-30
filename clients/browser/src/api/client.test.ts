@@ -123,30 +123,74 @@ describe('BridgeClient.correct', () => {
     })
 })
 
-describe('BridgeClient.signal', () => {
-    it.each(['ignored', 'rejected'] as const)('omits the replacement on %s signals', async (action) => {
-        const transport = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status: 204 }))
-        const client = new BridgeClient('http://localhost', false, transport)
-        const events = [{ id: 9, action, source: 'browser', replacement: 'spring' }]
-        await client.signal(events)
-        client.signalOnUnload(events)
-        expect(transport.mock.calls.map(([, init]) => init?.body)).toEqual([
-            `{"id":9,"signal":"${action}"}`,
-            `{"id":9,"signal":"${action}"}`,
-        ])
-    })
-    it('sends the selected replacement in both queued and unload signals', async () => {
-        const transport = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status: 204 }))
-        const client = new BridgeClient('http://localhost', false, transport)
-        const events = [{ id: 9, action: 'accepted' as const, source: 'browser', replacement: 'spring' }]
-        await client.signal(events)
-        client.signalOnUnload(events)
-        expect(transport.mock.calls.map(([, init]) => init?.body)).toEqual([
-            '{"id":9,"signal":"accepted","replacement":"spring"}',
-            '{"id":9,"signal":"accepted","replacement":"spring"}',
-        ])
+describe.each([
+    {
+        label: 'accepted choice includes the replacement',
+        event: { id: 9, action: 'accepted', source: 'browser', replacement: 'spring' },
+        body: '{"id":9,"signal":"accepted","replacement":"spring"}',
+    },
+    {
+        label: 'rejected event omits the replacement',
+        event: { id: 9, action: 'rejected', source: 'browser', replacement: 'spring' },
+        body: '{"id":9,"signal":"rejected"}',
+    },
+    {
+        label: 'ignored event omits the replacement',
+        event: { id: 9, action: 'ignored', source: 'browser', replacement: 'spring' },
+        body: '{"id":9,"signal":"ignored"}',
+    },
+    {
+        label: 'legacy accepted edit without a replacement keeps the pre-advisory bytes',
+        event: { id: 7, action: 'accepted', category: 'grammar', source: 'browser' },
+        body: '{"id":7,"signal":"accepted"}',
+    },
+] as const)('Signal wire body: $label', ({ event, body }) => {
+    it('posts the exact JSON through BridgeClient.signal', async () => {
+        const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }))
+        const client = new BridgeClient('', true, fetchMock)
+
+        await client.signal([event])
+
+        expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+            '/signal',
+            expect.objectContaining({ method: 'POST', body }),
+        )
     })
 
+    it('posts the exact JSON through keepalive fetch on unload', () => {
+        const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }))
+        const client = new BridgeClient('', true, fetchMock)
+
+        client.signalOnUnload([event])
+
+        expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+            '/signal',
+            expect.objectContaining({ method: 'POST', body, keepalive: true }),
+        )
+    })
+
+    it('sends the exact JSON Blob through sendBeacon on unload', async () => {
+        const beacon = vi.fn<(url: string, data: Blob) => boolean>().mockReturnValue(true)
+        const fetchMock = vi.fn<typeof fetch>()
+        vi.stubGlobal('navigator', { ...navigator, sendBeacon: beacon })
+        vi.stubGlobal('fetch', fetchMock)
+        const client = new BridgeClient('', true)
+
+        try {
+            client.signalOnUnload([event])
+
+            expect(beacon).toHaveBeenCalledExactlyOnceWith('/signal', expect.any(Blob))
+            const [, payload] = beacon.mock.calls[0]!
+            expect(payload.type).toBe('application/json')
+            expect(await payload.text()).toBe(body)
+            expect(fetchMock).not.toHaveBeenCalled()
+        } finally {
+            vi.unstubAllGlobals()
+        }
+    })
+})
+
+describe('BridgeClient.signal', () => {
     it('keeps a signal queue flush pending until all signal posts finish', async () => {
         let resolveFirst!: (response: Response) => void
         let resolveLast!: (response: Response) => void
