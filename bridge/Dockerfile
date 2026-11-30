@@ -38,6 +38,7 @@ COPY native/harper-c/ /tmp/harper-c/
 # use the cache at a time. Without it, cargo can stop with the error
 # "failed to unpack package".
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,target=/tmp/harper-c/target \
     (cd /tmp/harper-c && cargo build --release --locked) \
     && mkdir -p /out/harper-native \
