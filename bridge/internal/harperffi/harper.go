@@ -349,21 +349,16 @@ func (h *Harper) Correct(_ context.Context, req correction.Request) ([]correctio
 			variants = append(variants, suggestionVariant{kind: int(sk), payload: vr, span: vs})
 		}
 
-		// Primary edit = first suggestion (byte-identical to today's index-0 read).
-		sugSpan := span
-		repl := ""
-		if len(variants) > 0 {
-			sugSpan, repl = variants[0].span, variants[0].payload
+		// Clients apply an empty replacement as a deletion, not as a warning.
+		if len(variants) == 0 {
+			continue
 		}
-
-		// Replacements: always populated when there's an edit (incl. a Remove
-		// primary that resolves to repl=""). Nil only for flag-only lints (no
-		// suggestion at all). 4 alts + primary = cap 5.
+		primary := variants[0]
 		replacements := buildReplacementsFromVariants(variants, 5)
 
 		out = append(out, correction.Suggestion{
-			Span:         sugSpan,
-			Replacement:  repl,
+			Span:         primary.span,
+			Replacement:  primary.payload,
 			Replacements: replacements,
 			Message:      msg,
 			Model:        correction.ModelHarper,
@@ -422,19 +417,9 @@ func collectReplaceWithAlternatives(variants []suggestionVariant, primary correc
 	return out
 }
 
-// buildReplacementsFromVariants assembles the wire-level Replacements list
-// for a Harper lint that produced the given resolved variants. Contract:
-//   - No variants (flag-only lint, no suggested edit at all) -> nil. The wire
-//     format uses nil to mean "no edit to offer"; clients hide the suggestion.
-//   - Any variants (a real edit, including a Remove where payload is ""):
-//     return []string{primaryPayload} with further ReplaceWith alternatives
-//     on the SAME primary span appended, total capped at maxAlt. A pure
-//     deletion yields []string{""} (len 1) so callers can distinguish
-//     "delete this range" from "no edit".
-//
-// The primary edit (sugSpan, repl) is taken from variants[0] byte-identically
-// to the old inline read — the helper only governs the Replacements list, not
-// the applied output.
+// buildReplacementsFromVariants puts the primary payload first. The maximum is maxAlt.
+// Only ReplaceWith alternatives with the same span can share the list.
+// A deletion keeps its empty string. If there are no variants, the result is nil.
 func buildReplacementsFromVariants(variants []suggestionVariant, maxAlt int) []string {
 	if len(variants) == 0 {
 		return nil

@@ -64,6 +64,26 @@ func TestCheckHandlerMapsSuggestionsToLTMatches(t *testing.T) {
 	require.Equal(t, true, rule["isPremium"])
 }
 
+func TestCheckHandlerPreservesDeletionReplacement(t *testing.T) {
+	const text = "I saw the the cat."
+	svc := &fakeService{result: correction.Correction{
+		Original: text,
+		Suggestions: []correction.Suggestion{{
+			Span:         correction.Span{Start: 10, End: 14},
+			Replacements: []string{""},
+			Model:        correction.ModelHarper,
+		}},
+	}}
+	rec, body := postCheck(t, NewHandler(svc, "v"), url.Values{"text": {text}, "language": {"en-US"}})
+	require.Equal(t, http.StatusOK, rec.Code)
+	matches := body["matches"].([]any)
+	require.Len(t, matches, 1)
+	match := matches[0].(map[string]any)
+	require.EqualValues(t, 10, match["offset"])
+	require.EqualValues(t, 4, match["length"])
+	require.Equal(t, []any{map[string]any{"value": ""}}, match["replacements"])
+}
+
 func TestCheckHandlerRejectsMissingTextAndDataParam(t *testing.T) {
 	h := NewHandler(&fakeService{}, "v")
 	rec, _ := postCheck(t, h, url.Values{"language": {"en-US"}})

@@ -223,6 +223,26 @@ func TestResolveSuggestionEdit(t *testing.T) {
 	require.Equal(t, "we received it.", correction.Suggestion{Span: rmSpan, Replacement: rmRepl}.Apply(text))
 }
 
+func TestHarperDoesNotSuggestDeletionForUnknownWord(t *testing.T) {
+	h := New()
+	t.Cleanup(h.Close)
+	got, err := h.Correct(t.Context(), correction.Request{Text: "I use qwzxkvbnmplrt daily."})
+	require.NoError(t, err)
+	require.Empty(t, got)
+}
+
+func TestHarperKeepsExplicitRemoveSuggestion(t *testing.T) {
+	h := New()
+	t.Cleanup(h.Close)
+	const text = "Yes , I agree."
+	got, err := h.Correct(t.Context(), correction.Request{Text: text})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Empty(t, got[0].Replacement)
+	require.Equal(t, []string{""}, got[0].Replacements)
+	require.Equal(t, "Yes, I agree.", got[0].Apply(text))
+}
+
 func TestHarperNoLintsCleanText(t *testing.T) {
 	h := New()
 	defer h.Close()
@@ -320,20 +340,11 @@ func TestCollectReplaceWithAlternativesCap(t *testing.T) {
 	require.Len(t, collectReplaceWithAlternatives(variants, primary, 5), 5)
 }
 
-// buildReplacementsFromVariants contract tests. The wire format distinguishes
-// "no edit" (nil) from "edit, possibly a delete" ([]string{repl} of len≥1).
-// Only flag-only lints (no suggestions) may leave Replacements == nil.
-
-// Flag-only lint: Harper raised a lint but produced zero suggestions. The
-// suggestion is a warning without a concrete edit to apply.
 func TestBuildReplacementsFromVariants_FlagOnlyNil(t *testing.T) {
 	require.Nil(t, buildReplacementsFromVariants(nil, 5), "no variants must yield nil Replacements")
 	require.Nil(t, buildReplacementsFromVariants([]suggestionVariant{}, 5), "empty variants must yield nil Replacements")
 }
 
-// Pure deletion primary (Remove kind, payload ""): the suggestion is still
-// an edit (it has a span) and the wire list must be []string{""} (len 1),
-// NOT nil. Callers must be able to tell "delete this range" from "no edit".
 func TestBuildReplacementsFromVariants_RemovePrimaryYieldsEmptyStringList(t *testing.T) {
 	variants := []suggestionVariant{
 		{kind: suggestionRemove, payload: "", span: correction.Span{Start: 2, End: 5}},
