@@ -5,6 +5,20 @@ import net from 'node:net'
 import { afterAll, afterEach, beforeEach, expect } from 'vitest'
 import { createNetworkGuard } from './network-guard.test-helper'
 
+const { jsdom } = globalThis as { jsdom?: { window: Window } }
+if (jsdom) {
+    // Node 26's storage global takes precedence over jsdom's in Vitest.
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+    Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        get: () => jsdom.window.localStorage,
+    })
+    afterAll(() => {
+        if (original) Object.defineProperty(globalThis, 'localStorage', original)
+        else Reflect.deleteProperty(globalThis, 'localStorage')
+    })
+}
+
 const setupRequire = createRequire(import.meta.url)
 const jsdomRequire = createRequire(setupRequire.resolve('jsdom'))
 const undici = jsdomRequire('undici') as object
