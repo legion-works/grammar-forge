@@ -7,6 +7,7 @@
     "sync": "node scripts/build.mjs && node scripts/sync-to-vencord.mjs",
     "test": "vitest run --passWithNoTests",
     "typecheck": "tsc --noEmit",
+    "typecheck:vencord": "bash scripts/typecheck-in-vencord.sh",
     "lint": "oxlint",
     "fmt": "oxfmt"
   },

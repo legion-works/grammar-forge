@@ -81,3 +81,13 @@ shows an Undo toast that re-enables them.
 Edit the source in this directory, not the bundle in `src/userplugins/grammarForge/`.
 Install the dependencies in `clients/browser` before you run the development checks.
 Run `pnpm fmt && pnpm lint && pnpm typecheck && pnpm test && pnpm build`.
+
+### Check against Vencord
+
+Set `GF_VENCORD_DIR` to a Vencord Git checkout. Run `pnpm typecheck:vencord`.
+
+The check shows the checkout's HEAD commit and makes a temporary copy of that
+commit. It installs the dependencies from Vencord's lockfile and checks the
+plugin source with Vencord's types. It does not use the local type stubs or the
+built plugin. It removes the temporary copy when it exits. It does not change
+the checkout.
