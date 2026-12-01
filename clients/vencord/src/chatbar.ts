@@ -156,7 +156,7 @@ function ChatBarButtonRoot(props: ChatBarButtonRootProps) {
             getApi()?.hidePill()
         }, HIDE_PILL_DELAY_MS)
     }
-    const onClick = (e: { currentTarget: HTMLElement }): void => {
+    const onClick = (e: { currentTarget: Element }): void => {
         getApi()?.togglePanel(e.currentTarget.getBoundingClientRect())
     }
 
@@ -173,19 +173,18 @@ function ChatBarButtonRoot(props: ChatBarButtonRootProps) {
             // the composer → items cleared → panel opens empty.
             'data-grammarforge-ui': 'chatbar',
         },
-        React.createElement(
-            ChatBarButton,
-            {
-                tooltip,
-                onClick,
-                buttonProps: { 'aria-label': tooltip },
-            },
+        React.createElement(ChatBarButton, {
+            tooltip,
+            onClick,
+            buttonProps: { 'aria-label': tooltip },
             // W3-3b: when paused, the chatbar icon swaps to the power
             // glyph (matches the orb's disabled state) instead of the
             // Forge Caret mark. Both are visually distinct from the
             // active state; the power glyph wins for a single,
             // unambiguous "this is off" signal.
-            summary.paused
+            // For createElement, Vencord's ChatBarButton type must get children in the props object.
+            // oxlint-disable-next-line react/no-children-prop
+            children: summary.paused
                 ? React.createElement(
                       'svg',
                       {
@@ -202,7 +201,7 @@ function ChatBarButtonRoot(props: ChatBarButtonRootProps) {
                       React.createElement('path', { d: POWER_ICON_PATH }),
                   )
                 : renderMarkIcon(20, 20),
-        ),
+        }),
         badgeState === 'count'
             ? React.createElement(
                   'span',
@@ -332,14 +331,7 @@ function makeIcon() {
     }
 }
 
-export function makeChatBarButton(getApi: () => OrchestratorApi | null): {
-    render: (props: { isMainChat: boolean; isAnyChat: boolean }) => unknown
-    icon: (props: {
-        height?: number | string
-        width?: number | string
-        className?: string
-    }) => unknown
-} {
+export function makeChatBarButton(getApi: () => OrchestratorApi | null) {
     return {
         render: makeRender(getApi),
         icon: makeIcon(),
