@@ -1,7 +1,6 @@
-
 import { spawnSync } from "node:child_process";
 import { accessSync, constants, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { isAbsolute } from "node:path";
 
 function fail(message) {
     console.error(message);
@@ -10,15 +9,15 @@ function fail(message) {
 
 const binary = process.env.GF_LIVE_OPENCODE_BIN;
 if (!binary) fail("Set GF_LIVE_OPENCODE_BIN to the OpenCode binary.");
+if (!isAbsolute(binary)) fail("GF_LIVE_OPENCODE_BIN must be an absolute path.");
 
-const binaryPath = resolve(binary);
 try {
-    accessSync(binaryPath, constants.R_OK | constants.X_OK);
+    accessSync(binary, constants.R_OK | constants.X_OK);
 } catch {
     fail("Cannot read or execute GF_LIVE_OPENCODE_BIN.");
 }
 
-const result = spawnSync(binaryPath, ["--version"], { encoding: "utf8", timeout: 5000 });
+const result = spawnSync(binary, ["--version"], { encoding: "utf8", timeout: 5000 });
 if (result.error) fail("Cannot read or execute GF_LIVE_OPENCODE_BIN with --version.");
 if (result.status !== 0) fail("OpenCode --version did not exit successfully.");
 const hostVersion = result.stdout.trim().match(/^(?:opencode\s+)?v?(\d+\.\d+\.\d+(?:[-+][\w.+-]+)?)$/)?.[1];
