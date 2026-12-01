@@ -25,13 +25,18 @@ import { requestMainWorldApply } from '@/input/main-world-apply'
 import { appendInverseEdit, planUndo, type InverseEdit } from '@/lib/undo'
 import {
     buildRenderableItems,
-    findFinalAdvisory,
     isSpanStillValid,
     tallyByCategory,
     isAdvisory,
     correctionReplacement,
     type RenderableItem,
 } from '@/lib/pipeline'
+import {
+    capturePreviewAdvisory,
+    getOpenPreviewAdvisory,
+    reconcilePreviewAdvisory,
+    type PreviewAdvisory,
+} from '@/lib/preview-advisory'
 import { applyScopedOverlayClear } from '@/lib/scoped-clear'
 import { isMessage, isTrustedSender, type GfMessageMap } from '@/messaging/schema'
 import {
@@ -862,8 +867,7 @@ function wireRuntime(
             const renderStage = (res: CorrectResponse, preview: boolean): void => {
                 if (!ctx.isValid) return
                 if (seq !== state.checkSeq) return
-                const card = openPopovers.get(el)
-                const pending = !preview && card?.handle.isOpen() ? card.previewAdvisory : undefined
+                const pending = getOpenPreviewAdvisory(openPopovers.get(el), preview)
                 const { items } = buildRenderableItems(text, res, {}, { preview })
                 state.items = items
                 // W3-1: the streaming phase drives the orb's pip
@@ -874,11 +878,10 @@ function wireRuntime(
                 state.phase = preview ? 'fast' : 'done'
                 renderField(el, overlay.root, state)
                 updateFocusedCounts(runtime, el)
-                if (pending) {
-                    closePopoverFor(el)
-                    const item = pending.seq === seq ? findFinalAdvisory(items, pending.item) : undefined
-                    if (item) openPopoverFor(el, item, pending.anchorRect)
-                }
+                reconcilePreviewAdvisory(pending, seq, items,
+                    () => closePopoverFor(el),
+                    (item, anchorRect) => openPopoverFor(el, item, anchorRect),
+                )
             }
             try {
                 const final = await runtime.client.correctStream(
@@ -1915,7 +1918,7 @@ function wireRuntime(
     // can find it without a separate registry.
     const openPopovers = new WeakMap<HTMLElement, {
         handle: PopoverHandle
-        previewAdvisory?: { item: RenderableItem; anchorRect: DOMRect; seq: number }
+        previewAdvisory?: PreviewAdvisory
     }>()
 
     function closePopoverFor(el: HTMLElement): void {
@@ -2053,7 +2056,7 @@ function wireRuntime(
         })
         openPopovers.set(el, {
             handle,
-            previewAdvisory: item.preview && isAdvisory(item) ? { item, anchorRect, seq: state.checkSeq } : undefined,
+            previewAdvisory: capturePreviewAdvisory(item, anchorRect, state.checkSeq, item.preview),
         })
         runtime.active = { el, item, replacementIndex: 0 }
         runtime.activePopoverField = el

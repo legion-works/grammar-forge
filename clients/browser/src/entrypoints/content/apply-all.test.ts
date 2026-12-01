@@ -226,4 +226,38 @@ describe('browser content script bulk accept', () => {
             : { id: 42, action: 'ignored', category: 'spelling', source: 'browser' },
         ])
     })
+
+    it('closes the preview card when a newer check returns the same advisory', async () => {
+        await setSettings({ advisorySuggestions: true })
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 150, 20))
+        const suggestion = { ...replacements[0]!, id: 42, applyable: false, replacements: ['cannot'] }
+        const result = { original, suggestions: [suggestion], score: 90 }
+        let finish = () => {}
+        vi.spyOn(BridgeClient.prototype, 'correctStream')
+            .mockImplementationOnce(async (_request, onFast) => {
+                onFast({ ...result, suggestions: [{ ...suggestion, id: undefined }] })
+                return new Promise((resolve) => { finish = () => resolve(result) })
+            })
+            .mockResolvedValue(result)
+        contentScript.main(context)
+        await vi.waitFor(() => expect(field.getAttribute('spellcheck')).toBe('false'))
+        field.value = original
+        const triggerCheck = () => fakeBrowser.runtime.onMessage.trigger(
+            { type: 'TRIGGER_CHECK' },
+            { id: fakeBrowser.runtime.id, url: fakeBrowser.runtime.getURL('/') },
+        )
+        await triggerCheck()
+        const root = document.querySelector('[data-grammarforge-overlay]')!.shadowRoot!
+        await vi.waitFor(() => expect(root.querySelector('.gf-u--advisory')).not.toBeNull())
+        field.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 11, clientY: 11 }))
+        expect(root.querySelector<HTMLButtonElement>('.gf-card [data-action="apply-alt"]')?.disabled).toBe(true)
+
+        await triggerCheck()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(root.querySelector('.gf-u--advisory')).not.toBeNull()
+        expect(root.querySelector('.gf-card')).toBeNull()
+        finish()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(root.querySelector('.gf-card')).toBeNull()
+    })
 })

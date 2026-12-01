@@ -10,6 +10,8 @@
 // on document and inspects composedPath() (shadow-DOM aware). The previous
 // card is always torn down before a new one mounts.
 import { CATEGORY_META } from '@/api/category'
+import { isAdvisory } from '@/lib/pipeline'
+import { isPreviewAdvisory } from '@/lib/preview-advisory'
 import { positionClearRectSurface } from '@/overlay/clear-rect-placement'
 import { installOutsideDismiss, type OutsideDismissHandle } from '@/overlay/dismiss'
 import { diffInnerHTML } from '@/overlay/diff-view'
@@ -328,8 +330,8 @@ function escapeText(text: string): string {
 }
 
 function renderInnerHTML(label: string, badge: string, opts: PopoverOptions): string {
-    const advisory = opts.applyable === false
-    const previewAdvisory = advisory && opts.preview
+    const advisory = isAdvisory(opts)
+    const previewAdvisory = isPreviewAdvisory(opts, opts.preview)
     const extras = advisory ? opts.replacements : opts.replacements.slice(1)
     const hasExtras = extras.length > 0
     const showDict = opts.category === 'spelling' && typeof opts.onAddToDictionary === 'function'
@@ -413,13 +415,13 @@ function bindActions(panel: HTMLElement, opts: PopoverOptions, dismiss: () => vo
             // Defense in depth behind the disabled attribute: a preview frame
             // is display-only; the final frame re-renders the popover with
             // preview unset, at which point Apply becomes live.
-            if (opts.preview || opts.applyable === false) return
+            if (opts.preview || isAdvisory(opts)) return
             dismiss()
             opts.onApply(0)
             return
         }
         if (action === 'apply-alt') {
-            if (opts.applyable === false && opts.preview) return
+            if (isPreviewAdvisory(opts, opts.preview)) return
             const idx = Number.parseInt(btn.dataset.index ?? '', 10)
             if (Number.isInteger(idx) && idx >= 0 && idx < opts.replacements.length) {
                 dismiss()

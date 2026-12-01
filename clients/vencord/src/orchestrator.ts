@@ -15,13 +15,18 @@ import { nextCheckSeq } from '@/lib/check-seq'
 import { applySlateFix, type ApplyTraceLogger } from '@/input/rich-editor-apply'
 import {
     buildRenderableItems,
-    findFinalAdvisory,
     correctionReplacement,
     isAdvisory,
     isSpanStillValid,
     tallyByCategory,
     type RenderableItem,
 } from '@/lib/pipeline'
+import {
+    capturePreviewAdvisory,
+    getOpenPreviewAdvisory,
+    reconcilePreviewAdvisory,
+    type PreviewAdvisory,
+} from '@/lib/preview-advisory'
 import { appendInverseEdit, planUndo, type InverseEdit } from '@/lib/undo'
 import { applyScopedOverlayClear } from '@/lib/scoped-clear'
 import { BridgeClient } from '@/api/client'
@@ -332,7 +337,7 @@ export function startOrchestrator(
     const trackedFields = new Set<HTMLElement>()
     const openPopovers = new WeakMap<HTMLElement, {
         handle: PopoverHandle
-        previewAdvisory?: { item: RenderableItem; anchorRect: DOMRect; seq: number }
+        previewAdvisory?: PreviewAdvisory
     }>()
     const cleanups: Array<() => void> = []
     // Module state for the runtime-wide pause + the pill surface.
@@ -594,17 +599,15 @@ export function startOrchestrator(
                     },
                 )
                 if (seq !== st.checkSeq) return
-                const card = openPopovers.get(el)
-                const pending = card?.handle.isOpen() ? card.previewAdvisory : undefined
+                const pending = getOpenPreviewAdvisory(openPopovers.get(el))
                 st.items = buildRenderableItems(text, res).items
                 st.phase = 'done'
                 debugLog('check done', { seq, items: st.items.length })
                 renderField(el, st)
-                if (pending) {
-                    closePopoverFor(el)
-                    const item = pending.seq === seq ? findFinalAdvisory(st.items, pending.item) : undefined
-                    if (item) openPopoverFor(el, item, pending.anchorRect)
-                }
+                reconcilePreviewAdvisory(pending, seq, st.items,
+                    () => closePopoverFor(el),
+                    (item, anchorRect) => openPopoverFor(el, item, anchorRect),
+                )
             } catch (e) {
                 // Bridge unreachable / stream errored — possibly AFTER the
                 // fast callback fired (correctStream delivered the fast
@@ -924,7 +927,7 @@ export function startOrchestrator(
         // before opening a new one.
         closePopoverFor(el)
         const st = fields.get(el)
-        const previewAdvisory = st?.phase === 'fast' && isAdvisory(item) ? { item, anchorRect, seq: st.checkSeq } : undefined
+        const previewAdvisory = capturePreviewAdvisory(item, anchorRect, st?.checkSeq, st?.phase === 'fast')
         const handle = showPopover(overlay.root, {
             anchorRect,
             clearRect: composerClearRect(el),
