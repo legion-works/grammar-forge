@@ -10,6 +10,16 @@ pnpm typecheck
 pnpm build
 ```
 
+Set `GF_LIVE_OPENCODE_BIN` to the OpenCode binary for the target host. Run:
+
+```sh
+pnpm check:host
+```
+
+This check runs only `--version`. It shows the OpenCode version and the installed
+`@opencode/plugin` version. It exits with code 1 if the versions are different.
+It exits with code 2 if it cannot read a version.
+
 ## Live checks
 
 Run live checks only in an isolated container. This repository does not supply the container harness.

@@ -418,7 +418,7 @@ describe("OpenCode 2 setup", () => {
         vi.spyOn(statusModule, "renderStatusSlot").mockImplementation(() => { throw new Error("render"); });
         const claim = context.ui.slot.mock.calls[0]![0];
         if (claim.append !== "prompt.footer.status") throw new Error("Missing status claim");
-        expect(claim.render({ mode: "normal" })).toBeNull();
+        expect(claim.render({ mode: "normal", showDetails: false })).toBeNull();
         await Promise.resolve();
         expect(context.ui.toast.show).toHaveBeenCalledTimes(1);
         expect(context.ui.slot.mock.results[0]?.value).toHaveBeenCalledTimes(1);
@@ -480,7 +480,7 @@ describe("OpenCode 2 setup", () => {
         const claim = context.ui.slot.mock.calls[0]![0];
         if (claim.append !== "prompt.footer.status") throw new Error("Missing status claim");
         const dispose = createRoot((dispose) => {
-            expect(claim.render({ mode: "normal" })).not.toBeNull();
+            expect(claim.render({ mode: "normal", showDetails: false })).not.toBeNull();
             return dispose;
         });
         try {

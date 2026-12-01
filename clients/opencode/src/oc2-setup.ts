@@ -1,4 +1,7 @@
-import { catchError, createSignal } from "solid-js";
+import type { Plugin } from "@opencode/plugin/tui";
+import type { BaseRenderable } from "@opentui/core";
+import type { JSX } from "@opentui/solid";
+import { catchError, createSignal, type Accessor } from "solid-js";
 import { isLocalBridgeUrl } from "@/api/url";
 import { createComposerAdapter } from "./composer-adapter";
 import { logDebug } from "./debug";
@@ -11,10 +14,18 @@ import type { TuiApi } from "./opencode-types";
 import { resolveSettings, startOrchestrator } from "./orchestrator";
 
 type ToastVariant = "info" | "success" | "warning" | "error";
-type SlotClaim =
-    | { append: "prompt.footer.status"; render(input: { mode: "normal" | "shell" }): unknown }
-    | { append: "session.composer.top"; render(input: { sessionID: string }): unknown }
-    | { append: "home.footer"; render(input: Readonly<Record<string, never>>): unknown };
+type SdkSlotClaim = Parameters<Plugin.Context["ui"]["slot"]>[0];
+type SlotOutput = {
+    "prompt.footer.status": BaseRenderable | null;
+    "session.composer.top": Accessor<JSX.Element> | null;
+    "home.footer": Accessor<JSX.Element> | null;
+};
+type SdkAppendSlotClaim<Path extends keyof SlotOutput> = Extract<SdkSlotClaim, { readonly append: Path }>;
+type SlotClaim = {
+    [Path in keyof SlotOutput]: Omit<SdkAppendSlotClaim<Path>, "render"> & {
+        render: (...input: Parameters<SdkAppendSlotClaim<Path>["render"]>) => SlotOutput[Path];
+    };
+}[keyof SlotOutput];
 type HostLayer = {
     priority?: number;
     enabled?: () => boolean;
