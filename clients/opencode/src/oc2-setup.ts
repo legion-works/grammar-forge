@@ -12,6 +12,7 @@ import { renderCardSlot, type CardTheme } from "./oc2-card";
 import { renderStatusSlot, type BridgeState } from "./oc2-status";
 import type { TuiApi } from "./opencode-types";
 import { resolveSettings, startOrchestrator } from "./orchestrator";
+import testedHostVersions from "./tested-host-versions.json";
 
 type ToastVariant = "info" | "success" | "warning" | "error";
 type SdkSlotClaim = Parameters<Plugin.Context["ui"]["slot"]>[0];
@@ -46,8 +47,8 @@ export interface Oc2Context {
 
 // Versions with a live test of the composer route. Other versions attach with a
 // warning: the capability probe in composer-adapter.ts refuses a changed API.
-const testedVersions = new Set(["2.3.2", "2.4.2", "2.4.3"]);
-const newestTestedVersion = "2.4.3";
+const testedVersions = new Set(testedHostVersions);
+const newestTestedVersion = testedHostVersions.at(-1) ?? "";
 const defaultBridge = "http://127.0.0.1:8000";
 const hotkeyFields = Object.keys(composerHotkeyDefaults);
 
