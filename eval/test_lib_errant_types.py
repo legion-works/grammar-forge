@@ -14,6 +14,7 @@ import pytest
 from lib_errant_types import (
     accumulate_breakdown,
     breakdown_to_json,
+    format_breakdown_table,
     new_breakdown,
     prf,
     sorted_by_gold_count,
@@ -97,6 +98,19 @@ def test_sorted_by_gold_count_breaks_ties_by_error_type():
     expected = [("M:DET", 0, 1, 1), ("R:VERB:TENSE", 1, 0, 0)]
     assert sorted_by_gold_count(dict(entries)) == expected
     assert sorted_by_gold_count(dict(reversed(entries))) == expected
+
+
+def test_breakdown_json_keys_and_table_rows_follow_gold_count_then_type():
+    breakdown = {
+        "U:PREP": [0, 2, 0],
+        "R:VERB:TENSE": [2, 0, 0],
+        "R:SPELL": [1, 0, 2],
+        "M:DET": [1, 1, 1],
+    }
+    expected = ["R:SPELL", "M:DET", "R:VERB:TENSE", "U:PREP"]
+    assert list(breakdown_to_json(breakdown)) == expected
+    table_rows = format_breakdown_table(breakdown).splitlines()[2:]
+    assert [row.split()[0] for row in table_rows] == expected
 
 
 def test_end_to_end_real_errant_two_sentences(annotator):

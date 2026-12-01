@@ -2,6 +2,14 @@ import { expect, test, vi } from "vitest";
 import { hostKeybinds } from "./host-keybinds.generated";
 import { composerHotkeyDefaults } from "./hotkey-defaults";
 import { resolveOc2Options } from "./oc2-setup";
+import testedHostVersions from "./tested-host-versions.json";
+
+test("the last tested host version is the newest fallback", () => {
+    const compareVersions = new Intl.Collator("en", { numeric: true }).compare;
+    const newest = [...testedHostVersions].sort(compareVersions).at(-1);
+    expect(newest).toBeDefined();
+    expect(testedHostVersions.at(-1)).toBe(newest);
+});
 
 test.each([["2.3.2", 172], ["2.4.2", 172], ["2.4.3", 174]])("no GrammarForge default collides with OpenCode %s", (version, count) => {
     const host = hostKeybinds[version];

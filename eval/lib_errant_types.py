@@ -106,8 +106,10 @@ def sorted_by_gold_count(breakdown: dict) -> list:
 
 
 def breakdown_to_json(breakdown: dict) -> dict:
-    """JSON-serializable {type: {tp, fp, fn, p, r, f05}}, for persisting into
-    a results file."""
+    """Return JSON-ready per-type metrics in the same order as the table.
+
+    Sort keys by descending gold-edit count (tp+fn), then ascending error type.
+    """
     out = {}
     for t, tp, fp, fn in sorted_by_gold_count(breakdown):
         p, r, f05 = prf(tp, fp, fn)
