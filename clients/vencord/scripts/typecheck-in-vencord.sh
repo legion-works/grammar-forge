@@ -10,6 +10,10 @@ fi
 
 plugin_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 scratch_parent=$(cd -- "${TMPDIR:-/tmp}" && pwd -P)
+if [[ "$scratch_parent/" == "${checkout%/}/"* ]]; then
+    printf '%s\n' 'Set TMPDIR to a directory outside the Vencord checkout.' >&2
+    exit 2
+fi
 scratch=$(mktemp -d "$scratch_parent/grammarforge-vencord.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 trap 'exit 130' INT
@@ -19,7 +23,7 @@ printf 'Vencord HEAD: %s\n' "$revision"
 git clone --quiet --no-checkout --no-hardlinks -- "$checkout" "$scratch/vencord"
 cd -- "$scratch/vencord"
 git checkout --quiet --detach "$revision"
-pnpm install --frozen-lockfile --store-dir "$scratch/store"
+pnpm install --frozen-lockfile --ignore-scripts --store-dir "$scratch/store"
 
 staged=src/userplugins/grammarForge
 mkdir -p -- src/userplugins

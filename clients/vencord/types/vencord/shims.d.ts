@@ -3,6 +3,18 @@
 // at its own build time. Keep the surface tiny and update against the
 // Vencord checkout if a signature drifts.
 
+declare namespace GrammarForgeVencordShims {
+    interface ReactElement {
+        type: unknown
+        props: unknown
+        key: string | null
+    }
+
+    type AwaitedReactNode =
+        ReactElement | string | number | bigint | boolean | null | undefined | Iterable<ReactNode>
+    type ReactNode = AwaitedReactNode | Promise<AwaitedReactNode>
+}
+
 declare module '@utils/types' {
     import type { ChatBarButtonData } from '@api/ChatButtons'
 
@@ -37,7 +49,8 @@ declare module '@api/Settings' {
 }
 
 declare module '@api/ChatButtons' {
-    import type { ReactElement, ReactNode } from '@webpack/common'
+    import ReactElement = GrammarForgeVencordShims.ReactElement
+    import ReactNode = GrammarForgeVencordShims.ReactNode
 
     export interface ChatBarButtonData {
         render: (props: { isMainChat: boolean; isAnyChat: boolean }) => ReactElement | null
@@ -67,15 +80,8 @@ declare module '@api/ChatButtons' {
 }
 
 declare module '@webpack/common' {
-    export interface ReactElement {
-        type: unknown
-        props: unknown
-        key: string | null
-    }
-
-    type AwaitedReactNode =
-        ReactElement | string | number | bigint | boolean | null | undefined | Iterable<ReactNode>
-    export type ReactNode = AwaitedReactNode | Promise<AwaitedReactNode>
+    import ReactElement = GrammarForgeVencordShims.ReactElement
+    import ReactNode = GrammarForgeVencordShims.ReactNode
 
     // Vencord re-exports React + a curated subset of @webpack/common
     // primitives. We only need the React surface (createElement + the
