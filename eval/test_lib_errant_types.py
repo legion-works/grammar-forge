@@ -21,31 +21,25 @@ from lib_errant_types import (
     typed_edit_set,
 )
 
-errant = pytest.importorskip("errant")
 
-try:
-    ANNOTATOR = errant.load("en")
-except Exception as e:  # noqa: BLE001 - model not downloaded in this env
-    ANNOTATOR = None
-    SKIP_REASON = f"errant model unavailable: {e!r}"
-
-
-def _require_annotator():
-    if ANNOTATOR is None:
-        pytest.skip(SKIP_REASON)
+@pytest.fixture(scope="module")
+def annotator():
+    errant = pytest.importorskip("errant")
+    try:
+        return errant.load("en")
+    except Exception as e:  # noqa: BLE001 - model not downloaded in this env
+        pytest.skip(f"errant model unavailable: {e!r}")
 
 
-def test_typed_edit_set_sva():
-    _require_annotator()
-    edits = typed_edit_set(ANNOTATOR, "She go to school.", "She goes to school.")
+def test_typed_edit_set_sva(annotator):
+    edits = typed_edit_set(annotator, "She go to school.", "She goes to school.")
     assert len(edits) == 1
     (key, etype) = next(iter(edits.items()))
     assert etype.startswith("R:VERB")
 
 
-def test_typed_edit_set_noop_excluded():
-    _require_annotator()
-    edits = typed_edit_set(ANNOTATOR, "This is fine.", "This is fine.")
+def test_typed_edit_set_noop_excluded(annotator):
+    edits = typed_edit_set(annotator, "This is fine.", "This is fine.")
     assert edits == {}
 
 
@@ -98,11 +92,17 @@ def test_breakdown_to_json_shapes():
     assert 0.0 <= out["M:DET"]["f05"] <= 1.0
 
 
-def test_end_to_end_real_errant_two_sentences():
+def test_sorted_by_gold_count_breaks_ties_by_error_type():
+    entries = [("M:DET", [0, 1, 1]), ("R:VERB:TENSE", [1, 0, 0])]
+    expected = [("M:DET", 0, 1, 1), ("R:VERB:TENSE", 1, 0, 0)]
+    assert sorted_by_gold_count(dict(entries)) == expected
+    assert sorted_by_gold_count(dict(reversed(entries))) == expected
+
+
+def test_end_to_end_real_errant_two_sentences(annotator):
     """Full pipeline over two synthetic sentences with the real annotator:
     hyp fixes sentence 1 correctly, misses sentence 2's fix (recall gap) and
     adds a spurious edit."""
-    _require_annotator()
     breakdown = new_breakdown()
     pairs = [
         # (orig, hyp, gold)
@@ -110,8 +110,8 @@ def test_end_to_end_real_errant_two_sentences():
         ("He eat the apple.", "He eat the apple.", "He eats the apple."),  # missed fix
     ]
     for orig, hyp, gold in pairs:
-        ref_edits = typed_edit_set(ANNOTATOR, orig, gold)
-        hyp_edits = typed_edit_set(ANNOTATOR, orig, hyp)
+        ref_edits = typed_edit_set(annotator, orig, gold)
+        hyp_edits = typed_edit_set(annotator, orig, hyp)
         accumulate_breakdown(breakdown, ref_edits, hyp_edits)
     tp, fp, fn = totals(breakdown)
     assert tp == 1  # sentence 1's SVA fix matched

@@ -61,7 +61,12 @@ import time
 from pathlib import Path
 
 from lib_errant_types import report_spelling_detection
-from lib_eval_run import apply_suggestions, request_correction, request_errors_fail_gate
+from lib_eval_run import (
+    apply_suggestions,
+    parse_spelling_detection_flags,
+    request_correction,
+    request_errors_fail_gate,
+)
 from lib_latency import format_latency_line, summarize_latencies
 
 HERE = Path(__file__).parent
@@ -177,10 +182,7 @@ def _parse_args(argv):
 
 def main():
     global BRIDGE, LIMIT
-    argv = sys.argv[1:]
-    advisory = "--advisory" in argv
-    detect_spelling = advisory or "--spelling-detection" in argv
-    argv = [arg for arg in argv if arg not in {"--advisory", "--spelling-detection"}]
+    argv, advisory, detect_spelling = parse_spelling_detection_flags(sys.argv[1:])
     bridge, limit, legacy_gold, annotator = _parse_args(argv)
     if detect_spelling and annotator != 0:
         print("Spelling detection requires --annotator 0", file=sys.stderr)

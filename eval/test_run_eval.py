@@ -6,6 +6,8 @@ no-op besides reading golden.jsonl and computing path constants — no network
 call happens until main() runs), so this is a plain import, no bridge needed.
 """
 
+import pytest
+
 from run_eval import apply_suggestions, build_suggestion_detail
 
 
@@ -16,6 +18,16 @@ def test_apply_suggestions_leaves_advisory_span_unchanged():
         {"span": {"start": 13, "end": 15}, "replacement": "."},
     ]
     assert apply_suggestions("Thsi are fine!!", suggestions) == "Thsi is fine."
+
+
+@pytest.mark.parametrize("applyable", [False, 1])
+def test_non_boolean_true_suggestion_is_neither_applied_nor_scored_correct(applyable):
+    suggestions = [
+        {"span": {"start": 0, "end": 2}, "replacement": "goes", "applyable": applyable}
+    ]
+    assert apply_suggestions("go home", suggestions) == "go home"
+    detail, _ = build_suggestion_detail("go home", "goes home", suggestions)
+    assert detail[0]["correct"] is False
 
 
 def test_build_suggestion_detail_records_confidence_and_correctness():

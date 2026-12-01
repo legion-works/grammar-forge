@@ -33,13 +33,26 @@ def request_correction(bridge_url, text, source, *, timeout=60, advisory=False):
         return json.loads(response.read())
 
 
+def parse_spelling_detection_flags(argv):
+    advisory_flag = "--advisory"
+    spelling_flag = "--spelling-detection"
+    advisory = advisory_flag in argv
+    detect_spelling = advisory or spelling_flag in argv
+    remaining = [arg for arg in argv if arg not in {advisory_flag, spelling_flag}]
+    return remaining, advisory, detect_spelling
+
+
+def is_applyable_suggestion(suggestion) -> bool:
+    return suggestion.get("applyable", True) is True
+
+
 def apply_suggestions(text, suggestions):
     """Use reverse byte-offset order to keep earlier offsets valid."""
     result = bytearray(text.encode("utf-8"))
     for suggestion in sorted(
         suggestions, key=lambda s: s["span"]["start"], reverse=True
     ):
-        if suggestion.get("applyable", True) is not True:
+        if not is_applyable_suggestion(suggestion):
             continue
         start, end = suggestion["span"]["start"], suggestion["span"]["end"]
         if start < 0 or end > len(result) or start > end:

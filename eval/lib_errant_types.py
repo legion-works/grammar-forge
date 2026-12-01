@@ -79,11 +79,11 @@ def accumulate_breakdown(breakdown: dict, ref_edits: dict, hyp_edits: dict) -> N
     `breakdown[type] = [tp, fp, fn]` dict (mutated in place)."""
     ref_keys = set(ref_edits)
     hyp_keys = set(hyp_edits)
-    for key in sorted(ref_keys & hyp_keys):
+    for key in ref_keys & hyp_keys:
         breakdown[ref_edits[key]][0] += 1  # tp
-    for key in sorted(hyp_keys - ref_keys):
+    for key in hyp_keys - ref_keys:
         breakdown[hyp_edits[key]][1] += 1  # fp
-    for key in sorted(ref_keys - hyp_keys):
+    for key in ref_keys - hyp_keys:
         breakdown[ref_edits[key]][2] += 1  # fn
 
 
@@ -99,10 +99,9 @@ def totals(breakdown: dict) -> tuple:
 
 
 def sorted_by_gold_count(breakdown: dict) -> list:
-    """[(type, tp, fp, fn), ...] sorted by descending gold-edit count (tp+fn),
-    the count that matters for "where does recall leak" — per the task brief."""
+    """Sort by descending gold-edit count (tp+fn), then by error type."""
     rows = [(t, tp, fp, fn) for t, (tp, fp, fn) in breakdown.items()]
-    rows.sort(key=lambda row: row[1] + row[3], reverse=True)
+    rows.sort(key=lambda row: (-(row[1] + row[3]), row[0]))
     return rows
 
 
@@ -110,7 +109,7 @@ def breakdown_to_json(breakdown: dict) -> dict:
     """JSON-serializable {type: {tp, fp, fn, p, r, f05}}, for persisting into
     a results file."""
     out = {}
-    for t, (tp, fp, fn) in breakdown.items():
+    for t, tp, fp, fn in sorted_by_gold_count(breakdown):
         p, r, f05 = prf(tp, fp, fn)
         out[t] = {
             "tp": tp,

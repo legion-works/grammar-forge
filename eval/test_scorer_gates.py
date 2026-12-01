@@ -94,6 +94,8 @@ def test_scorer_request_body_bytes(
         )
         sys.argv.extend(flags)
         assert scorer.main() == 0
+        report = json.loads(scorer.RESULTS_FILE.read_bytes())
+        assert ("spelling_detection" in report) == (mode == "on")
     else:
         inputs = tmp_path / "inputs.jsonl"
         if scorer is typo_eval:
@@ -137,6 +139,7 @@ def test_conll_request_text_matches_spelling_detection_gold_source(
     assert conll14_eval.main() == 0
     [request] = fake_bridge
     assert json.loads(request)["text"] == "Café hasn't openned."
+    assert "advisory" not in json.loads(request)
     assert gold_pairs == [(json.loads(request)["text"], "Café hasn't opened.")]
 
 

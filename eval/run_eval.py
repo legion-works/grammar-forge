@@ -24,7 +24,7 @@ from pathlib import Path
 
 from lib_edit_match import edit_is_correct, golden_edit_spans
 from lib_eval_run import apply_suggestions as apply_suggestions
-from lib_eval_run import request_correction
+from lib_eval_run import is_applyable_suggestion, request_correction
 from lib_latency import format_latency_line, summarize_latencies
 
 # NOTE: argv/cases-file parsing below only runs when this module is executed
@@ -54,7 +54,7 @@ def build_suggestion_detail(case_input, case_golden, response_suggestions):
             "model": s.get("model"),
             "category": s.get("category", ""),
             "confidence": s.get("confidence"),
-            "correct": s.get("applyable", True) is True
+            "correct": is_applyable_suggestion(s)
             and edit_is_correct(case_input, case_golden, s),
         }
         for s in response_suggestions

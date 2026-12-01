@@ -30,7 +30,12 @@ import time
 from pathlib import Path
 
 from lib_errant_types import report_spelling_detection
-from lib_eval_run import apply_suggestions, request_correction, request_errors_fail_gate
+from lib_eval_run import (
+    apply_suggestions,
+    parse_spelling_detection_flags,
+    request_correction,
+    request_errors_fail_gate,
+)
 from lib_latency import format_latency_line, summarize_latencies
 from lib_m2 import detokenize
 
@@ -93,10 +98,7 @@ def parse_m2scorer_output(out: str):
 
 def main():
     global BRIDGE, LIMIT
-    argv = sys.argv[1:]
-    advisory = "--advisory" in argv
-    detect_spelling = advisory or "--spelling-detection" in argv
-    argv = [arg for arg in argv if arg not in {"--advisory", "--spelling-detection"}]
+    argv, advisory, detect_spelling = parse_spelling_detection_flags(sys.argv[1:])
     BRIDGE = (argv[0] if argv else "http://127.0.0.1:8000").rstrip("/")
     LIMIT = int(argv[1]) if len(argv) > 1 else None
     if not GOLD.exists() or not M2SCORER.exists():

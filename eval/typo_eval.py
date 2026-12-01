@@ -27,7 +27,7 @@ def located_word(text, corrected, start, end):
 
 
 def score_typos(rows, bridge_url, *, advisory=False):
-    counts, strict = Counter(), Counter()
+    counts, words_at_least_five_chars = Counter(), Counter()
     for row in rows:
         text, original = row["typo_text"], row["changed_word"]
         start, end = row["offset"]
@@ -50,11 +50,11 @@ def score_typos(rows, bridge_url, *, advisory=False):
                 )
         counts.update(sentence)
         if len(original) >= 5:
-            strict.update(sentence)
+            words_at_least_five_chars.update(sentence)
     assert (
         0 <= counts["fixed"] <= counts["target_flag"] <= counts["any_flag"] <= len(rows)
     )
-    return counts, strict
+    return counts, words_at_least_five_chars
 
 
 def main():
@@ -67,10 +67,10 @@ def main():
         json.loads(line)
         for line in args.inputs.read_text(encoding="utf-8").splitlines()
     ]
-    counts, strict = score_typos(
+    counts, words_at_least_five_chars = score_typos(
         rows, args.bridge_url.rstrip("/"), advisory=args.advisory
     )
-    for label, values in (("all", counts), ("strict", strict)):
+    for label, values in (("all", counts), ("strict", words_at_least_five_chars)):
         print(
             label,
             *(
