@@ -1,5 +1,4 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
 
 const hostPackages = ["@opencode/plugin", "@opentui/core", "@opentui/solid", "solid-js"];
 
@@ -29,4 +28,4 @@ export function printHostPins() {
     return Object.fromEntries(pins);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) printHostPins();
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(import.meta.filename)) printHostPins();

@@ -10,6 +10,7 @@ const installed = {
     "@opentui/solid": "0.8.2",
     "solid-js": "1.8.3",
 };
+const pinsLine = "Host pins: @opencode/plugin 2.9.1, @opentui/core 0.8.1, @opentui/solid 0.8.2, solid-js 1.8.3";
 let fixture;
 
 beforeEach(() => {
@@ -34,12 +35,24 @@ function buildPlugin() {
     return spawnSync("pnpm", ["build"], { cwd: fixture, encoding: "utf8" });
 }
 
+test.each(["scripts/host-pins.mjs", "./host-pins-link.mjs"])("CLI prints pins when invoked as %s", (entry) => {
+    symlinkSync("scripts/host-pins.mjs", join(fixture, "host-pins-link.mjs"));
+    const result = spawnSync(process.execPath, [entry], { cwd: fixture, encoding: "utf8" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe(`${pinsLine}\n`);
+});
+
+test("CLI exits with code 2 when an installed host package is missing", () => {
+    rmSync(join(fixture, "node_modules/solid-js/package.json"));
+    const result = spawnSync(process.execPath, ["scripts/host-pins.mjs"], { cwd: fixture, encoding: "utf8" });
+    expect(result.status, result.stderr).toBe(2);
+    expect(result.stderr).toContain("Cannot read the installed solid-js version");
+});
+
 test("build prints the installed host pins rather than the declared pins", () => {
     const result = buildPlugin();
     expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout.split("\n")).toContain(
-        "Host pins: @opencode/plugin 2.9.1, @opentui/core 0.8.1, @opentui/solid 0.8.2, solid-js 1.8.3",
-    );
+    expect(result.stdout.split("\n")).toContain(pinsLine);
 });
 
 test("build exits with code 2 when an installed host package is missing", () => {
