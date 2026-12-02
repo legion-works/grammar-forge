@@ -10,6 +10,8 @@ pnpm typecheck
 pnpm build
 ```
 
+The build saves the installed host package versions in `dist/package.json`.
+
 Set `GF_LIVE_OPENCODE_BIN` to the OpenCode binary for the target host. Run:
 
 ```sh

@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, readFileSync } from "node:fs";
+import { accessSync, constants } from "node:fs";
 import { isAbsolute } from "node:path";
+import { readInstalledVersion } from "./host-pins.mjs";
 
 function fail(message) {
     console.error(message);
@@ -25,12 +26,10 @@ if (!hostVersion) fail("OpenCode --version did not report a version.");
 
 let sdkVersion;
 try {
-    const manifest = new URL("../node_modules/@opencode/plugin/package.json", import.meta.url);
-    sdkVersion = JSON.parse(readFileSync(manifest, "utf8")).version;
-} catch {
-    fail("Cannot read the installed @opencode/plugin version. Run pnpm install.");
+    sdkVersion = readInstalledVersion("@opencode/plugin");
+} catch (error) {
+    fail(error.message);
 }
-if (typeof sdkVersion !== "string" || !sdkVersion) fail("The installed @opencode/plugin has no version.");
 
 if (hostVersion !== sdkVersion) {
     console.error(`OpenCode ${hostVersion} does not match @opencode/plugin ${sdkVersion}.`);

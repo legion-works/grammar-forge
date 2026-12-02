@@ -1,0 +1,60 @@
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { afterEach, beforeEach, expect, test } from "vitest";
+
+const root = resolve(import.meta.dirname, "..");
+const installed = {
+    "@opencode/plugin": "2.9.1",
+    "@opentui/core": "0.8.1",
+    "@opentui/solid": "0.8.2",
+    "solid-js": "1.8.3",
+};
+let fixture;
+
+beforeEach(() => {
+    fixture = mkdtempSync(join(root, "node_modules/gf-host-pins-test-"));
+    cpSync(join(root, "scripts"), join(fixture, "scripts"), { recursive: true });
+    cpSync(join(root, "package.json"), join(fixture, "package.json"));
+    mkdirSync(join(fixture, "src"));
+    writeFileSync(join(fixture, "src/oc2-entry.ts"), "export default {};\n");
+    for (const [name, version] of Object.entries(installed)) {
+        const directory = join(fixture, "node_modules", name);
+        mkdirSync(directory, { recursive: true });
+        writeFileSync(join(directory, "package.json"), JSON.stringify({ version }));
+    }
+    symlinkSync(join(root, "node_modules/esbuild"), join(fixture, "node_modules/esbuild"));
+});
+
+afterEach(() => {
+    rmSync(fixture, { recursive: true, force: true });
+});
+
+function buildPlugin() {
+    return spawnSync("pnpm", ["build"], { cwd: fixture, encoding: "utf8" });
+}
+
+test("build prints the installed host pins rather than the declared pins", () => {
+    const result = buildPlugin();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.split("\n")).toContain(
+        "Host pins: @opencode/plugin 2.9.1, @opentui/core 0.8.1, @opentui/solid 0.8.2, solid-js 1.8.3",
+    );
+});
+
+test("build exits with code 2 when an installed host package is missing", () => {
+    rmSync(join(fixture, "node_modules/solid-js/package.json"));
+    const result = buildPlugin();
+    expect(result.status, result.stderr).toBe(2);
+    expect(result.stderr).toContain("Cannot read the installed solid-js version");
+});
+
+test("build records the installed host pins without changing the distribution entry point", () => {
+    const result = buildPlugin();
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(readFileSync(join(fixture, "dist/package.json"), "utf8"))).toEqual({
+        type: "module",
+        exports: { ".": "./index.ts" },
+        builtAgainst: installed,
+    });
+});
