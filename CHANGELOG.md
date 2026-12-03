@@ -16,6 +16,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.11.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.10.0...grammar-forge-v0.11.0) (2026-12-03)
+
+
+### Features
+
+* **opencode:** support OpenCode 2.4.4 ([e609859](https://github.com/legion-works/grammar-forge/commit/e609859bf8a1119911dacc2eaf48265af10c3cdb))
+
+
+### Bug Fixes
+
+* **bridge:** update Harper native dependencies for security advisories ([4b5ce56](https://github.com/legion-works/grammar-forge/commit/4b5ce56b460a4d516bb6f4dc931830858498da78))
+* **opencode:** open the card after a mouse click ([466b498](https://github.com/legion-works/grammar-forge/commit/466b498cf440022038c719e3a71dcf8c6319959f))
+* **vencord:** match the real Vencord chat-bar types ([7746e95](https://github.com/legion-works/grammar-forge/commit/7746e95bab730afc6b5511d8ca89edaa797ada92))
+
 ## [0.10.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.9.0...grammar-forge-v0.10.0) (2026-11-30)
 
 
