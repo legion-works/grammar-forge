@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fakeBrowser } from '@webext-core/fake-browser'
+import { fakeBrowser } from 'wxt/testing/fake-browser'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ContentScriptContext } from 'wxt/utils/content-script-context'
 import { BridgeClient } from '@/api/client'
@@ -94,6 +94,7 @@ describe('browser content script bulk accept', () => {
         await fakeBrowser.runtime.onMessage.trigger(
             { type: 'TRIGGER_CHECK' },
             { id: fakeBrowser.runtime.id, url: fakeBrowser.runtime.getURL('/') },
+            vi.fn(),
         )
 
         const root = document.querySelector('[data-grammarforge-overlay]')!.shadowRoot!
@@ -192,6 +193,7 @@ describe('browser content script bulk accept', () => {
         await fakeBrowser.runtime.onMessage.trigger(
             { type: 'TRIGGER_CHECK' },
             { id: fakeBrowser.runtime.id, url: fakeBrowser.runtime.getURL('/') },
+            vi.fn(),
         )
         const root = document.querySelector('[data-grammarforge-overlay]')!.shadowRoot!
         await vi.waitFor(() => expect(root.querySelector('.gf-u--advisory')).not.toBeNull())
@@ -245,6 +247,7 @@ describe('browser content script bulk accept', () => {
         const triggerCheck = () => fakeBrowser.runtime.onMessage.trigger(
             { type: 'TRIGGER_CHECK' },
             { id: fakeBrowser.runtime.id, url: fakeBrowser.runtime.getURL('/') },
+            vi.fn(),
         )
         await triggerCheck()
         const root = document.querySelector('[data-grammarforge-overlay]')!.shadowRoot!
