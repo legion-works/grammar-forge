@@ -3,13 +3,21 @@ set -euo pipefail
 
 if [[ -z ${GF_VENCORD_DIR:-} ]] ||
     ! checkout=$(git -C "$GF_VENCORD_DIR" rev-parse --show-toplevel 2>/dev/null) ||
-    ! revision=$(git -C "$checkout" rev-parse --verify HEAD 2>/dev/null); then
-    printf '%s\n' 'Set GF_VENCORD_DIR to a Vencord Git checkout with a commit.' >&2
+    ! revision=$(git -C "$checkout" rev-parse --verify HEAD 2>/dev/null) ||
+    [[ $(git -C "$checkout" cat-file -t "$revision:tsconfig.json" 2>/dev/null) != blob ]] ||
+    ! git -C "$checkout" show "$revision:package.json" 2>/dev/null | node -e '
+        const manifest = JSON.parse(require("node:fs").readFileSync(0, "utf8"))
+        process.exitCode = manifest.name === "vencord" && manifest.scripts?.["test:ts"] ? 0 : 1
+    ' 2>/dev/null; then
+    printf '%s\n' 'Set GF_VENCORD_DIR to a Vencord Git checkout with a committed tsconfig.json and test:ts script.' >&2
     exit 2
 fi
 
 plugin_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
-scratch_parent=$(cd -- "${TMPDIR:-/tmp}" && pwd -P)
+if ! scratch_parent=$(CDPATH='' cd -- "${TMPDIR:-/tmp}/." 2>/dev/null && pwd -P); then
+    printf '%s\n' 'Set TMPDIR to an existing directory.' >&2
+    exit 2
+fi
 if [[ "$scratch_parent/" == "${checkout%/}/"* ]]; then
     printf '%s\n' 'Set TMPDIR to a directory outside the Vencord checkout.' >&2
     exit 2
