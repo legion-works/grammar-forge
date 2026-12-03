@@ -12,7 +12,7 @@ pnpm build
 
 The build saves the installed host package versions in `dist/package.json`.
 
-Set `GF_LIVE_OPENCODE_BIN` to the OpenCode binary for the target host. Run:
+Set `GF_LIVE_OPENCODE_BIN` to the absolute path of the OpenCode binary. Run:
 
 ```sh
 pnpm check:host

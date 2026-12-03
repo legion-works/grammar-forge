@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, expect, test } from "vitest";
 
 const root = resolve(import.meta.dirname, "..");
@@ -34,6 +35,40 @@ afterEach(() => {
 function buildPlugin() {
     return spawnSync("pnpm", ["build"], { cwd: fixture, encoding: "utf8" });
 }
+
+function evaluateHostPins(source) {
+    const moduleUrl = pathToFileURL(join(fixture, "scripts/host-pins.mjs"));
+    return spawnSync(process.execPath, ["--input-type=module", "-e", `
+        import assert from "node:assert/strict";
+        const { HostPinsError, readHostPins } = await import(${JSON.stringify(moduleUrl.href)});
+        assert.equal(typeof readHostPins, "function", "Expected a read-only host-pin API");
+        ${source}
+    `], { encoding: "utf8" });
+}
+
+test("reads installed host pins without printing", () => {
+    const result = evaluateHostPins(`
+        process.stdout.write(JSON.stringify(readHostPins()));
+    `);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toBe(JSON.stringify(installed));
+});
+
+test("throws a typed error without exiting or printing when a host package is missing", () => {
+    rmSync(join(fixture, "node_modules/solid-js/package.json"));
+    const result = evaluateHostPins(`
+        assert.equal(typeof HostPinsError, "function", "Expected a host-pin error type");
+        assert.throws(readHostPins, (error) => {
+            assert.ok(error instanceof HostPinsError);
+            process.stdout.write(error.message);
+            return true;
+        });
+    `);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toBe("Cannot read the installed solid-js version. Run pnpm install.");
+});
 
 test.each(["scripts/host-pins.mjs", "./host-pins-link.mjs"])("CLI prints pins when invoked as %s", (entry) => {
     symlinkSync("scripts/host-pins.mjs", join(fixture, "host-pins-link.mjs"));

@@ -1,15 +1,24 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, test } from "vitest";
 
-const script = fileURLToPath(new URL("./check-host-version.mjs", import.meta.url));
+const sdkVersion = "2.9.1";
 let directory;
+let script;
 
 beforeAll(() => {
     directory = mkdtempSync(join(tmpdir(), "gf-host-version-test-"));
+    const scripts = join(directory, "scripts");
+    mkdirSync(scripts);
+    for (const name of ["check-host-version.mjs", "host-pins.mjs"]) {
+        copyFileSync(new URL(name, import.meta.url), join(scripts, name));
+    }
+    script = join(scripts, "check-host-version.mjs");
+    const sdk = join(directory, "node_modules/@opencode/plugin");
+    mkdirSync(sdk, { recursive: true });
+    writeFileSync(join(sdk, "package.json"), JSON.stringify({ version: sdkVersion }));
 });
 
 afterAll(() => {
@@ -39,7 +48,7 @@ test("probes with a private HOME and XDG directories and removes them afterwards
 [ "$#" -eq 1 ] && [ "$1" = --version ] || exit 64
 printf '%s\\n' "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$PATH" "\${GF_PROBE_SENTINEL-unset}" > "$0.env"
 [ -d "$HOME" ] && [ -d "$XDG_CONFIG_HOME" ] && [ -d "$XDG_DATA_HOME" ] && [ -d "$XDG_STATE_HOME" ] && [ -d "$XDG_CACHE_HOME" ] || exit 65
-printf '2.4.2\\n'
+printf '%s\\n' '${sdkVersion}'
 `, { mode: 0o700 });
     const result = spawnSync(process.execPath, [script], {
         encoding: "utf8",
@@ -66,14 +75,15 @@ printf '2.4.2\\n'
 });
 
 test("passes when the host and SDK versions match", () => {
-    const result = checkHost(fakeBinary("opencode v2.4.2"));
-    expect(result.stdout).toBe("OpenCode 2.4.2 matches @opencode/plugin 2.4.2.\n");
+    const result = checkHost(fakeBinary(`opencode v${sdkVersion}`));
+    expect(result.stdout).toBe(`OpenCode ${sdkVersion} matches @opencode/plugin ${sdkVersion}.\n`);
     expect(result.status).toBe(0);
 });
 
 test("reports both versions and fails when the host and SDK differ", () => {
-    const result = checkHost(fakeBinary("opencode v2.4.3"));
-    expect(result.stderr).toBe("OpenCode 2.4.3 does not match @opencode/plugin 2.4.2.\n");
+    const hostVersion = "3.0.0";
+    const result = checkHost(fakeBinary(`opencode v${hostVersion}`));
+    expect(result.stderr).toBe(`OpenCode ${hostVersion} does not match @opencode/plugin ${sdkVersion}.\n`);
     expect(result.status).toBe(1);
 });
 
@@ -90,7 +100,7 @@ test("reports an unreadable host binary path", () => {
 });
 
 test("rejects a readable binary specified by a relative path", () => {
-    const binary = fakeBinary("opencode v2.4.2");
+    const binary = fakeBinary(`opencode v${sdkVersion}`);
     const result = checkHost(`./${basename(binary)}`, directory);
     expect(result.status).toBe(2);
     expect(result.stderr).toBe("GF_LIVE_OPENCODE_BIN must be an absolute path.\n");
@@ -98,7 +108,7 @@ test("rejects a readable binary specified by a relative path", () => {
 
 test.each([
     ["unparsable version output", "version unknown"],
-    ["extra text after a version", "opencode v2.4.2 development build"],
+    ["extra text after a version", `opencode v${sdkVersion} development build`],
 ])("rejects %s", (_description, output) => {
     const result = checkHost(fakeBinary(output));
     expect(result.status).toBe(2);
@@ -106,13 +116,14 @@ test.each([
 });
 
 test("rejects a non-zero exit even when the version matches", () => {
-    const result = checkHost(fakeBinary("opencode v2.4.2", 7));
+    const result = checkHost(fakeBinary(`opencode v${sdkVersion}`, 7));
     expect(result.status).toBe(2);
     expect(result.stderr).toBe("OpenCode --version did not exit successfully.\n");
 });
 
 test("treats a beta suffix as a version mismatch", () => {
-    const result = checkHost(fakeBinary("opencode v2.4.2-beta"));
+    const hostVersion = `${sdkVersion}-beta`;
+    const result = checkHost(fakeBinary(`opencode v${hostVersion}`));
     expect(result.status).toBe(1);
-    expect(result.stderr).toBe("OpenCode 2.4.2-beta does not match @opencode/plugin 2.4.2.\n");
+    expect(result.stderr).toBe(`OpenCode ${hostVersion} does not match @opencode/plugin ${sdkVersion}.\n`);
 });

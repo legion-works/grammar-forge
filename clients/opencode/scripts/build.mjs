@@ -1,9 +1,17 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { build } from "esbuild";
-import { printHostPins } from "./host-pins.mjs";
+import { HostPinsError, printHostPins, readHostPins } from "./host-pins.mjs";
 
-const builtAgainst = printHostPins();
+let builtAgainst;
+try {
+  builtAgainst = readHostPins();
+} catch (error) {
+  if (!(error instanceof HostPinsError)) throw error;
+  console.error(error.message);
+  process.exit(2);
+}
+printHostPins(builtAgainst);
 const root = resolve(import.meta.dirname, "..");
 const dist = resolve(root, "dist");
 await mkdir(dist, { recursive: true });
