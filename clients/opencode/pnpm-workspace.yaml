@@ -8,4 +8,6 @@ allowBuilds:
   esbuild: set this to true or false
   msgpackr-extract: set this to true or false
 overrides:
+  '@opencode/util>cross-spawn': 7.1.2
+  '@opencode/util>glob': 13.0.7
   oxfmt>tinypool: '>=2.1.2 <3'
