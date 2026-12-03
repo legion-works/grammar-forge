@@ -15,13 +15,15 @@ function git(directory, ...args) {
     expect(result.status, result.stderr).toBe(0)
 }
 
-function makeCheckout(name) {
-    const path = join(directory, name)
+function makeCheckout(folder, { name = 'vencord', hasTestScript = true, commitTsconfig = true } = {}) {
+    const path = join(directory, folder)
     mkdirSync(path)
-    writeFileSync(join(path, 'package.json'), JSON.stringify({ name, scripts: { 'test:ts': 'tsc --noEmit' } }))
+    const scripts = hasTestScript ? { 'test:ts': 'tsc --noEmit' } : {}
+    writeFileSync(join(path, 'package.json'), JSON.stringify({ name, scripts }))
     writeFileSync(join(path, 'tsconfig.json'), '{}')
     git(path, 'init', '--quiet')
-    git(path, 'add', 'package.json', 'tsconfig.json')
+    git(path, 'add', 'package.json')
+    if (commitTsconfig) git(path, 'add', 'tsconfig.json')
     git(path, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
         '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Fixture')
     return path
@@ -30,7 +32,7 @@ function makeCheckout(name) {
 beforeAll(() => {
     directory = mkdtempSync(join(tmpdir(), 'gf-vencord-refusal-'))
     checkout = makeCheckout('vencord')
-    otherCheckout = makeCheckout('other')
+    otherCheckout = makeCheckout('other', { name: 'other' })
     bin = join(directory, 'bin')
     mkdirSync(bin)
     writeFileSync(join(bin, 'pnpm'), '#!/bin/sh\nexit 99\n', { mode: 0o700 })
@@ -60,6 +62,18 @@ test('refuses a non-Git directory', () => {
 
 test('refuses a committed repository that is not Vencord', () => {
     expectRefusal(otherCheckout, directory, 'Set GF_VENCORD_DIR to a Vencord Git checkout')
+})
+
+test('refuses a Vencord checkout without a test:ts script', () => {
+    const source = makeCheckout('no-test-script', { hasTestScript: false })
+    expectRefusal(source, directory,
+        'Set GF_VENCORD_DIR to a Vencord Git checkout with a committed tsconfig.json and test:ts script.')
+})
+
+test('refuses a Vencord checkout with only an untracked tsconfig.json', () => {
+    const source = makeCheckout('untracked-tsconfig', { commitTsconfig: false })
+    expectRefusal(source, directory,
+        'Set GF_VENCORD_DIR to a Vencord Git checkout with a committed tsconfig.json and test:ts script.')
 })
 
 test('refuses a missing TMPDIR', () => {
