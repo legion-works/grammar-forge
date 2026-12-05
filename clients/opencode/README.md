@@ -24,9 +24,9 @@ GrammarForge underlines issues in the OpenCode composer. It changes text only wh
 
 Use the directory path, not a file path. OpenCode loads `tui.ts` and supplies OpenTUI and Solid.
 
-Use Bun `1.4.3` or a subsequent version. The Bun versions in OpenCode 2.4.2 through 2.4.4 are compatible. A host patch is not necessary.
+Use Bun `1.4.3` or a subsequent version. The Bun versions in OpenCode 2.4.2 through 2.4.5 are compatible. OpenCode 2.4.5 ships with [Bun `1.4.4`](https://github.com/anomalyco/opencode/blob/v2.4.5/.github/workflows/release.yml#L184-L198). A host patch is not necessary.
 
-The plugin has live test results for OpenCode `2.3.2`, `2.4.2`, `2.4.3`, and `2.4.4`. It shows a warning on other versions. If the composer API changed, the plugin stops and shows the cause.
+The plugin has live test results for OpenCode `2.3.2`, `2.4.2`, `2.4.3`, `2.4.4`, and `2.4.5`. It shows a warning on other versions. If the composer API changed, the plugin stops and shows the cause.
 
 ## Options
 
