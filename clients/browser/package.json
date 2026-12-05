@@ -1,6 +1,6 @@
 {
   "name": "grammarforge-browser",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "private": true,
   "description": "GrammarForge browser extension — privacy-first grammar corrections from a local bridge.",
   "license": "MIT",
