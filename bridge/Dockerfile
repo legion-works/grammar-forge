@@ -63,7 +63,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     # to match the filename hugot + Go linker expect (libtokenizers.a).
     && cp /tmp/tokenizers/target/release/libtokenizers_ffi.a /out/libtokenizers.a
 
-FROM golang:1.26.11-bookworm AS bridge
+FROM golang:1.26.12-bookworm AS bridge
 WORKDIR /src
 RUN apt-get update && apt-get install -y --no-install-recommends \
         binutils gcc libc6-dev curl ca-certificates unzip \
