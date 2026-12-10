@@ -28,7 +28,7 @@ GrammarForge runs Harper and GECToR in the Go bridge. For some text, the bridge 
 
 | Stage | Engine | Examples |
 |---|---|---|
-| Fast path | Harper 3.3.0 (Rust, in-process) | grammar, spelling, punctuation |
+| Fast path | Harper 3.4.0 (Rust, in-process) | grammar, spelling, punctuation |
 | Fast path | GECToR-2024 (ONNX INT8, in-process) | agreement, articles, tense, plurals |
 | Escalation | OpenAI-compatible LLM | review of the input text and fast-path edits |
 
@@ -243,6 +243,8 @@ Start the stack with `docker compose -f docker-compose.yml -f docker-compose.ove
 | `GF_FASTPATH_SPELL_RANKING` | `false` | Drops some ambiguous Harper spelling suggestions after GECToR completes. |
 
 `QuestionVerbAgreement` is on by default. It corrected 8 more of 30 Harper examples. It did not add flags on negative examples or British clean sentences. To turn it off, set `GF_HARPER_DISABLED_RULES=QuestionVerbAgreement`.
+
+In British English, `PreferIse` suggests `organise` for `organize`. If you use Oxford spelling, set `GF_HARPER_DISABLED_RULES=PreferIse`.
 
 See [Harper fast path](ARCHITECTURE.md#harper-fast-path) for the rules that the bridge disables by default.
 Rule keys are case-sensitive. At startup, the bridge logs the setting and each unknown key. An unknown key does not change the rule set.

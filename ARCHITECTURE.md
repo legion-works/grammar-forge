@@ -18,7 +18,7 @@ The correction core runs Harper and GECToR in process and caches sentence result
 
 ## Harper fast path
 
-`bridge/native/harper-c/Cargo.toml` pins the Git revision of `harper-core` 3.3.0. The bridge keeps `SpellCheck` on and disables seven rules by default:
+`bridge/native/harper-c/Cargo.toml` pins the Git revision of `harper-core` 3.4.0. The bridge keeps `SpellCheck` on and disables seven rules by default:
 
 - `NotTo`, `PassedPast`, `PreferenceAsVerb`, and `USUniversities`. These rules used CPU time, and disabling them did not change the CoNLL-14, BEA-2019 or clean-text results.
 - `Gonna`, `Gotta`, and `Wanna`. These rules flag casual contractions.
