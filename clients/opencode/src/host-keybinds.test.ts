@@ -13,6 +13,7 @@ test("the last tested host version is the newest fallback", () => {
 
 test.each([
     ["2.3.2", 172], ["2.4.2", 172], ["2.4.3", 174], ["2.4.4", 174], ["2.4.5", 174],
+    ["2.5.0", 176], ["2.5.1", 176],
 ])("no GrammarForge default collides with OpenCode %s", (version, count) => {
     const host = hostKeybinds[version];
     expect(host).toHaveLength(count);
@@ -27,14 +28,14 @@ test.each([
     }
 });
 
-test.each(["2.4.3", "2.4.4", "2.4.5"])("OpenCode %s allows all candidate Alt chords", (version) => {
+test.each(["2.4.3", "2.4.4", "2.4.5", "2.5.0", "2.5.1"])("OpenCode %s allows all candidate Alt chords", (version) => {
     for (const chord of [...Object.values(composerHotkeyDefaults), "alt+m"]) {
         const field = chord === composerHotkeyDefaults.applyPinnedHotkey ? "applyAllHotkey" : "applyPinnedHotkey";
         expect(resolveOc2Options({ [field]: chord }, version)[field]).toBe(chord);
     }
 });
 
-test.each(["2.3.2", "2.4.2", "2.4.3", "2.4.4", "2.4.5"])("OpenCode %s conflicts warn and fall back; valid overrides still work", (version) => {
+test.each(["2.3.2", "2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.5.0", "2.5.1"])("OpenCode %s conflicts warn and fall back; valid overrides still work", (version) => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
         const settings = resolveOc2Options({

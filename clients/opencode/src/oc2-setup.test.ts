@@ -99,7 +99,7 @@ describe("OpenCode 2 setup", () => {
         }
     });
 
-    it.each(["2.3.2", "2.4.2", "2.4.3", "2.4.4", "2.4.5"])("allows %s and claims full-width card slots instead of the prompt footer row", (version) => {
+    it.each(["2.3.2", "2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.5.0", "2.5.1"])("allows %s and claims full-width card slots instead of the prompt footer row", (version) => {
         const context = host(version);
         expect(setupModule).toHaveProperty("setupOc2");
         const cleanup = setupModule.setupOc2(context);
@@ -111,11 +111,11 @@ describe("OpenCode 2 setup", () => {
     });
 
     it("warns once and continues on an untested version", () => {
-        const context = host("2.5.0");
+        const context = host("999.0.0");
         const cleanup = setupModule.setupOc2(context);
         expect(cleanup).toBeTypeOf("function");
         expect(context.ui.toast.show).toHaveBeenCalledExactlyOnceWith(
-            expect.objectContaining({ message: "GrammarForge: untested OpenCode 2.5.0", variant: "warning" }),
+            expect.objectContaining({ message: "GrammarForge: untested OpenCode 999.0.0", variant: "warning" }),
         );
         expect(context.ui.slot).toHaveBeenCalledTimes(3);
         cleanup?.();
@@ -125,7 +125,7 @@ describe("OpenCode 2 setup", () => {
         const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
         try {
             expect(setupModule.resolveOc2Options({ cyclePrevHotkey: "super+f" }, "2.4.2").cyclePrevHotkey).toBe("super+f");
-            expect(setupModule.resolveOc2Options({ cyclePrevHotkey: "super+f" }, "2.5.0").cyclePrevHotkey).toBe("alt+p");
+            expect(setupModule.resolveOc2Options({ cyclePrevHotkey: "super+f" }, "999.0.0").cyclePrevHotkey).toBe("alt+p");
             expect(warn).toHaveBeenCalledTimes(1);
         } finally {
             warn.mockRestore();
