@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.14.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.13.0...grammar-forge-v0.14.0) (2026-12-12)
+
+
+### Features
+
+* **opencode:** support OpenCode 2.5.1 ([1ec431d](https://github.com/legion-works/grammar-forge/commit/1ec431d0a020cb35376bba904071da0581398c90))
+
 ## [0.13.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.12.0...grammar-forge-v0.13.0) (2026-12-10)
 
 
