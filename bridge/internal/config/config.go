@@ -289,6 +289,8 @@ type Config struct {
 	// path never blocks); default 300s.
 	RejectSuppressionEnabled bool          // GF_REJECT_SUPPRESSION             (default false)
 	RejectSuppressionTTL     time.Duration // GF_REJECT_SUPPRESSION_TTL_SECONDS (default 300 seconds)
+	AutoVocabularyMinFlags   int
+	AutoVocabularyTypoGuard  bool
 
 	// DialectSpellingGuard (Phase E): appends a deterministic
 	// correction.NewDialectSpellingRepair rule to the LLM over-edit
@@ -528,6 +530,8 @@ func Load(getenv Getenv) Config {
 
 		RejectSuppressionEnabled: getBool("GF_REJECT_SUPPRESSION", false),
 		RejectSuppressionTTL:     time.Duration(getInt("GF_REJECT_SUPPRESSION_TTL_SECONDS", 300)) * time.Second,
+		AutoVocabularyMinFlags:   getInt("GF_AUTO_VOCABULARY_MIN_FLAGS", 0),
+		AutoVocabularyTypoGuard:  getBool("GF_AUTO_VOCABULARY_TYPO_GUARD", true),
 
 		DialectSpellingGuard: getBool("GF_DIALECT_SPELLING_GUARD", false),
 

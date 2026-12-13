@@ -241,6 +241,8 @@ Start the stack with `docker compose -f docker-compose.yml -f docker-compose.ove
 | `GF_FASTPATH_PAIRED_CAPITALIZATION` | `false` | Pairs a GECToR capitalization that the repair removed with punctuation that adds a sentence boundary. The bridge offers the pair as one edit in the response, not in previews. `GF_CAPITALIZATION_FIX` must be `true`. |
 | `GF_FASTPATH_PAIRED_CAPITALIZATION_MIN_CONFIDENCE` | `0.85` | Minimum confidence of the GECToR capitalization, not of the punctuation. If the value is not in `[0,1]`, the bridge uses the default. |
 | `GF_FASTPATH_SPELL_RANKING` | `false` | Drops some ambiguous Harper spelling suggestions after GECToR completes. |
+| `GF_AUTO_VOCABULARY_MIN_FLAGS` | `0` (off) | Hides Harper `SpellCheck` suggestions for words with at least this many recorded flags and no accepted edits. The bridge rejects negative values. |
+| `GF_AUTO_VOCABULARY_TYPO_GUARD` | `true` | Keeps suggestions if a recorded first candidate is at most one edit from the original word. An edit is an insertion, deletion, substitution, or swap of adjacent letters. The check ignores case. |
 
 `QuestionVerbAgreement` is on by default. It corrected 8 more of 30 Harper examples. It did not add flags on negative examples or British clean sentences. To turn it off, set `GF_HARPER_DISABLED_RULES=QuestionVerbAgreement`.
 

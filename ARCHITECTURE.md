@@ -16,6 +16,8 @@ The correction core runs Harper and GECToR in process and caches sentence result
 - Optional reject suppression (`GF_REJECT_SUPPRESSION`, OFF by default) drops at finalize the suggestions whose (word-original, word-suggestion) pair matches the user's rejected personalization list, hardening the prompt-level "Do NOT change" lines against LLM non-compliance.
 - Bridge suggests, never mutates: clients apply suggestions locally via overlay/popover with a configurable accept hotkey.
 
+Auto vocabulary is off by default. When it is on, the bridge reads the spelling edit history at startup and every `GF_REJECT_SUPPRESSION_TTL_SECONDS` (default: 300 seconds). The bridge filters only `SpellCheck` suggestions after the sentence cache, including preview and advisory suggestions. When the bridge records an accept for a `SpellCheck` edit, it immediately removes that word from the set. By default, the typo guard excludes words with a first candidate within Damerau–Levenshtein distance one, regardless of case. The bridge keeps the set in memory and logs only its size.
+
 ## Harper fast path
 
 `bridge/native/harper-c/Cargo.toml` pins the Git revision of `harper-core` 3.4.0. The bridge keeps `SpellCheck` on and disables seven rules by default:

@@ -184,6 +184,8 @@ func (s *SQLite) LogCorrection(ctx context.Context, ev correction.Event) (int64,
 	return id, editIDs, nil
 }
 
+const updateSignalQuery = `UPDATE edits SET signal = ?, signal_ts = ?, applied_replacement = ? WHERE id = ?`
+
 // LogSignal records the latest reaction to one edit. Only an accepted signal
 // with a replacement stores that text. All other signals clear the value so a
 // dismissal uses the first candidate. It ignores unknown IDs.
@@ -193,7 +195,7 @@ func (s *SQLite) LogSignal(ctx context.Context, editID int64, signal correction.
 	}
 	_, err := s.db.ExecContext(
 		ctx,
-		`UPDATE edits SET signal = ?, signal_ts = ?, applied_replacement = ? WHERE id = ?`,
+		updateSignalQuery,
 		string(signal), time.Now().UnixMilli(), appliedReplacement, editID,
 	)
 	if err != nil {

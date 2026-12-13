@@ -152,6 +152,7 @@ type Service struct {
 	// stale-while-revalidate cache means an expired or not-yet-built
 	// snapshot never blocks the request.
 	rejectSuppressor *RejectSuppressor
+	autoVocabulary   *autoVocabulary
 	// irregularPluralFix enables the Harper irregular-plural possessive
 	// misfire repair (see irregular_plural.go). When true,
 	// repairIrregularPluralPossessive is applied to the Harper fast-path
@@ -1124,6 +1125,10 @@ func (s *Service) finalize(ctx context.Context, req Request, candidates correcti
 	}
 	normal := all
 	all = s.appendAdvisorySuggestions(ctx, req.Text, normal, candidates.advisoryCandidates, chat)
+	if s.autoVocabulary != nil {
+		// The sentence cache must not retain a decision that a later accept can change.
+		normal, all = s.autoVocabulary.filter(req.Text, normal, all)
+	}
 	result := Correction{Original: req.Text, Suggestions: all, Score: score(req.Text, normal)}
 	if len(all) == 0 {
 		return result, nil
@@ -1438,9 +1443,11 @@ func (s *Service) runFastIncremental(ctx context.Context, req Request, onFast fu
 		if s.allowlist != nil && len(preview) > 0 {
 			preview = s.dropAllowlisted(req.Text, preview)
 		}
-		onFast(Correction{
-			Original: req.Text, Suggestions: s.appendAdvisorySuggestions(ctx, req.Text, preview, advisories, chat), Score: score(req.Text, preview),
-		})
+		combined := s.appendAdvisorySuggestions(ctx, req.Text, preview, advisories, chat)
+		if s.autoVocabulary != nil {
+			preview, combined = s.autoVocabulary.filter(req.Text, preview, combined)
+		}
+		onFast(Correction{Original: req.Text, Suggestions: combined, Score: score(req.Text, preview)})
 	}
 }
 
@@ -1450,6 +1457,9 @@ func (s *Service) Signal(ctx context.Context, editID int64, signal Signal, appli
 	case SignalAccepted, SignalRejected, SignalIgnored:
 	default:
 		return fmt.Errorf("invalid signal %q", signal)
+	}
+	if s.autoVocabulary != nil && signal == SignalAccepted {
+		return s.autoVocabulary.recordAccept(ctx, editID, appliedReplacement)
 	}
 	return s.store.LogSignal(ctx, editID, signal, appliedReplacement)
 }

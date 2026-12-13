@@ -8,6 +8,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net"
@@ -31,6 +32,10 @@ import (
 func main() {
 	cfg := config.FromOS()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: parseLevel(cfg.LogLevel)})))
+	if cfg.AutoVocabularyMinFlags < 0 {
+		slog.Error("GF_AUTO_VOCABULARY_MIN_FLAGS must not be negative")
+		os.Exit(1)
+	}
 	slog.Info(
 		"starting grammarforge bridge",
 		"rest_addr", cfg.RESTAddr,
@@ -265,6 +270,11 @@ func main() {
 	// Phase-D gates pass.
 	if cfg.RejectSuppressionEnabled {
 		svc.SetRejectSuppressor(correction.NewRejectSuppressor(st, cfg.RejectSuppressionTTL))
+	}
+	if cfg.AutoVocabularyMinFlags > 0 {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		svc.StartAutoVocabulary(ctx, st, cfg.AutoVocabularyMinFlags, cfg.AutoVocabularyTypoGuard, cfg.RejectSuppressionTTL)
 	}
 
 	// Task 3/5 confidence calibration (GF_CONFIDENCE_CALIBRATION /
