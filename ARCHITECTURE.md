@@ -223,7 +223,7 @@ The correction service writes the rule ID of each suggestion to `edits.rule_id`.
 **Optional fast-path filters and repairs:**
 
 - `GF_FASTPATH_CHAT_FILTERS` drops a Harper edit if its full span is `lol`, `brb`, `tbh`, `omg`, `ok`, or `raincheck`. It ignores letter case for these terms.
-- It drops edits in backtick code and on command flags such as `--flags`. It also drops edits on lines that start like code and have three or more code markers. For Harper spelling edits, it also drops edits on code identifiers. Examples include `snake_case`, `UPPER_SNAKE`, `camelCase`, `obj.field`, and uppercase acronyms such as `UTF` or `UTF-16`.
+- It drops edits in backtick code and on command flags such as `--flags`. It also drops edits that change Discord markup markers or change only Unicode format characters. It drops edits on lines that start like code and have three or more code markers. It also drops Harper spelling edits on code identifiers. Examples include `snake_case`, `UPPER_SNAKE`, `camelCase`, `obj.field`, `UTF`, and `UTF-16`.
 - It drops capitalization-only edits from the two engines if the message has no uppercase letters and does not end with a sentence terminator. This includes edits to `i` and proper nouns.
 - It drops a GECToR suggestion to add a comma after an initial `nah`, `yeah`, `yep`, or `nope` only if all these conditions apply:
   - The message does not end with a sentence terminator.

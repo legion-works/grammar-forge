@@ -2,6 +2,7 @@ package correction
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -15,6 +16,7 @@ var (
 	chatCodeStatementPattern = regexp.MustCompile(`^[\t ]*(?:[A-Za-z_]\w*[\t ]*(?:\+\+|--)[\t ]*;|(?:const|let|var|return)[\t ]+)`)
 	chatFirstPersonPattern   = regexp.MustCompile(`\bI\b`)
 	chatEmphasisWordPattern  = regexp.MustCompile(`^_{1,2}[\pL][\pL\pM]*_{1,2}$`)
+	chatMarkupRunPattern     = regexp.MustCompile(`\*+|_+|~+|\|+`)
 	chatCodeDelimiterPattern = regexp.MustCompile("`+")
 	chatContractionEnding    = regexp.MustCompile(`(?i)(?:n['’]t|['’](?:m|s|d|ve|re|ll))$`)
 )
@@ -81,6 +83,9 @@ func (c *fastPathChatContext) suppress(suggestion Suggestion) bool {
 		return false
 	}
 	original := c.text[span.Start:span.End]
+	if changesOnlyFormatCharacters(original, suggestion.Replacement) || changesChatMarkup(c.text, span, suggestion.Replacement) {
+		return true
+	}
 	if c.isChatCapitalization(original, suggestion.Replacement) {
 		return true
 	}
@@ -96,6 +101,99 @@ func (c *fastPathChatContext) suppress(suggestion Suggestion) bool {
 	return c.removesUnderscoreEmphasis(span, suggestion.Replacement) ||
 		losesContractionStem(original, suggestion.Replacement) ||
 		c.isOptionalChatOpenerComma(span, original, suggestion.Replacement)
+}
+
+func changesOnlyFormatCharacters(original, replacement string) bool {
+	return original != replacement && strings.Map(withoutFormatCharacter, original) == strings.Map(withoutFormatCharacter, replacement)
+}
+
+func withoutFormatCharacter(r rune) rune {
+	if unicode.Is(unicode.Cf, r) {
+		return -1
+	}
+	return r
+}
+
+// The word tokenizer splits off some Markdown markers. Use byte spans to find them.
+func changesChatMarkup(text string, span Span, replacement string) bool {
+	if !strings.ContainsAny(text[span.Start:span.End], "*_~|") && !strings.ContainsAny(replacement, "*_~|") {
+		return false
+	}
+	before := chatMarkupAtEdit(text, span)
+	if len(before) == 0 {
+		return false
+	}
+	edited := text[:span.Start] + replacement + text[span.End:]
+	after := chatMarkupAtEdit(edited, Span{span.Start, span.Start + len(replacement)})
+	return !slices.Equal(before, after)
+}
+
+// Include markers at the ends of the edit because an insertion can change their width.
+func chatMarkupAtEdit(text string, span Span) []string {
+	runs := chatMarkupRunPattern.FindAllStringIndex(text, -1)
+	if len(runs) < 2 {
+		return nil
+	}
+	codeSpans := backtickCodeSpans(text)
+	opened := make(map[string][]int)
+	paired := make([]bool, len(runs))
+	for i, run := range runs {
+		start, end := run[0], run[1]
+		for len(codeSpans) != 0 && codeSpans[0].End <= start {
+			codeSpans = codeSpans[1:]
+		}
+		if len(codeSpans) != 0 && start >= codeSpans[0].Start {
+			continue
+		}
+		marker := text[start:end]
+		switch marker {
+		case "*", "**", "***", "_", "__", "~~", "||":
+		default:
+			continue
+		}
+		if chatMarkupEscaped(text, start) {
+			continue
+		}
+		canOpen, canClose := chatMarkupFlanking(text, start, end)
+		stack := opened[marker]
+		if canClose && len(stack) != 0 {
+			paired[stack[len(stack)-1]], paired[i] = true, true
+			opened[marker] = stack[:len(stack)-1]
+		} else if canOpen {
+			opened[marker] = append(stack, i)
+		}
+	}
+	var markers []string
+	for i, run := range runs {
+		if paired[i] && span.Start <= run[1] && run[0] <= span.End {
+			markers = append(markers, text[run[0]:run[1]])
+		}
+	}
+	return markers
+}
+
+func chatMarkupEscaped(text string, start int) bool {
+	before := start
+	for before > 0 && text[before-1] == '\\' {
+		before--
+	}
+	return (start-before)%2 != 0
+}
+
+// An underscore between letters can be part of an identifier, not a marker.
+func chatMarkupFlanking(text string, start, end int) (bool, bool) {
+	left, _ := utf8.DecodeLastRuneInString(text[:start])
+	right, _ := utf8.DecodeRuneInString(text[end:])
+	leftSpace := start == 0 || unicode.IsSpace(left)
+	rightSpace := end == len(text) || unicode.IsSpace(right)
+	leftPunctuation := unicode.IsPunct(left) || unicode.IsSymbol(left)
+	rightPunctuation := unicode.IsPunct(right) || unicode.IsSymbol(right)
+	canOpen := !rightSpace && (!rightPunctuation || leftSpace || leftPunctuation)
+	canClose := !leftSpace && (!leftPunctuation || rightSpace || rightPunctuation)
+	if text[start] == '_' {
+		return canOpen && (!canClose || leftPunctuation), canClose && (!canOpen || rightPunctuation)
+	}
+	return canOpen, canClose
 }
 
 // Keep the Markdown markers when a suggestion changes an emphasized word.
