@@ -16,6 +16,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.14.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.13.0...grammar-forge-v0.14.0) (2026-12-16)
+
+
+### Features
+
+* **bridge:** add an opt-in terse chat filter for GECToR ([28f05e1](https://github.com/legion-works/grammar-forge/commit/28f05e10b98d98267c38148e80ca48cec6b0c4ad))
+* **bridge:** learn the user's vocabulary for spelling suggestions ([de0c5da](https://github.com/legion-works/grammar-forge/commit/de0c5da053b8167d45add113ceaea9c35790b075))
+* **opencode:** support OpenCode 2.4.6 ([33cfb04](https://github.com/legion-works/grammar-forge/commit/33cfb04777f26c7dec487d49e8937489e8b20ae3))
+* **opencode:** support OpenCode 2.5.1 ([1ec431d](https://github.com/legion-works/grammar-forge/commit/1ec431d0a020cb35376bba904071da0581398c90))
+
+
+### Bug Fixes
+
+* **bridge:** keep Discord markup and invisible characters in chat filters ([344fd29](https://github.com/legion-works/grammar-forge/commit/344fd298a02dd158660d62482b024d0dcf6865ae))
+* **bridge:** update golang.org/x/net to v0.64.0 ([44c4c29](https://github.com/legion-works/grammar-forge/commit/44c4c2929d7cce38c29bc149dd7a2bcb4ed3ca84))
+
 ## [0.13.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.12.0...grammar-forge-v0.13.0) (2026-12-10)
 
 
