@@ -26,7 +26,7 @@ Use the directory path, not a file path. OpenCode loads `tui.ts` and supplies Op
 
 Use Bun `1.4.3` or a subsequent version. OpenCode `2.5.1` ships with [Bun `1.4.4`](https://github.com/anomalyco/opencode/blob/v2.5.1/.github/workflows/release.yml#L201-L229). A host patch is not necessary.
 
-The plugin has live test results for OpenCode `2.3.2`, `2.4.2`, `2.4.3`, `2.4.4`, `2.4.5`, and `2.5.1`. You can also use `2.5.0`, which has the same TUI interfaces as `2.5.1`. The plugin shows a warning on other versions. If the composer API changed, the plugin stops and shows the cause.
+The plugin has live test results for OpenCode `2.3.2`, `2.4.2` through `2.4.6`, and `2.5.1`. You can also use `2.5.0`, which has the same TUI interfaces as `2.5.1`. The plugin shows a warning on other versions. If the composer API changed, the plugin stops and shows the cause.
 
 ## Options
 

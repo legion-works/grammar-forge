@@ -99,7 +99,7 @@ describe("OpenCode 2 setup", () => {
         }
     });
 
-    it.each(["2.3.2", "2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.5.0", "2.5.1"])("allows %s and claims full-width card slots instead of the prompt footer row", (version) => {
+    it.each(["2.3.2", "2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.5.0", "2.5.1"])("allows %s and claims full-width card slots instead of the prompt footer row", (version) => {
         const context = host(version);
         expect(setupModule).toHaveProperty("setupOc2");
         const cleanup = setupModule.setupOc2(context);
