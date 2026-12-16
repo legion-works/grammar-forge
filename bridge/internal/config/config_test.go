@@ -103,6 +103,23 @@ func TestFastPathChatFiltersOptIn(t *testing.T) {
 	}
 }
 
+func TestFastPathTerseChatFilterOptIn(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{
+		{"", false},
+		{"false", false},
+		{"true", true},
+	} {
+		cfg := Load(func(key string) (string, bool) {
+			return tc.value, key == "GF_FASTPATH_TERSE_CHAT_FILTER" && tc.value != ""
+		})
+		require.Equal(t, tc.want, cfg.FastPathTerseChatFilter)
+	}
+}
+
 func TestFastPathSpellingFilterOptIn(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

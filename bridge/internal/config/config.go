@@ -229,6 +229,7 @@ type Config struct {
 	// opt out with GF_CAPITALIZATION_FIX=false.
 	CapitalizationFixEnabled                  bool
 	FastPathChatFilters                       bool
+	FastPathTerseChatFilter                   bool
 	FastPathPairedCapitalization              bool
 	FastPathPairedCapitalizationMinConfidence float64
 	FastPathSpellingFilter                    bool
@@ -508,6 +509,7 @@ func Load(getenv Getenv) Config {
 		IrregularPluralFixEnabled:                 getBool("GF_IRREGULAR_PLURAL_FIX", true),
 		CapitalizationFixEnabled:                  getBool("GF_CAPITALIZATION_FIX", true),
 		FastPathChatFilters:                       getBool("GF_FASTPATH_CHAT_FILTERS", false),
+		FastPathTerseChatFilter:                   getBool("GF_FASTPATH_TERSE_CHAT_FILTER", false),
 		FastPathPairedCapitalization:              getBool("GF_FASTPATH_PAIRED_CAPITALIZATION", false),
 		FastPathPairedCapitalizationMinConfidence: validatePairedCapitalizationConfidence(getFloat("GF_FASTPATH_PAIRED_CAPITALIZATION_MIN_CONFIDENCE", pairedCapitalizationDefaultConfidence)),
 		FastPathSpellingFilter:                    getBool("GF_FASTPATH_SPELL_RANKING", false),

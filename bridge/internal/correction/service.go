@@ -173,6 +173,7 @@ type Service struct {
 	// GF_CAPITALIZATION_FIX=true (default true in config).
 	capitalizationFix      bool
 	chatFilters            bool
+	terseChatFilter        bool
 	pairedCapitalization   *pairedCapitalizationConfig
 	fastPathSpellingFilter bool
 	// sf collapses concurrent identical-key correctOnce calls onto ONE
@@ -541,6 +542,7 @@ func (s *Service) escalationPrompt(req Request, fast []Suggestion) Prompt {
 // ("all N sentences failed" — only surfaces when every single one failed)
 // preserves the LLM-only mode's behaviour at the request boundary.
 func (s *Service) Correct(ctx context.Context, req Request) (Correction, error) {
+	terseChat := s.terseChatFilter && !chatHasTerminalPunctuation(req.Text)
 	segs := SegmentSentences(req.Text)
 	// The per-segment dispatch is decoupled from the cache. The per-segment
 	// loop below no-ops the cache when it is nil (sentenceCache.get/add both
@@ -566,7 +568,7 @@ func (s *Service) Correct(ctx context.Context, req Request) (Correction, error) 
 		// TestServiceSentenceContextWholeTextPathStaysEmpty.
 		key := s.sentenceRequestKey(req)
 		v, err, shared := s.sf.Do(key, func() (any, error) {
-			return s.correctOnce(ctx, req)
+			return s.correctOnce(ctx, req, terseChat)
 		})
 		if err != nil {
 			return Correction{}, err
@@ -596,6 +598,10 @@ func (s *Service) Correct(ctx context.Context, req Request) (Correction, error) 
 			sreq.Context = neighborContext(req.Text, segs, i)
 		}
 		key := s.sentenceRequestKey(sreq)
+		// The same sentence can occur in messages with different punctuation.
+		if terseChat {
+			key += ":terse-chat"
+		}
 		sugs, hit := s.sentenceCache.get(key)
 		if !hit {
 			// Singleflight-dedup: concurrent requests racing on the SAME
@@ -604,7 +610,7 @@ func (s *Service) Correct(ctx context.Context, req Request) (Correction, error) 
 			// correctOnce call instead of each paying the fast-path+LLM
 			// cost. See the sf field doc for the sharing/copy contract.
 			v, err, shared := s.sf.Do(key, func() (any, error) {
-				return s.correctOnce(ctx, sreq)
+				return s.correctOnce(ctx, sreq, terseChat)
 			})
 			if err != nil {
 				failures++
@@ -640,7 +646,7 @@ func (s *Service) Correct(ctx context.Context, req Request) (Correction, error) 
 // the truncation guard, optional picky style pass) for one unit of text and
 // returns raw suggestions. It does NOT log or tag — the caller finalizes
 // exactly once per request (sentence path: once on the COMBINED set).
-func (s *Service) correctOnce(ctx context.Context, req Request) (correctionCandidates, error) {
+func (s *Service) correctOnce(ctx context.Context, req Request, terseChat bool) (correctionCandidates, error) {
 	if len(s.fast) == 0 {
 		all, err := s.llmOnlySuggestions(ctx, req)
 		if err != nil {
@@ -662,14 +668,22 @@ func (s *Service) correctOnce(ctx context.Context, req Request) (correctionCandi
 		}
 	}
 	escalate := s.llm != nil && s.policy.ShouldEscalate(req.Text, fast, calibrated)
-	if s.chatFilters {
+	if s.chatFilters || terseChat {
+		raw := fastCandidates.fastPathSuggestionsBySegment[0]
+		if terseChat {
+			raw = filterFastPathTerseChat(req.Text, raw)
+			fastCandidates.fastPathSuggestionsBySegment[0] = raw
+		}
 		// Keep the candidates for this sentence. The text around the sentence
 		// can change the chat filter result on a cache hit.
-		if !escalate && (!req.Picky || s.llm == nil) {
+		if s.chatFilters && !escalate && (!req.Picky || s.llm == nil) {
 			fastCandidates.suggestions = nil
 			return fastCandidates, nil
 		}
-		fast = mergeSuggestions(newFastPathChatContext(req.Text).filter(fastCandidates.fastPathSuggestionsBySegment[0]))
+		if s.chatFilters {
+			raw = newFastPathChatContext(req.Text).filter(raw)
+		}
+		fast = mergeSuggestions(raw)
 		all = fast
 	}
 	if escalate {
@@ -1300,7 +1314,7 @@ func (s *Service) runFast(ctx context.Context, req Request) correctionCandidates
 	result := correctionCandidates{
 		suggestions: mergeSuggestions(raw), capitalizations: capitalizations, advisoryCandidates: advisories,
 	}
-	if s.chatFilters {
+	if s.chatFilters || s.terseChatFilter {
 		result.fastPathSuggestionsBySegment = [][]Suggestion{raw}
 	}
 	return result
@@ -1410,6 +1424,7 @@ func (s *Service) runFastIncremental(ctx context.Context, req Request, onFast fu
 	results, done := s.runFastConcurrent(ctx, req, repair)
 	var accumulated []Suggestion
 	var gectorCompleted bool
+	terseChat := s.terseChatFilter && !chatHasTerminalPunctuation(req.Text)
 	var chat *fastPathChatContext
 	if s.chatFilters {
 		chat = newFastPathChatContext(req.Text)
@@ -1438,6 +1453,9 @@ func (s *Service) runFastIncremental(ctx context.Context, req Request, onFast fu
 		}
 		if chat != nil && (s.fastPathSpellingFilter || req.Advisory) {
 			candidates = chat.filter(candidates)
+		}
+		if terseChat {
+			candidates = filterFastPathTerseChat(req.Text, candidates)
 		}
 		preview := mergeSuggestions(candidates)
 		if s.allowlist != nil && len(preview) > 0 {

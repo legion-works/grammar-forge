@@ -238,6 +238,7 @@ Start the stack with `docker compose -f docker-compose.yml -f docker-compose.ove
 | `GF_HARPER_DISABLED_RULES` | Empty | Disables more Harper rules by key. Use a comma-separated list. |
 | `GF_HARPER_ENABLED_RULES` | Empty | Enables Harper rules by key. Use a comma-separated list. The bridge applies this setting last. |
 | `GF_FASTPATH_CHAT_FILTERS` | `false` | Removes selected chat and code edits before overlap resolution in responses and streaming previews. Keeps Discord markup and ignores edits that only change Unicode format characters. |
+| `GF_FASTPATH_TERSE_CHAT_FILTER` | `false` | Applies only to messages that do not end with a sentence terminator. Hides GECToR edits that add an article or a function word. Also hides GECToR edits that change a comma to a period. |
 | `GF_FASTPATH_PAIRED_CAPITALIZATION` | `false` | Pairs a GECToR capitalization that the repair removed with punctuation that adds a sentence boundary. The bridge offers the pair as one edit in the response, not in previews. `GF_CAPITALIZATION_FIX` must be `true`. |
 | `GF_FASTPATH_PAIRED_CAPITALIZATION_MIN_CONFIDENCE` | `0.85` | Minimum confidence of the GECToR capitalization, not of the punctuation. If the value is not in `[0,1]`, the bridge uses the default. |
 | `GF_FASTPATH_SPELL_RANKING` | `false` | Drops some ambiguous Harper spelling suggestions after GECToR completes. |
