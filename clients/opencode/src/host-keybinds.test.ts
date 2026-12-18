@@ -14,6 +14,7 @@ test("the last tested host version is the newest fallback", () => {
 test.each([
     ["2.3.2", 172], ["2.4.2", 172], ["2.4.3", 174], ["2.4.4", 174], ["2.4.5", 174],
     ["2.4.6", 176], ["2.5.0", 176], ["2.5.1", 176],
+    ["2.6.0", 176], ["2.6.1", 176], ["2.6.3", 180],
 ])("no GrammarForge default collides with OpenCode %s", (version, count) => {
     const host = hostKeybinds[version];
     expect(host).toHaveLength(count);
@@ -28,14 +29,14 @@ test.each([
     }
 });
 
-test.each(["2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.5.0", "2.5.1"])("OpenCode %s allows all candidate Alt chords", (version) => {
+test.each(["2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.5.0", "2.5.1", "2.6.0", "2.6.1", "2.6.3"])("OpenCode %s allows all candidate Alt chords", (version) => {
     for (const chord of [...Object.values(composerHotkeyDefaults), "alt+m"]) {
         const field = chord === composerHotkeyDefaults.applyPinnedHotkey ? "applyAllHotkey" : "applyPinnedHotkey";
         expect(resolveOc2Options({ [field]: chord }, version)[field]).toBe(chord);
     }
 });
 
-test.each(["2.3.2", "2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.5.0", "2.5.1"])("OpenCode %s conflicts warn and fall back; valid overrides still work", (version) => {
+test.each(["2.3.2", "2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.5.0", "2.5.1", "2.6.0", "2.6.1", "2.6.3"])("OpenCode %s conflicts warn and fall back; valid overrides still work", (version) => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
         const settings = resolveOc2Options({
@@ -68,4 +69,30 @@ test.each([
     // The host splits comma-delimited bindings before parsing each stroke.
     const bindings = composerHotkeyDefaults[field].split(",").map((part) => part.trim().split("+"));
     expect(bindings).toEqual([["alt", letter]]);
+});
+
+test("the OpenCode 2.6.3 fixture has the new palette and message-navigation chords", () => {
+    expect(hostKeybinds["2.6.3"]).toEqual(
+        expect.arrayContaining(["ctrl+shift+p", "super+k", "super+alt+[", "super+alt+]"]),
+    );
+});
+
+test("the OpenCode 2.6.3 key-conflict check treats the new host chords as taken", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+        const settings = resolveOc2Options({
+            applyPinnedHotkey: "ctrl+shift+p",
+            cyclePrevHotkey: "super+k",
+            nextIssueHotkey: "super+alt+]",
+            prevIssueHotkey: "super+alt+[",
+        }, "2.6.3");
+        expect(settings).toMatchObject({
+            applyPinnedHotkey: "alt+.", cyclePrevHotkey: "alt+p",
+            nextIssueHotkey: "alt+j", prevIssueHotkey: "alt+k",
+        });
+        expect(warn).toHaveBeenCalledTimes(4);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining("conflicts with an OpenCode 2.6.3 key"));
+    } finally {
+        warn.mockRestore();
+    }
 });
