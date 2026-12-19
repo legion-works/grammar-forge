@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.14.1](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.14.0...grammar-forge-v0.14.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **clients:** stop automatic package downloads in check runners ([570289f](https://github.com/legion-works/grammar-forge/commit/570289f67b6fd6ccb69a10ebbfb4c1af021cdf61))
+
 ## [0.14.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.13.0...grammar-forge-v0.14.0) (2026-12-16)
 
 
