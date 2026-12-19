@@ -87,7 +87,13 @@ Run `pnpm fmt && pnpm lint && pnpm typecheck && pnpm test && pnpm build`.
 Set `GF_VENCORD_DIR` to a Vencord Git checkout. Run `pnpm typecheck:vencord`.
 
 The check shows the checkout's HEAD commit and makes a temporary copy of that
-commit. It installs the dependencies from Vencord's lockfile and checks the
-plugin source with Vencord's types. It does not use the local type stubs or the
+commit. It uses the dependencies in the `node_modules` of the checkout and checks
+the plugin source with Vencord's types. It does not use the local type stubs or the
 built plugin. It removes the temporary copy when it exits. It does not change
 the checkout.
+
+The check does not download packages. Run `pnpm install` in the checkout first.
+If `node_modules` does not agree with the lockfile of HEAD, the check stops
+with exit code 2. The check runs Vencord's type check with no network and with
+the checkout read-only. Thus the `unshare` command and unprivileged user
+namespaces are necessary.

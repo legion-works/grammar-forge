@@ -2,6 +2,11 @@
 # esbuild ships prebuilt platform binaries; its postinstall is optional —
 # approve it and keep installs non-strict (same rationale as clients/browser).
 strictDepBuilds: false
+# Before `pnpm run`, pnpm compares node_modules with package.json and the
+# lockfile. If they do not agree, the default value makes pnpm install, and
+# the install can download packages. With "error", pnpm stops the script and
+# does not download. To update node_modules, run `pnpm install`.
+verifyDepsBeforeRun: error
 onlyBuiltDependencies:
   - esbuild
 allowBuilds:
