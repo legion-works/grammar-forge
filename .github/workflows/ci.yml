@@ -272,6 +272,19 @@ jobs:
           pnpm run test
           pnpm run build
 
+      # Unprivileged user namespaces are necessary for the Vencord typecheck
+      # runner. AppArmor on Ubuntu runners prevents them, and the runner then
+      # stops with exit 2.
+      - name: Allow unprivileged user namespaces
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          unshare --user --map-root-user --mount --net -- true
+
+      - name: Vencord typecheck runner test
+        run: bash clients/vencord/scripts/typecheck-in-vencord.test.sh
+
       - name: OpenCode client
         working-directory: clients/opencode
         run: |
