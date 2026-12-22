@@ -16,6 +16,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.15.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.14.0...grammar-forge-v0.15.0) (2026-12-22)
+
+
+### Features
+
+* **bridge:** hide unneeded SpellCheck suggestions ([1a9624c](https://github.com/legion-works/grammar-forge/commit/1a9624cbe2b673eb3b8f0f7c1f40fc66d747dafe))
+* **opencode:** support OpenCode 2.6.0, 2.6.1 and 2.6.3 ([035b4dc](https://github.com/legion-works/grammar-forge/commit/035b4dcad2c075c5e0b61caad3f82b2fa3ce3592))
+
+
+### Bug Fixes
+
+* **clients:** stop automatic package downloads in check runners ([570289f](https://github.com/legion-works/grammar-forge/commit/570289f67b6fd6ccb69a10ebbfb4c1af021cdf61))
+* **opencode:** take composer offsets from the editor ([17be908](https://github.com/legion-works/grammar-forge/commit/17be908e0b27fe3d182ed4c07f82cf9bbf201860))
+* **opencode:** undo an applied fix in one step ([1d366ac](https://github.com/legion-works/grammar-forge/commit/1d366acc631e1b94afb2bb09a03c7d3b915493f6))
+
 ## [0.14.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.13.0...grammar-forge-v0.14.0) (2026-12-16)
 
 
