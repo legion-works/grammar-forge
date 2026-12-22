@@ -1,33 +1,16 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { TextareaRenderable } from "@opentui/core";
-import type { TestRendererSetup } from "@opentui/core/testing";
-import { createComposerAdapter } from "./composer-adapter";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { describeNative, mountNativeComposer, type NativeComposer } from "./native-editor.test-helper";
 
-// The undo history is in the native OpenTUI library, so a fake editor cannot prove these cases.
-// OpenTUI loads that library through node:ffi, which Node 22 does not have.
-const hasNativeEditor = process.getBuiltinModule("node:ffi") !== undefined;
-
-describe.skipIf(!hasNativeEditor)("undo of an applied fix in the OpenTUI editor", () => {
-    let core: typeof import("@opentui/core");
-    let setup: TestRendererSetup;
-    let editor: TextareaRenderable;
-    let adapter: ReturnType<typeof createComposerAdapter>;
+describeNative("undo of an applied fix in the OpenTUI editor", () => {
+    let core: NativeComposer["core"];
+    let setup: NativeComposer["setup"];
+    let editor: NativeComposer["editor"];
+    let adapter: NativeComposer["adapter"];
     let partType: number;
-    const failure = vi.fn();
+    let failure: NativeComposer["failure"];
 
     beforeEach(async () => {
-        core = await import("@opentui/core");
-        const testing = await import("@opentui/core/testing");
-        setup = await testing.createTestRenderer({ width: 80, height: 10 });
-        const syntaxStyle = core.SyntaxStyle.create(setup.renderer.nativeScene);
-        editor = Object.assign(new core.TextareaRenderable(setup.renderer, { width: 80, height: 5, syntaxStyle }), {
-            getClipboardText: () => "",
-        });
-        partType = editor.extmarks.registerType("prompt-part");
-        setup.renderer.root.add(editor);
-        editor.focus();
-        failure.mockClear();
-        adapter = createComposerAdapter(setup.renderer, failure);
+        ({ core, setup, editor, adapter, partType, failure } = await mountNativeComposer());
     });
 
     afterEach(async () => {

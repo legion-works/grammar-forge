@@ -283,6 +283,14 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
             return true;
         };
 
+        const cellOffsetAt = (index: number, insertion: boolean): number | undefined => {
+            const offset = editor.editBuffer.stringIndexToCellOffset!(index);
+            const mapped = editor.editBuffer.cellOffsetToStringIndex?.(offset) ?? editor.getTextRange(0, offset).length;
+            // The host rounds an index in a grapheme down. A larger index is correct for the edge of a range: zero-width
+            // text can follow. An insertion there goes after the zero-width text.
+            return mapped < index || (insertion && mapped !== index) ? undefined : offset;
+        };
+
         const ref: PromptRef = {
             get text() { return guarded("read composer text", "", () => alive() ? editor.plainText : ""); },
             get current() {
@@ -290,6 +298,13 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
                     alive() ? readPrompt(editor, partTypeId) : { input: "", parts: [] });
             },
             get cursorOffset() { return guarded("read composer cursor", 0, () => alive() ? editor.cursorOffset : 0); },
+            displaySpanFromCodeUnits: editor.editBuffer.stringIndexToCellOffset && ((span) =>
+                guarded("convert composer offsets", undefined, () => {
+                    if (!alive()) return undefined;
+                    const start = cellOffsetAt(span.start, span.start === span.end);
+                    const end = cellOffsetAt(span.end, span.start === span.end);
+                    return start === undefined || end === undefined ? undefined : { start, end };
+                })),
             getTextRange: (start, end) => guarded("read composer range", "", () =>
                 alive() ? editor.getTextRange(start, end) : ""),
             replaceRange: (start, end, replacement, expected) => guarded("edit composer range", false, () => {

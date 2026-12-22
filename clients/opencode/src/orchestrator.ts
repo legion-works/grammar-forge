@@ -362,6 +362,12 @@ export function startOrchestrator(
 
     const settings = resolveSettings(options);
     const displayWidthOf = makeDisplayWidth(bunSegmentWidth);
+    // Bun and the editor give some text different widths, for example a tab. An offset from Bun can then point to
+    // a different word, so use the conversion of the editor if it has one.
+    const composerSpan = (ref: PromptRef, span: DisplaySpan): DisplaySpan | undefined =>
+        ref.displaySpanFromCodeUnits
+            ? ref.displaySpanFromCodeUnits(span)
+            : displaySpanFromCodeUnits(ref.text, span, displayWidthOf);
     const client = new BridgeClient(settings.bridgeUrl, settings.allowRemoteBridge, deps?.fetch);
     const signalQueue = createSignalQueue({ send: (events) => client.signal(events) });
     const correctFn = deps?.correct ?? ((req: CorrectRequest) => client.correct(req));
@@ -581,15 +587,27 @@ export function startOrchestrator(
                 })
                 : res.suggestions;
             const builtItems = buildRenderableItems(text, suggestions === res.suggestions ? res : { ...res, suggestions }).items;
-            state.items = builtItems;
             state.checkedText = text;
-            // Compute display spans ONCE here — O(text + items·log text) — so
-            // onCursorMove can hit-test from the cache without re-scanning.
-            state.displaySpans = displaySpansForItems(
-                text,
-                builtItems.map((it) => ({ start: it.hlStart, end: it.hlEnd })),
-                displayWidthOf,
-            );
+            // Calculate display spans ONCE here so onCursorMove can hit-test
+            // from the cache without re-scanning.
+            if (ref.displaySpanFromCodeUnits) {
+                const mapped = builtItems.flatMap((item) => {
+                    const span = composerSpan(ref, { start: item.hlStart, end: item.hlEnd });
+                    const sameEdit = item.cuStart === item.hlStart && item.cuEnd === item.hlEnd;
+                    // The plugin cannot apply an item with an edge in a host grapheme, so do not show it.
+                    if (!span || (!sameEdit && !composerSpan(ref, { start: item.cuStart, end: item.cuEnd }))) return [];
+                    return [{ item, span }];
+                });
+                state.items = mapped.map(({ item }) => item);
+                state.displaySpans = mapped.map(({ span }) => span);
+            } else {
+                state.items = builtItems;
+                state.displaySpans = displaySpansForItems(
+                    text,
+                    builtItems.map((it) => ({ start: it.hlStart, end: it.hlEnd })),
+                    displayWidthOf,
+                );
+            }
             logDebug("check complete", {
                 suggestionCount: res.suggestions?.length ?? 0,
                 itemCount: builtItems.length,
@@ -743,16 +761,18 @@ export function startOrchestrator(
             clearTimeout(state.completionTimer);
             state.completionTimer = null;
         }
+        const textEnd = settings.completionEnabled && lineLooksUnfinished(text)
+            ? composerSpan(ref, { start: text.length, end: text.length })?.end
+            : undefined;
         if (
-            settings.completionEnabled &&
-            lineLooksUnfinished(text) &&
-            (ref.cursorOffset ?? text.length) === text.length &&
+            textEnd !== undefined &&
+            (ref.cursorOffset ?? textEnd) === textEnd &&
             detailsState.pinnedIndex() === null &&
             state.rephrase === null
         ) {
             const capturedRef = ref;
             const capturedText = text;
-            const capturedOffset = ref.cursorOffset ?? text.length;
+            const capturedOffset = textEnd;
             state.completionTimer = setTimeout(() => {
                 state.completionTimer = null;
                 void requestCompletion(capturedRef, capturedText, capturedOffset);
@@ -783,12 +803,8 @@ export function startOrchestrator(
             const live = api.prompt?.ref();
             if (live !== ref) break;
             if (!isSpanStillValid(live.text, item)) continue;
-            const ds = displaySpanFromCodeUnits(
-                live.text,
-                { start: item.cuStart, end: item.cuEnd },
-                displayWidthOf,
-            );
-            if (live.replaceRange(ds.start, ds.end, replacement, item.original) === false) continue;
+            const ds = composerSpan(live, { start: item.cuStart, end: item.cuEnd });
+            if (!ds || live.replaceRange(ds.start, ds.end, replacement, item.original) === false) continue;
             if (typeof item.id === "number") {
                 const ev: SignalEvent = {
                     id: item.id,
@@ -981,7 +997,8 @@ export function startOrchestrator(
             if (ctrl) ctrl.setView(null);
             return;
         }
-        if (ref.text !== state.rephrase.original) {
+        const range = composerSpan(ref, { start: 0, end: ref.text.length });
+        if (ref.text !== state.rephrase.original || !range) {
             api.ui.toast({ message: "Prompt changed; rephrase discarded", variant: "info" });
             state.rephrase = null;
             if (ctrl) ctrl.setView(null);
@@ -992,8 +1009,7 @@ export function startOrchestrator(
             state.rephrase.altIndex === 0
                 ? (state.rephrase.rephrased ?? "")
                 : (state.rephrase.alternatives[state.rephrase.altIndex - 1] ?? "");
-        const end = displayWidthOf(ref.text);
-        ref.replaceRange(0, end, rephrased);
+        ref.replaceRange(range.start, range.end, rephrased);
         state.rephrase = null;
         if (ctrl) ctrl.setView(null);
         stopSpinner();
@@ -1049,6 +1065,11 @@ export function startOrchestrator(
             const liveRef = api.prompt?.ref();
             if (liveRef !== ref) {
                 logDebug("completion dropped (ref swap)", {});
+                return;
+            }
+            // The offset is correct only for the text of the request.
+            if (ref.text !== text) {
+                logDebug("completion dropped (text changed)", {});
                 return;
             }
             // Don't show if suppressed by now (pin appeared, rephrase started).
@@ -1406,12 +1427,8 @@ export function startOrchestrator(
                 scheduleCheck(ref);
                 return;
             }
-            const displaySpan = displaySpanFromCodeUnits(
-                ref.text,
-                { start: item.cuStart, end: item.cuEnd },
-                displayWidthOf,
-            );
-            if (ref.replaceRange(displaySpan.start, displaySpan.end, replacement, item.original) === false) return;
+            const displaySpan = composerSpan(ref, { start: item.cuStart, end: item.cuEnd });
+            if (!displaySpan || ref.replaceRange(displaySpan.start, displaySpan.end, replacement, item.original) === false) return;
             if (typeof item.id === "number") {
                 const ev: SignalEvent = {
                     id: item.id,
@@ -1770,23 +1787,13 @@ export function startOrchestrator(
             // any ghost here, the single chokepoint for every pin path (auto-pin
             // on cursor-rest, ctrl+g/ctrl+shift+g review-jump, ctrl+n/ctrl+p cycle).
             clearCompletionGhost();
-            // Compute the display-start offset for the overlay anchor.
-            // We need the live ref text to convert code-unit span to
-            // display-width offset. If the ref is gone, fall back to 0
-            // (the overlay will still render, just at column 0).
-            const liveRef = api.prompt?.ref();
-            const displaySpan = liveRef
-                ? displaySpanFromCodeUnits(
-                      liveRef.text,
-                      { start: item.hlStart, end: item.hlEnd },
-                      displayWidthOf,
-                  )
-                : { start: 0, end: 0 };
+            // The cached span is the anchor of the overlay. It agrees with the underline.
+            const displayStart = state.displaySpans[index]?.start ?? 0;
             logDebug("panel content transition", {
                 index,
                 total: state.items.length,
                 category: item.category,
-                displayStart: displaySpan.start,
+                displayStart,
             });
             controller.setView({
                 kind: "suggestion",
@@ -1805,7 +1812,7 @@ export function startOrchestrator(
                 index,
                 total: state.items.length,
                 fixCount: state.items.filter((item) => !isAdvisory(item)).length,
-                displayStart: displaySpan.start,
+                displayStart,
                 cycleNextKey: settings.cycleNextHotkey,
                 cyclePrevKey: settings.cyclePrevHotkey,
                 applyKey: settings.applyPinnedHotkey,

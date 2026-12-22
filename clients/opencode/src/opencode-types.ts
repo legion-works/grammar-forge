@@ -64,6 +64,11 @@ export interface PromptRef {
      * been laid out yet. Optional: unpatched builds lack it.
      */
     offsetToScreen?(offset: number): { x: number; y: number } | null;
+    /**
+     * Changes a UTF-16 span of `text` to the display offsets of the editor. The result is undefined if an edge is
+     * in a host grapheme. Optional: some hosts do not have this conversion.
+     */
+    readonly displaySpanFromCodeUnits?: (span: { start: number; end: number }) => { start: number; end: number } | undefined;
     getTextRange(startOffset: number, endOffset: number): string;
     replaceRange(startOffset: number, endOffset: number, replacement: string, expected?: string): void | boolean;
     readonly extmarks: PromptExtmarks;
