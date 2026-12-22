@@ -5,6 +5,11 @@ import { createComposerAdapter } from "./composer-adapter";
 // OpenTUI loads that library through node:ffi, which Node 22 and Node 24 do not have.
 const hasNativeEditor = process.getBuiltinModule("node:ffi") !== undefined;
 
+// A skip in CI hides that these tests do not run.
+if (!hasNativeEditor && process.env.CI) {
+    throw new Error("The native editor tests need node:ffi. Use Node 26 with --experimental-ffi.");
+}
+
 export const describeNative = describe.skipIf(!hasNativeEditor);
 
 export async function mountNativeComposer() {

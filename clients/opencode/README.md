@@ -74,4 +74,6 @@ If a hotkey uses an OpenCode default key, GrammarForge uses its own default key.
 
 Run `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` from `clients/opencode`.
 
+Use Node 26 for `pnpm test`. `node:ffi` is necessary for the native editor tests. Without `node:ffi`, `pnpm test` skips these tests. If `CI` is set, it gives an error.
+
 Set `GF_TUI_DEBUG=1` before you start OpenCode to enable the debug log. Set `GF_TUI_DEBUG_PATH` to change the log path. The default path is `/tmp/grammarforge-tui-debug.log`. The plugin writes the debug log asynchronously so disk writes do not stop the TUI.

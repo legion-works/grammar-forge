@@ -285,8 +285,17 @@ jobs:
       - name: Vencord typecheck runner test
         run: bash clients/vencord/scripts/typecheck-in-vencord.test.sh
 
+      # The native editor tests of the OpenCode client load OpenTUI through
+      # node:ffi, which Node 22 does not have.
+      - name: Set up Node 26 for the OpenCode client
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+
       - name: OpenCode client
         working-directory: clients/opencode
+        env:
+          NODE_OPTIONS: --experimental-ffi
         run: |
           pnpm install --frozen-lockfile
           pnpm --dir ../browser install --frozen-lockfile
