@@ -25,7 +25,7 @@ describe("OC2 composer adapter", () => {
         "getClipboardText", "plainText", "cursorOffset", "read-only cursorOffset", "getTextRange", "setSelection", "clearSelection",
         "insertText", "deleteSelection", "focus", "extmarks", "extmarks.getTypeId", "extmarks.registerType",
         "extmarks.create", "extmarks.delete", "extmarks.getAllForTypeId", "editBuffer", "editBuffer.on",
-        "editBuffer.off", "editBuffer.cellOffsetToStringIndex", "syntaxStyle.registerStyle", "isDestroyed",
+        "editBuffer.off", "editBuffer.cellOffsetToStringIndex", "editBuffer.stringIndexToCellOffset", "syntaxStyle.registerStyle", "isDestroyed",
     ])("refuses an editor with an invalid %s before registering marks or listening", async (member) => {
         vi.spyOn(console, "error").mockImplementation(() => undefined);
         try {
@@ -36,7 +36,8 @@ describe("OC2 composer adapter", () => {
                 const [owner, key] = member.split(".");
                 if (member === "read-only cursorOffset") Object.defineProperty(editor, "cursorOffset", { writable: false });
                 else Reflect.set(key ? Reflect.get(editor, owner!) : editor, key ?? owner!,
-                    member === "editBuffer.cellOffsetToStringIndex" || member === "isDestroyed" ? "invalid" : undefined);
+                    member === "editBuffer.cellOffsetToStringIndex" || member === "editBuffer.stringIndexToCellOffset" ||
+                    member === "isDestroyed" ? "invalid" : undefined);
                 const renderer = new FakeRenderer(initiallyFocused ? editor : null);
                 const failure = vi.fn();
                 const adapter = adapterModule.createComposerAdapter(renderer, failure);
@@ -222,6 +223,27 @@ describe("OC2 composer adapter", () => {
         expect(editor.setSelection).toHaveBeenCalledTimes(2);
         expect(editor.plainText).toBe("He goes");
         adapter.dispose();
+    });
+
+    it("changes only the different part, or the full range if the host rounds an offset", () => {
+        const partial = fakeEditor();
+        Object.assign(partial.editBuffer, { stringIndexToCellOffset: (index: number) => index });
+        const adapter = mount(new FakeRenderer(partial));
+        expect(adapter.prompt.ref()!.replaceRange(3, 5, "goes", "go")).toBe(true);
+        expect(partial.plainText).toBe("He goes");
+        expect(partial.setSelection).not.toHaveBeenCalled();
+        expect(adapter.prompt.ref()!.replaceRange(3, 7, "go", "goes")).toBe(true);
+        expect(partial.plainText).toBe("He go");
+        expect(partial.setSelection).toHaveBeenCalledExactlyOnceWith(5, 7);
+        adapter.dispose();
+
+        const rounded = fakeEditor();
+        Object.assign(rounded.editBuffer, { stringIndexToCellOffset: () => 4 });
+        const second = mount(new FakeRenderer(rounded));
+        expect(second.prompt.ref()!.replaceRange(3, 5, "goes", "go")).toBe(true);
+        expect(rounded.plainText).toBe("He goes");
+        expect(rounded.setSelection).toHaveBeenCalledExactlyOnceWith(3, 5);
+        second.dispose();
     });
 
     it("refuses edits on stale text, chip overlap, and a former composer", async () => {

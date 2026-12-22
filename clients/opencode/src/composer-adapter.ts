@@ -14,6 +14,7 @@ interface Editor {
         on(event: string, listener: Listener): void;
         off(event: string, listener: Listener): void;
         cellOffsetToStringIndex?(offset: number): number;
+        stringIndexToCellOffset?(index: number): number;
     };
     readonly extmarks: Omit<PromptExtmarks, "getAllForTypeId"> & {
         getTypeId(name: string): number | null;
@@ -52,6 +53,7 @@ interface Decoration {
 
 const issueType = "grammarforge-issue";
 const promptPartType = "prompt-part";
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function composerCandidate(value: unknown): value is Editor {
     return typeof value === "object" && value !== null;
@@ -80,9 +82,28 @@ function missingEditorMember(editor: Editor): string | undefined {
     if (typeof editor.extmarks.getAllForTypeId !== "function") return "extmarks.getAllForTypeId";
     if (editor.editBuffer.cellOffsetToStringIndex !== undefined &&
         typeof editor.editBuffer.cellOffsetToStringIndex !== "function") return "editBuffer.cellOffsetToStringIndex";
+    if (editor.editBuffer.stringIndexToCellOffset !== undefined &&
+        typeof editor.editBuffer.stringIndexToCellOffset !== "function") return "editBuffer.stringIndexToCellOffset";
     if (editor.syntaxStyle != null && typeof editor.syntaxStyle.registerStyle !== "function") return "syntaxStyle.registerStyle";
     if (editor.isDestroyed !== undefined && typeof editor.isDestroyed !== "boolean") return "isDestroyed";
     return undefined;
+}
+
+/** Finds the one insertion or deletion that changes `text` to `replacement`. A substitution gives `undefined`. */
+function singleEdit(text: string, replacement: string) {
+    const before = Array.from(graphemes.segment(text), (part) => part.segment);
+    const after = Array.from(graphemes.segment(replacement), (part) => part.segment);
+    const shorter = Math.min(before.length, after.length);
+    let prefix = 0;
+    while (prefix < shorter && before[prefix] === after[prefix]) prefix++;
+    let suffix = 0;
+    while (suffix < shorter - prefix && before.at(-1 - suffix) === after.at(-1 - suffix)) suffix++;
+    if (prefix + suffix !== shorter || before.length === after.length) return undefined;
+    return {
+        prefix: before.slice(0, prefix).join(""),
+        removed: before.slice(prefix, before.length - suffix).join(""),
+        inserted: after.slice(prefix, after.length - suffix).join(""),
+    };
 }
 
 function readPrompt(editor: Editor, partTypeId: number): PromptInfo {
@@ -236,6 +257,32 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
                 Array.isArray(selection.touchedRenderables) && selection.touchedRenderables.includes(editor)) cursor();
         };
 
+        // The host records the deletion and the insertion of one replacement as two undo steps.
+        // An edit that only adds text or only deletes text is one step.
+        const editInOneStep = (start: number, end: number, replacement: string, expected: string, before: string): boolean => {
+            const edit = singleEdit(expected, replacement);
+            const cellOffset = (index: number) => editor.editBuffer.stringIndexToCellOffset?.(index);
+            const from = edit && cellOffset(before.length + edit.prefix.length);
+            const to = edit && cellOffset(before.length + edit.prefix.length + edit.removed.length);
+            // The host rounds an index in one of its own graphemes down. Do not edit at a rounded offset.
+            if (!edit || from === undefined || to === undefined || from < start || to < from || to > end ||
+                editor.getTextRange(start, from) !== edit.prefix ||
+                editor.getTextRange(from, to) !== edit.removed) return false;
+            if (edit.removed) {
+                editor.setSelection(from, to);
+                editor.deleteSelection();
+            } else {
+                editor.cursorOffset = from;
+                // The host can move the cursor away from a mark.
+                if (editor.cursorOffset !== from) return false;
+                editor.insertText(edit.inserted);
+            }
+            // Put the cursor after the full replacement, as a full replacement does. Start from the position that the
+            // host gave: the new text can join with the next character. A failure here must not report a finished edit as failed.
+            if (end > to) release("move composer cursor", () => { editor.cursorOffset += end - to; });
+            return true;
+        };
+
         const ref: PromptRef = {
             get text() { return guarded("read composer text", "", () => alive() ? editor.plainText : ""); },
             get current() {
@@ -258,15 +305,17 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
                 // Moving the cursor does not clear an active host selection.
                 editor.clearSelection();
                 logDebug("OC2 cleared host selection", { start, end });
-                if (start === end) editor.cursorOffset = start;
-                else editor.setSelection(start, end);
-                if (replacement) editor.insertText(replacement);
-                else if (start !== end) editor.deleteSelection();
-                logDebug("OC2 range edit", {
+                if (start === end || !replacement || !editInOneStep(start, end, replacement, expected, before)) {
+                    if (start === end) editor.cursorOffset = start;
+                    else editor.setSelection(start, end);
+                    if (replacement) editor.insertText(replacement);
+                    else if (start !== end) editor.deleteSelection();
+                }
+                release("log composer edit", () => logDebug("OC2 range edit", {
                     before: beforeMarks.map(({ id, start, end, styleId }) => ({ id, start, end, styleId })),
                     after: editor.extmarks.getAllForTypeId(partTypeId)
                         .map(({ id, start, end, styleId }) => ({ id, start, end, styleId })),
-                });
+                }));
                 return true;
             }),
             setCursorOffset: (offset) => guarded("move composer cursor", undefined, () => {

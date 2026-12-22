@@ -55,6 +55,7 @@ If a hotkey uses an OpenCode default key, GrammarForge uses its own default key.
 - Move the cursor to an underline to open the `suggestion card`. It opens at the bottom of the home screen or above the session composer.
 - The `suggestion card` shows the initial text and the rule message if available. It lists advisory candidates and puts brackets around the selected candidate.
 - Use `Alt+.` to apply a correction or `Alt+X` to ignore a suggestion. Use `Alt+J` and `Alt+K` to move between issues.
+- Use the OpenCode `undo` key (default `Ctrl+-`) one time to remove a correction that only adds or only deletes text (`go` → `goes`). Use it two times if the correction replaces characters (`was` → `were`, `i` → `I`), because [OpenTUI records two steps](https://github.com/anomalyco/opentui/issues/2330).
 - For an advisory, select a candidate with `Alt+N` or `Alt+P` before you use `Alt+.`. If you use `Alt+.` first, the plugin shows `Pick a candidate first: Alt+N / Alt+P`.
 - If an advisory has no candidate, `Alt+.` shows `No replacement candidates` and does not change the text.
 - Move the cursor away from the suggestion to close the `suggestion card`. `Return`, `Escape`, and `x` keep their OpenCode functions.
