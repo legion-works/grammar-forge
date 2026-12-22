@@ -135,10 +135,9 @@ func TestSuppressedSingleFlightRefresh(t *testing.T) {
 // vocabulary preferences even when SQLite is briefly unavailable after
 // the initial load. The store is configured to succeed exactly once
 // (succeedFirst) so the test exercises the failure path against a
-// populated cache, not a cold one. A tiny TTL (50ms) is used so the
-// post-warm Suppressed call naturally hits expiry within the polling
-// window; no manual sleep is needed because the require.Eventually
-// poll cadence (~5ms) intersects the TTL within ~10 iterations.
+// populated cache, not a cold one. The test makes the snapshot old
+// itself: with a short TTL, a slow machine can start the second refresh
+// before the first check of the call count.
 func TestSuppressedStoreErrorKeepsPopulatedLastGood(t *testing.T) {
 	st := &fakeSuppressionStore{
 		fakeStore: &fakeStore{},
@@ -148,7 +147,7 @@ func TestSuppressedStoreErrorKeepsPopulatedLastGood(t *testing.T) {
 		err:          errors.New("db locked"),
 		succeedFirst: true,
 	}
-	rs := NewRejectSuppressor(st, 50*time.Millisecond)
+	rs := NewRejectSuppressor(st, time.Hour)
 
 	// Step 1: first refresh succeeds — pair is in the cache.
 	require.Eventually(t, func() bool {
@@ -158,10 +157,11 @@ func TestSuppressedStoreErrorKeepsPopulatedLastGood(t *testing.T) {
 	require.Equal(t, int64(1), st.calls.Load(),
 		"exactly one store call so far")
 
-	// Step 2: keep calling Suppressed until the 50ms TTL expires and a
-	// second (failing) refresh runs. The Eventually poll cadence
-	// (~5ms) intersects the TTL within ~10 iterations, so this is
-	// effectively a deterministic wait with no manual sleep.
+	// Step 2: the snapshot expires, and the next call starts a second
+	// (failing) refresh.
+	rs.mu.Lock()
+	rs.builtAt = rs.builtAt.Add(-2 * time.Hour)
+	rs.mu.Unlock()
 	require.Eventually(t, func() bool {
 		_ = rs.Suppressed(context.Background(), "setup", "set up")
 		return st.calls.Load() >= 2

@@ -104,9 +104,9 @@ func TestCalibratorSingleFlightRefresh(t *testing.T) {
 
 // A populated last-good snapshot must survive a LATER refresh error: the
 // cache holds the calibrated values the first successful refresh loaded,
-// and a failed refresh must not wipe them. A tiny TTL (50ms) is used so
-// the post-warm Calibrated call naturally hits expiry within the polling
-// window.
+// and a failed refresh must not wipe them. The test makes the snapshot old
+// itself: with a short TTL, a slow machine can start the second refresh
+// before the first check of the call count.
 func TestCalibratorStoreErrorKeepsLastGood(t *testing.T) {
 	st := &fakeRateStore{
 		fakeStore:    &fakeStore{},
@@ -114,7 +114,7 @@ func TestCalibratorStoreErrorKeepsLastGood(t *testing.T) {
 		err:          errors.New("db locked"),
 		succeedFirst: true,
 	}
-	c := NewConfidenceCalibrator(st, 50*time.Millisecond, 10, slog.Default())
+	c := NewConfidenceCalibrator(st, time.Hour, 10, slog.Default())
 
 	want := (18.0 + 1) / (18.0 + 2 + 2)
 
@@ -125,8 +125,11 @@ func TestCalibratorStoreErrorKeepsLastGood(t *testing.T) {
 	}, time.Second, 5*time.Millisecond, "first refresh must populate the cache")
 	require.Equal(t, int64(1), st.calls.Load(), "exactly one store call so far")
 
-	// Step 2: keep calling Calibrated until the 50ms TTL expires and a
-	// second (failing) refresh runs.
+	// Step 2: the snapshot expires, and the next call starts a second
+	// (failing) refresh.
+	c.mu.Lock()
+	c.builtAt = c.builtAt.Add(-2 * time.Hour)
+	c.mu.Unlock()
 	require.Eventually(t, func() bool {
 		c.Calibrated(ModelHarper, CategorySpelling, 0.95)
 		return st.calls.Load() >= 2
