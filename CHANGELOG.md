@@ -16,6 +16,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.16.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.15.0...grammar-forge-v0.16.0) (2026-12-22)
+
+
+### Features
+
+* **bridge:** add a minimum confidence for GECToR suggestions ([d45ccd6](https://github.com/legion-works/grammar-forge/commit/d45ccd60a0eecd4177fb96619ec64da5863bacb3))
+* **bridge:** hide GECToR edits on an unfinished word ([f1d66e5](https://github.com/legion-works/grammar-forge/commit/f1d66e55032cd40dacf1fd16c24176e3dc0cc02e))
+* **opencode:** support OpenCode 2.6.4 to 2.6.7 ([fbf5801](https://github.com/legion-works/grammar-forge/commit/fbf58016ed1eb32a7d9fc8597399ae3486c02253))
+
 ## [0.15.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.14.0...grammar-forge-v0.15.0) (2026-12-22)
 
 
