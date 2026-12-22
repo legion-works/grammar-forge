@@ -233,6 +233,7 @@ type Config struct {
 	FastPathPairedCapitalization              bool
 	FastPathPairedCapitalizationMinConfidence float64
 	FastPathSpellingFilter                    bool
+	GECToRMinConfidence                       float64
 	FastPathSkipUnfinishedWord                bool
 	FastPathSkipNonProseSpelling              bool
 
@@ -515,6 +516,7 @@ func Load(getenv Getenv) Config {
 		FastPathPairedCapitalization:              getBool("GF_FASTPATH_PAIRED_CAPITALIZATION", false),
 		FastPathPairedCapitalizationMinConfidence: validatePairedCapitalizationConfidence(getFloat("GF_FASTPATH_PAIRED_CAPITALIZATION_MIN_CONFIDENCE", pairedCapitalizationDefaultConfidence)),
 		FastPathSpellingFilter:                    getBool("GF_FASTPATH_SPELL_RANKING", false),
+		GECToRMinConfidence:                       validateGECToRMinConfidence(getFloat("GF_GECTOR_MIN_CONFIDENCE", 0)),
 		FastPathSkipUnfinishedWord:                getBool("GF_FASTPATH_SKIP_UNFINISHED_WORD", false),
 		FastPathSkipNonProseSpelling:              getBool("GF_FASTPATH_SKIP_NON_PROSE_SPELLING", false),
 		FastHintsEnabled:                          getBool("GF_FAST_HINTS", false),
@@ -563,6 +565,14 @@ func validatePairedCapitalizationConfidence(confidence float64) float64 {
 	}
 	slog.Warn("GF_FASTPATH_PAIRED_CAPITALIZATION_MIN_CONFIDENCE must be between 0 and 1; using default", "requested", confidence, "default", pairedCapitalizationDefaultConfidence)
 	return pairedCapitalizationDefaultConfidence
+}
+
+func validateGECToRMinConfidence(confidence float64) float64 {
+	if confidence >= 0 && confidence <= 1 {
+		return confidence
+	}
+	slog.Warn("GF_GECTOR_MIN_CONFIDENCE must be between 0 and 1; using default", "requested", confidence, "default", 0)
+	return 0
 }
 
 // validateNBestWire validates GF_LLM_NBEST_WIRE against the two known

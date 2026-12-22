@@ -219,6 +219,7 @@ func main() {
 	svc.SetFastPathTerseChatFilter(cfg.FastPathTerseChatFilter)
 	svc.SetFastPathPairedCapitalization(cfg.FastPathPairedCapitalization, cfg.FastPathPairedCapitalizationMinConfidence)
 	svc.SetFastPathSpellingFilter(cfg.FastPathSpellingFilter)
+	svc.SetGECToRMinConfidence(cfg.GECToRMinConfidence)
 	svc.SetFastPathSkipUnfinishedWord(cfg.FastPathSkipUnfinishedWord)
 	svc.SetFastPathSkipNonProseSpelling(cfg.FastPathSkipNonProseSpelling)
 	// Merge-not-replace escalation composition (experimental spike; default

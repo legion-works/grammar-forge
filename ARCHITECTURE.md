@@ -249,6 +249,24 @@ In the fast-path test, CoNLL-14 F0.5 increased from 59.64 to 59.80. BEA dev F0.5
 
 With the flag off, suggestions touched 432 gold spelling spans in the two corpora. With the flag on, 14 of those spans had no suggestion. For 7 of the 14, the Harper candidate list included the correct word with the flag off.
 
+`GF_GECTOR_MIN_CONFIDENCE` is off by default (`0`). The bridge hides each GECToR suggestion with a confidence below this value. An edit with a confidence equal to the value stays. The confidence is the model score of the first subword of the word.
+
+The filter runs directly after each engine, before the capitalization repair and the merge. Thus a hidden GECToR edit cannot remove a Harper edit on the same span. The bridge does not keep a hidden capitalization for a pair. The response and the streaming preview use the same filter.
+
+The fast-path test used `GF_FASTPATH_CHAT_FILTERS` and `GF_FASTPATH_PAIRED_CAPITALIZATION`. It gave these results:
+
+| Metric | `0` | `0.7` |
+|---|---:|---:|
+| CoNLL-14 F0.5 | 59.72 | 60.77 |
+| CoNLL-14 recall | 49.68 | 41.81 |
+| BEA-2019 dev F0.5 | 46.76 | 47.85 |
+| BEA-2019 dev recall | 42.44 | 34.47 |
+| Clean British English inputs with suggestions | 13/155 | 7/155 |
+| Casual inputs with suggestions | 1/12 | 0/12 |
+| Synthetic typos corrected | 142/155 | 142/155 |
+
+A value of `0.8` or more decreased F0.5 on the two corpora. The test did not use LLM escalation. With escalation on, a hidden edit can change the escalation decision. `GF_FASTPATH_SPELL_RANKING` ignores hidden edits when it looks for a conflicting GECToR candidate.
+
 **Advisory suggestions (`POST /correct`, `POST /correct/stream`):**
 
 - Without advisory mode, the bridge skips Harper lints that have no candidate. With `advisory: true`, it keeps these lints and some ambiguous Harper spelling suggestions. Advisory mode does not use `GF_FASTPATH_SPELL_RANKING` to select them.

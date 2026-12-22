@@ -120,6 +120,27 @@ func TestFastPathTerseChatFilterOptIn(t *testing.T) {
 	}
 }
 
+func TestGECToRMinConfidence(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		value string
+		want  float64
+	}{
+		{"", 0},
+		{"0.7", .7},
+		{"1", 1},
+		{"-0.1", 0},
+		{"70", 0},
+		{"NaN", 0},
+		{"high", 0},
+	} {
+		cfg := Load(func(key string) (string, bool) {
+			return tc.value, key == "GF_GECTOR_MIN_CONFIDENCE" && tc.value != ""
+		})
+		require.Equal(t, tc.want, cfg.GECToRMinConfidence, tc.value)
+	}
+}
+
 func TestFastPathSpellingFilterOptIn(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

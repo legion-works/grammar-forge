@@ -146,6 +146,7 @@ grammar-forge/
 - `bridge/internal/correction/article.go`: Deterministic a/an article fix (`GF_ARTICLE_FIX`).
 - `bridge/internal/correction/irregular_plural.go`: Harper irregular-plural possessive misfire repair (`GF_IRREGULAR_PLURAL_FIX`).
 - `bridge/internal/correction/capitalization.go`: Removes incorrect mid-sentence capitalizations (`GF_CAPITALIZATION_FIX`).
+- `bridge/internal/correction/gector_confidence_filter.go`: Hides GECToR suggestions below `GF_GECTOR_MIN_CONFIDENCE` before the merge.
 - `bridge/internal/correction/chat_filters.go`: Removes selected chat and code edits before overlap resolution (`GF_FASTPATH_CHAT_FILTERS`).
 - `bridge/internal/correction/paired_capitalization.go`: Pairs an eligible GECToR capitalization with a punctuation edit in the response (`GF_FASTPATH_PAIRED_CAPITALIZATION`).
 - `bridge/internal/correction/fast_path_spelling_filter.go`: Tests Harper spelling suggestions for ambiguity. `GF_FASTPATH_SPELL_RANKING` can remove them from the fast path.
