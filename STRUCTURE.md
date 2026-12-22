@@ -149,7 +149,7 @@ grammar-forge/
 - `bridge/internal/correction/chat_filters.go`: Removes selected chat and code edits before overlap resolution (`GF_FASTPATH_CHAT_FILTERS`).
 - `bridge/internal/correction/paired_capitalization.go`: Pairs an eligible GECToR capitalization with a punctuation edit in the response (`GF_FASTPATH_PAIRED_CAPITALIZATION`).
 - `bridge/internal/correction/fast_path_spelling_filter.go`: Tests Harper spelling suggestions for ambiguity. `GF_FASTPATH_SPELL_RANKING` can remove them from the fast path.
-- `bridge/internal/correction/spelling_noise_filter.go`: Hides Harper `SpellCheck` suggestions for unfinished words (`GF_FASTPATH_SKIP_UNFINISHED_WORD`) and for non-prose words (`GF_FASTPATH_SKIP_NON_PROSE_SPELLING`).
+- `bridge/internal/correction/spelling_noise_filter.go`: Hides Harper `SpellCheck` and GECToR suggestions for an unfinished last word (`GF_FASTPATH_SKIP_UNFINISHED_WORD`). Hides `SpellCheck` suggestions for non-prose words (`GF_FASTPATH_SKIP_NON_PROSE_SPELLING`).
 - `bridge/internal/correction/advisory.go`: Keeps advisories out of LLM routing. It adds the advisories that do not conflict with the selected edits.
 - `bridge/internal/correction/dialect_lexicon.go`: Embedded VarCon-derived British lexicon (`dialect_lexicon_british.txt`, 12,888 pairs, lazily parsed via `sync.Once`); constructor is `BritishLexicon() map[string]string`.
 - `bridge/internal/correction/dialect_repair.go`: `NewDialectSpellingRepair(lexicon)` — appendable `OverEditRule` reverting LLM Americanization of British input (`GF_DIALECT_SPELLING_GUARD`, British-only).

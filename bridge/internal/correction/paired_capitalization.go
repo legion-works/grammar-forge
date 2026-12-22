@@ -15,17 +15,26 @@ type correctionCandidates struct {
 	capitalizations              []Suggestion
 	advisoryCandidates           []Suggestion
 	fastPathSuggestionsBySegment [][]Suggestion
+	// These segments keep the fast path result after an LLM step, and their chat filters are complete.
+	// finalize merges them because only the full text shows which word is the last one.
+	chatFilteredSuggestionsBySegment [][]Suggestion
 }
 
 func (c correctionCandidates) clone() correctionCandidates {
 	c.suggestions = slices.Clone(c.suggestions)
 	c.capitalizations = slices.Clone(c.capitalizations)
 	c.advisoryCandidates = slices.Clone(c.advisoryCandidates)
-	c.fastPathSuggestionsBySegment = slices.Clone(c.fastPathSuggestionsBySegment)
-	for i, segmentSuggestions := range c.fastPathSuggestionsBySegment {
-		c.fastPathSuggestionsBySegment[i] = slices.Clone(segmentSuggestions)
-	}
+	c.fastPathSuggestionsBySegment = cloneSegments(c.fastPathSuggestionsBySegment)
+	c.chatFilteredSuggestionsBySegment = cloneSegments(c.chatFilteredSuggestionsBySegment)
 	return c
+}
+
+func cloneSegments(segments [][]Suggestion) [][]Suggestion {
+	segments = slices.Clone(segments)
+	for i, suggestions := range segments {
+		segments[i] = slices.Clone(suggestions)
+	}
+	return segments
 }
 
 // SetFastPathPairedCapitalization sets the minimum confidence for a paired edit.

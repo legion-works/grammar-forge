@@ -9,12 +9,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// spellingNoiseCorrector flags each occurrence of a word, so that spans follow the sentence that the pipeline sends.
+// spellingNoiseCorrector flags the first occurrence of a word, so that spans follow the sentence that the pipeline sends.
+// An empty word gives an insertion at the end of the sentence.
 type spellingNoiseCorrector struct {
 	word        string
 	rule        string
 	model       Model
 	noCandidate bool
+	confidence  float64 // 0 gives .95
 }
 
 func (c spellingNoiseCorrector) Name() Model { return c.model }
@@ -24,6 +26,9 @@ func (c spellingNoiseCorrector) Correct(_ context.Context, request Request) ([]S
 	if start < 0 {
 		return nil, nil
 	}
+	if c.word == "" {
+		start = len(request.Text)
+	}
 	suggestion := Suggestion{
 		Span: Span{Start: start, End: start + len(c.word)}, NoCandidate: c.noCandidate,
 		Model: c.model, RuleID: c.rule, Category: CategorySpelling, Confidence: .95,
@@ -31,12 +36,15 @@ func (c spellingNoiseCorrector) Correct(_ context.Context, request Request) ([]S
 	if !c.noCandidate {
 		suggestion.Replacement = "fixed"
 	}
+	if c.confidence != 0 {
+		suggestion.Confidence = c.confidence
+	}
 	return []Suggestion{suggestion}, nil
 }
 
 func (spellingNoiseCorrector) HasLongerWord(prefix string) bool {
 	word := strings.ToLower(prefix)
-	for _, known := range []string{"tomorrow", "élan", "florpish"} {
+	for _, known := range []string{"tomorrow", "élan", "florpish", "wouldn't", "wouldn’t", "off", "it's"} {
 		if len(word) < len(known) && strings.HasPrefix(known, word) {
 			return true
 		}
@@ -94,6 +102,61 @@ func TestFastPathSkipUnfinishedWord(t *testing.T) {
 					want = 0
 				}
 				requireStagedSuggestions(t, svc, Request{Text: tc.text}, want)
+			}
+		})
+	}
+}
+
+func TestFastPathSkipUnfinishedWordHidesGECToREdits(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, text, original, rule string
+		drop                       bool
+	}{
+		{"last word", "see you tomorr", "tomorr", "GECTOR_REPLACE", true},
+		{"two words", "see you tomorr", "you tomorr", "GECTOR_APPEND", true},
+		{"middle of the word", "see you tomorr", "morr", "GECTOR_TRANSFORM_CASE_CAPITAL", true},
+		{"deletion", "see you tomorr", " tomorr", "GECTOR_DELETE", true},
+		{"insertion at the end", "see you tomorr", "", "GECTOR_APPEND", true},
+		{"upper case", "SEE YOU TOMORR", "TOMORR", "GECTOR_REPLACE", true},
+		{"apostrophe", "I wouldn'", "wouldn'", "GECTOR_REPLACE", true},
+		{"apostrophe before the span", "I wouldn'", "'", "GECTOR_DELETE", true},
+		{"typographic apostrophe", "I wouldn’", "I wouldn’", "GECTOR_REPLACE", true},
+		{"apostrophe after a plural possessive", "The boys' dog wouldn'", "wouldn'", "GECTOR_REPLACE", true},
+		{"apostrophe after a closed quotation", "I said 'no' but I wouldn'", "wouldn'", "GECTOR_REPLACE", true},
+		{"typographic quotation mark before the word", "say ‘tomorr", "tomorr", "GECTOR_REPLACE", true},
+		{"quotation mark before the word", "say 'tomorr", "tomorr", "GECTOR_REPLACE", true},
+		{"multi-byte word", "Café — with él", "él", "GECTOR_REPLACE", true},
+
+		{"earlier word", "see you tomorr", "see", "GECTOR_REPLACE", false},
+		{"space before the last word", "see you tomorr", "you ", "GECTOR_REPLACE", false},
+		{"complete word only", "see you tomorrow", "tomorrow", "GECTOR_REPLACE", false},
+		{"typo that is not a prefix", "see you tomorow", "tomorow", "GECTOR_REPLACE", false},
+		{"space after", "see you tomorr ", "tomorr", "GECTOR_REPLACE", false},
+		{"space after in the span", "see you tomorr ", "tomorr ", "GECTOR_REPLACE", false},
+		{"full stop after", "see you tomorr.", "tomorr", "GECTOR_REPLACE", false},
+		{"full stop after in the span", "see you tomorr.", "tomorr.", "GECTOR_REPLACE", false},
+		{"closed quotation marks", "I wrote 'wouldn'", "wouldn'", "GECTOR_REPLACE", false},
+		{"closed quotation marks in the span", "I wrote 'wouldn'", "'wouldn'", "GECTOR_REPLACE", false},
+		{"closed typographic quotation marks", "I wrote ‘wouldn’", "wouldn’", "GECTOR_REPLACE", false},
+		{"closed quotation of two words", "I wrote 'she wouldn'", "wouldn'", "GECTOR_REPLACE", false},
+		{"closed quotation of three words", "He said 'I think it'", "it'", "GECTOR_REPLACE", false},
+		{"closed quotation in parentheses", "(‘she wouldn’", "wouldn’", "GECTOR_REPLACE", false},
+		{"insertion after a space", "see you tomorr ", "", "GECTOR_APPEND", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			for _, enabled := range []bool{false, true} {
+				for _, advisory := range []bool{false, true} {
+					corrector := spellingNoiseCorrector{word: tc.original, rule: tc.rule, model: ModelGECToR}
+					svc := NewService(fakePB{}, []Corrector{corrector}, nil, &fakeStore{}, "m", fastPolicy())
+					svc.SetFastPathSkipUnfinishedWord(enabled)
+					want := 1
+					if enabled && tc.drop {
+						want = 0
+					}
+					requireStagedSuggestions(t, svc, Request{Text: tc.text, Advisory: advisory}, want)
+				}
 			}
 		})
 	}
@@ -206,15 +269,25 @@ func TestSpellingNoiseFiltersApplyToAdvisories(t *testing.T) {
 
 func TestSpellingNoiseFiltersKeepOtherRules(t *testing.T) {
 	t.Parallel()
-	for _, corrector := range []spellingNoiseCorrector{
-		{word: "tomorr", rule: "OtherRule", model: ModelHarper},
-		{word: "tomorr", rule: "GECTOR_REPLACE", model: ModelGECToR},
+	for _, tc := range []struct {
+		corrector spellingNoiseCorrector
+		texts     []string
+	}{
+		{
+			spellingNoiseCorrector{word: "tomorr", rule: "OtherRule", model: ModelHarper},
+			[]string{"see you tomorr", "see you /tomorr"},
+		},
+		{
+			spellingNoiseCorrector{word: "tomorr", rule: "GECTOR_REPLACE", model: ModelGECToR},
+			[]string{"see /tomorr here", "see tomorr_ here"},
+		},
 	} {
-		svc := NewService(fakePB{}, []Corrector{corrector}, nil, &fakeStore{}, "m", fastPolicy())
+		svc := NewService(fakePB{}, []Corrector{tc.corrector}, nil, &fakeStore{}, "m", fastPolicy())
 		svc.SetFastPathSkipUnfinishedWord(true)
 		svc.SetFastPathSkipNonProseSpelling(true)
-		requireStagedSuggestions(t, svc, Request{Text: "see you tomorr"}, 1)
-		requireStagedSuggestions(t, svc, Request{Text: "see you /tomorr"}, 1)
+		for _, text := range tc.texts {
+			requireStagedSuggestions(t, svc, Request{Text: text}, 1)
+		}
 	}
 }
 
@@ -253,10 +326,19 @@ func (c reloadingCorrector) HasLongerWord(string) bool { return c.calls.Add(1)%2
 func TestSpellingNoiseUsesOneDecisionForScoreAndEdits(t *testing.T) {
 	t.Parallel()
 	const text = "see you tomorr"
-	for _, firstCall := range []int64{0, 1} {
+	for _, tc := range []struct {
+		firstCall int64
+		rule      string
+		model     Model
+	}{
+		{0, "SpellCheck", ModelHarper},
+		{1, "SpellCheck", ModelHarper},
+		{0, "GECTOR_REPLACE", ModelGECToR},
+		{1, "GECTOR_REPLACE", ModelGECToR},
+	} {
 		calls := &atomic.Int64{}
-		calls.Store(firstCall)
-		corrector := reloadingCorrector{spellingNoiseCorrector{word: "tomorr", rule: "SpellCheck", model: ModelHarper}, calls}
+		calls.Store(tc.firstCall)
+		corrector := reloadingCorrector{spellingNoiseCorrector{word: "tomorr", rule: tc.rule, model: tc.model}, calls}
 		st := &fakeStore{}
 		svc := NewService(fakePB{}, []Corrector{corrector}, nil, st, "m", fastPolicy())
 		svc.SetFastPathSkipUnfinishedWord(true)
@@ -266,11 +348,183 @@ func TestSpellingNoiseUsesOneDecisionForScoreAndEdits(t *testing.T) {
 		})
 		require.NoError(t, err)
 		for _, result := range append(results, final) {
-			require.Equal(t, score(text, result.Suggestions), result.Score, "first call %d", firstCall)
+			require.Equal(t, score(text, result.Suggestions), result.Score, "%+v", tc)
 		}
 		require.EqualValues(t, len(final.Suggestions), st.count)
 		if len(final.Suggestions) > 0 {
 			require.Equal(t, applyAll(text, final.Suggestions), st.lastEvent.Suggestion)
+		}
+	}
+}
+
+// unfinishedWordFinder supplies the dictionary answer and gives no suggestions.
+type unfinishedWordFinder struct{ word string }
+
+func (unfinishedWordFinder) Name() Model { return "finder" }
+
+func (unfinishedWordFinder) Correct(context.Context, Request) ([]Suggestion, error) { return nil, nil }
+
+func (f unfinishedWordFinder) HasLongerWord(prefix string) bool { return prefix == f.word }
+
+func TestSkipUnfinishedWordKeepsPunctuationWithoutPairedCapital(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, text  string
+		enabled     bool
+		replacement string
+	}{
+		{"off", "We went home, they", false, ". They"},
+		{"unfinished", "We went home, they", true, "."},
+		{"space after", "We went home, they ", true, ". They"},
+		{"more text after", "We went home, they left", true, ". They"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			svc := NewService(fakePB{}, []Corrector{
+				pairedCapitalizationTestCorrector{model: ModelHarper, target: ",", replacement: ".", category: CategoryPunctuation, confidence: .8},
+				pairedCapitalizationTestCorrector{model: ModelGECToR, target: "they", replacement: "They", confidence: .9},
+				unfinishedWordFinder{word: "they"},
+			}, nil, &fakeStore{}, "m", fastPolicy())
+			svc.SetCapitalizationFix(true)
+			svc.SetFastPathPairedCapitalization(true, .85)
+			svc.SetFastPathSkipUnfinishedWord(tc.enabled)
+			result, err := svc.Correct(t.Context(), Request{Text: tc.text})
+			require.NoError(t, err)
+			require.Len(t, result.Suggestions, 1)
+			require.Equal(t, tc.replacement, result.Suggestions[0].Replacement)
+		})
+	}
+}
+
+// overlapCase has a GECToR edit on the unfinished last word that wins the merge against a Harper edit.
+type overlapCase struct {
+	name, sentence string
+	harper, gector spellingNoiseCorrector
+}
+
+func overlapCases() []overlapCase {
+	return []overlapCase{
+		{
+			"last word", "I should of",
+			spellingNoiseCorrector{word: "should of", rule: "ShouldHave", model: ModelHarper},
+			spellingNoiseCorrector{word: "of", rule: "GECTOR_REPLACE", model: ModelGECToR, confidence: .99},
+		},
+		{
+			"two words", "we met the the tomorr",
+			spellingNoiseCorrector{word: "the the", rule: "RepeatedWords", model: ModelHarper},
+			spellingNoiseCorrector{word: "the tomorr", rule: "GECTOR_REPLACE", model: ModelGECToR, confidence: .99},
+		},
+		{
+			"advisory", "we met qwzx tomorr",
+			spellingNoiseCorrector{word: "qwzx", rule: "SpellCheck", model: ModelHarper, noCandidate: true},
+			spellingNoiseCorrector{word: "qwzx tomorr", rule: "GECTOR_REPLACE", model: ModelGECToR, confidence: .99},
+		},
+	}
+}
+
+func requireOneEditFrom(t *testing.T, result Correction, corrector spellingNoiseCorrector, message string) {
+	t.Helper()
+	require.Len(t, result.Suggestions, 1, message)
+	require.Equal(t, corrector.rule, result.Suggestions[0].RuleID, message)
+	span := result.Suggestions[0].Span
+	require.Equal(t, corrector.word, result.Original[span.Start:span.End], message)
+}
+
+func TestHiddenGECToREditDoesNotWinTheMerge(t *testing.T) {
+	t.Parallel()
+	for _, tc := range overlapCases() {
+		for _, filters := range []string{"none", "chat", "terse"} {
+			t.Run(tc.name+"/"+filters, func(t *testing.T) {
+				t.Parallel()
+				svc := NewService(fakePB{}, []Corrector{tc.harper, tc.gector}, nil, &fakeStore{}, "m", fastPolicy())
+				svc.SetSentenceCache(8)
+				svc.SetFastPathChatFilters(filters == "chat")
+				svc.SetFastPathTerseChatFilter(filters == "terse")
+				svc.SetFastPathSkipUnfinishedWord(true)
+				for _, step := range []struct {
+					text string
+					want spellingNoiseCorrector
+				}{
+					{tc.sentence, tc.harper},
+					{"All is well.\n" + tc.sentence, tc.harper},
+					{"All is well.\n" + tc.sentence, tc.harper},
+					// The cached sentence is not the end of this text.
+					{"All is well.\n" + tc.sentence + "\nThanks", tc.gector},
+					{"All is well.\n" + tc.sentence, tc.harper},
+				} {
+					var previews []Correction
+					final, err := svc.CorrectStaged(t.Context(), Request{Text: step.text, Advisory: true}, func(preview Correction) {
+						previews = append(previews, preview)
+					})
+					require.NoError(t, err)
+					requireOneEditFrom(t, previews[len(previews)-1], step.want, "preview of "+step.text)
+					requireOneEditFrom(t, final, step.want, "final response for "+step.text)
+				}
+				hits, _ := svc.sentenceCache.stats()
+				require.GreaterOrEqual(t, hits, uint64(4))
+			})
+		}
+	}
+}
+
+// stylePassBuilder marks the style prompt, so that a test LLM can fail only the grammar call.
+type stylePassBuilder struct{ fakePB }
+
+func (stylePassBuilder) BuildStyle(req Request) Prompt {
+	return Prompt{System: "style", User: req.Text}
+}
+
+func TestHiddenGECToREditDoesNotWinWhenTheFastPathStays(t *testing.T) {
+	t.Parallel()
+	const text = "I should of"
+	tc := overlapCases()[0]
+	grammarFails := llmFunc(func(_ context.Context, prompt Prompt) (string, error) {
+		if prompt.System == "style" {
+			return "I must of", nil
+		}
+		return "", context.DeadlineExceeded
+	})
+	escalate := EscalationPolicy{MinConfidence: .7, MaxSentenceLen: 1000, EscalateOnFastEdit: true}
+	for _, mode := range []struct {
+		name     string
+		llm      LLMClient
+		policy   EscalationPolicy
+		picky    bool
+		nbest    int
+		verifier SemanticVerifier
+	}{
+		{name: "LLM error", llm: grammarFails, policy: escalate},
+		{name: "short LLM output", llm: fakeLLM{out: ""}, policy: escalate},
+		{name: "rejected LLM output", llm: fakeLLM{out: "Bananas"}, policy: escalate, verifier: fakeVerifier{sim: .1}},
+		{
+			name: "rejected N-best output", llm: &fakeNBestLLM{nbestOut: []string{"Bananas", "Bananas"}},
+			policy: escalate, nbest: 2, verifier: fakeVerifier{sim: .1},
+		},
+		{name: "LLM error and style pass", llm: grammarFails, policy: escalate, picky: true},
+		{name: "style pass only", llm: grammarFails, policy: fastPolicy(), picky: true},
+	} {
+		for _, chat := range []bool{false, true} {
+			t.Run(mode.name, func(t *testing.T) {
+				t.Parallel()
+				svc := NewService(stylePassBuilder{}, []Corrector{tc.harper, tc.gector}, mode.llm, &fakeStore{}, "m", mode.policy)
+				svc.SetSentenceCache(8)
+				svc.SetFastPathChatFilters(chat)
+				svc.SetNBest(mode.nbest, .5)
+				svc.SetSemanticVerifier(mode.verifier, .8)
+				svc.SetFastPathSkipUnfinishedWord(true)
+				for _, prefix := range []string{"", "Fine.\n", "Fine.\n"} {
+					result, err := svc.Correct(t.Context(), Request{Text: prefix + text, Picky: mode.picky})
+					require.NoError(t, err)
+					var kept []Suggestion
+					for _, suggestion := range result.Suggestions {
+						if suggestion.Span.Start >= len(prefix) {
+							kept = append(kept, suggestion)
+						}
+					}
+					result.Suggestions = kept
+					requireOneEditFrom(t, result, tc.harper, prefix+text)
+				}
+			})
 		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -627,7 +628,10 @@ func (s *Service) Correct(ctx context.Context, req Request) (Correction, error) 
 			}
 			s.sentenceCache.add(key, sugs)
 		}
-		for _, segmentSuggestions := range append([][]Suggestion{sugs.suggestions, sugs.capitalizations, sugs.advisoryCandidates}, sugs.fastPathSuggestionsBySegment...) {
+		for _, segmentSuggestions := range slices.Concat(
+			[][]Suggestion{sugs.suggestions, sugs.capitalizations, sugs.advisoryCandidates},
+			sugs.fastPathSuggestionsBySegment, sugs.chatFilteredSuggestionsBySegment,
+		) {
 			for i := range segmentSuggestions {
 				segmentSuggestions[i].Span.Start += seg.Start
 				segmentSuggestions[i].Span.End += seg.Start
@@ -637,6 +641,7 @@ func (s *Service) Correct(ctx context.Context, req Request) (Correction, error) 
 		all.capitalizations = append(all.capitalizations, sugs.capitalizations...)
 		all.advisoryCandidates = append(all.advisoryCandidates, sugs.advisoryCandidates...)
 		all.fastPathSuggestionsBySegment = append(all.fastPathSuggestionsBySegment, sugs.fastPathSuggestionsBySegment...)
+		all.chatFilteredSuggestionsBySegment = append(all.chatFilteredSuggestionsBySegment, sugs.chatFilteredSuggestionsBySegment...)
 	}
 	if failures == len(segs) && lastErr != nil {
 		return Correction{}, fmt.Errorf("all %d sentences failed: %w", failures, lastErr)
@@ -670,15 +675,17 @@ func (s *Service) correctOnce(ctx context.Context, req Request, terseChat bool) 
 		}
 	}
 	escalate := s.llm != nil && s.policy.ShouldEscalate(req.Text, fast, calibrated)
-	if s.chatFilters || terseChat {
-		raw := fastCandidates.fastPathSuggestionsBySegment[0]
+	mergeInFinalize := s.chatFilters || s.longerWords != nil
+	var raw []Suggestion
+	if mergeInFinalize || terseChat {
+		raw = fastCandidates.fastPathSuggestionsBySegment[0]
 		if terseChat {
 			raw = filterFastPathTerseChat(req.Text, raw)
 			fastCandidates.fastPathSuggestionsBySegment[0] = raw
 		}
 		// Keep the candidates for this sentence. The text around the sentence
-		// can change the chat filter result on a cache hit.
-		if s.chatFilters && !escalate && (!req.Picky || s.llm == nil) {
+		// can change the chat filter result and the last word on a cache hit.
+		if mergeInFinalize && !escalate && (!req.Picky || s.llm == nil) {
 			fastCandidates.suggestions = nil
 			return fastCandidates, nil
 		}
@@ -688,6 +695,7 @@ func (s *Service) correctOnce(ctx context.Context, req Request, terseChat bool) 
 		fast = mergeSuggestions(raw)
 		all = fast
 	}
+	keepsFast := true
 	if escalate {
 		// Feed the LLM the ORIGINAL text, not the fast-path-corrected text.
 		// Sequential refinement locked in confident-wrong fast edits the LLM
@@ -698,14 +706,14 @@ func (s *Service) correctOnce(ctx context.Context, req Request, terseChat bool) 
 		// output against the ORIGINAL, so fast-path suggestions are advisory
 		// only on escalation. Safe for both model families (chat + GRMR-native
 		// both correct raw text).
-		if merged, ok := s.tryNBestEscalation(ctx, req, fast); ok {
+		if merged, approved, ok := s.tryNBestEscalation(ctx, req, fast); ok {
 			// Task 8 (GF_LLM_NBEST): a genuine N-best majority vote (or a
 			// verifier-rejected one — mirrors the single-candidate rejection
 			// by returning `fast` unchanged) replaces the whole single-
 			// candidate arm below. See tryNBestEscalation's doc for the
 			// short-subset condition that makes ok=false instead, falling
 			// through to the legacy single-candidate call below.
-			all = merged
+			all, keepsFast = merged, !approved
 		} else {
 			llmText, err := s.llm.Complete(ctx, s.escalationPrompt(req, fast))
 			switch {
@@ -753,6 +761,7 @@ func (s *Service) correctOnce(ctx context.Context, req Request, terseChat bool) 
 				// execution falls through to the picky style pass below — the
 				// rejection never short-circuits the request.
 				if s.semanticVerifierApproves(ctx, req.Text, repaired) {
+					keepsFast = false
 					all = propagateFastCategories(diffToSuggestions(req.Text, repaired), fast)
 					// Merge-not-replace spike (GF_MERGE_FAST_EDITS): append fast
 					// edits the LLM did not contradict. Off by default — replace
@@ -767,9 +776,14 @@ func (s *Service) correctOnce(ctx context.Context, req Request, terseChat bool) 
 		all = s.appendStyleSuggestions(ctx, req, all)
 	}
 
-	return correctionCandidates{
+	result := correctionCandidates{
 		suggestions: all, capitalizations: fastCandidates.capitalizations, advisoryCandidates: fastCandidates.advisoryCandidates,
-	}, nil
+	}
+	if keepsFast && s.longerWords != nil {
+		result.suggestions = slices.Clone(all[len(fast):]) // the style edits
+		result.chatFilteredSuggestionsBySegment = [][]Suggestion{raw}
+	}
+	return result, nil
 }
 
 // appendStyleSuggestions runs the best-effort style pass on top of the
@@ -985,11 +999,11 @@ func (s *Service) nbestSemanticVerifierApproves(ctx context.Context, original st
 }
 
 // tryNBestEscalation is the correctOnce escalation arm's Task 8 (GF_LLM_NBEST)
-// gate. Returns (nil, false) whenever N-best is not in play for this call —
+// gate. Returns (nil, false, false) whenever N-best is not in play for this call —
 // s.nbestN < 2, the configured LLM does not implement NBestLLMClient, or the
 // SHORT-SUBSET FALLBACK below fires — in every such case the caller falls
 // through to the legacy single-candidate Complete call unchanged. Returns
-// (suggestions, true) once N-best has fully handled the request: either a
+// (suggestions, approved, true) once N-best has fully handled the request: either a
 // genuine majority-vote merge (propagated through the same fast-category
 // attachment and merge-not-replace step the single-candidate path applies),
 // or `fast` unchanged when the semantic-verifier gate rejects the merged
@@ -1003,10 +1017,10 @@ func (s *Service) nbestSemanticVerifierApproves(ctx context.Context, original st
 // path) rather than trusting a vote that never reached quorum-worthy
 // participation. A CompleteN transport error is the extreme case (0
 // candidates) and falls into the exact same branch.
-func (s *Service) tryNBestEscalation(ctx context.Context, req Request, fast []Suggestion) ([]Suggestion, bool) {
+func (s *Service) tryNBestEscalation(ctx context.Context, req Request, fast []Suggestion) (suggestions []Suggestion, approved, ok bool) {
 	client, ok := s.llm.(NBestLLMClient)
 	if s.nbestN < 2 || !ok {
-		return nil, false
+		return nil, false, false
 	}
 	p := s.escalationPrompt(req, fast)
 	p.Temperature = s.nbestTemperature
@@ -1023,15 +1037,15 @@ func (s *Service) tryNBestEscalation(ctx context.Context, req Request, fast []Su
 		}
 	}
 	if len(repaired) < s.nbestN {
-		return nil, false
+		return nil, false, false
 	}
 	merged := MajorityEdits(req.Text, repaired, diffToSuggestions)
 	if !s.nbestSemanticVerifierApproves(ctx, req.Text, merged) {
-		return fast, true // mirrors the single-candidate rejection: all stays at `fast`
+		return fast, false, true // mirrors the single-candidate rejection: all stays at `fast`
 	}
 	all := propagateFastCategories(merged, fast)
 	all = s.mergeNonConflictingFastEdits(req.Text, all, fast)
-	return all, true
+	return all, true, true
 }
 
 // tryNBestLLMOnly is llmOnlySuggestions's Task 8 (GF_LLM_NBEST) gate —
@@ -1078,9 +1092,23 @@ func (s *Service) finalize(ctx context.Context, req Request, candidates correcti
 	var chat *fastPathChatContext
 	if s.chatFilters {
 		chat = newFastPathChatContext(req.Text)
-		for _, segmentSuggestions := range candidates.fastPathSuggestionsBySegment {
-			all = append(all, mergeSuggestions(chat.filter(segmentSuggestions))...)
+	}
+	noise := s.newSpellingNoiseFilter(req.Text)
+	for _, segmentSuggestions := range candidates.fastPathSuggestionsBySegment {
+		if chat != nil {
+			segmentSuggestions = chat.filter(segmentSuggestions)
 		}
+		all = append(all, mergeSuggestions(noise.dropUnfinishedGECToR(segmentSuggestions))...)
+	}
+	for _, segmentSuggestions := range candidates.chatFilteredSuggestionsBySegment {
+		merged := mergeSuggestions(noise.dropUnfinishedGECToR(segmentSuggestions))
+		// A Harper edit that comes back can conflict with a style edit. The grammar edit stays.
+		all = filterSuggestions(all, func(style Suggestion) bool {
+			return style.Category == CategoryStyle && slices.ContainsFunc(merged, func(edit Suggestion) bool {
+				return suggestionSpansConflict(edit.Span, style.Span)
+			})
+		})
+		all = append(all, merged...)
 	}
 	// The store refuses all of the event when one edit span is out of range
 	// or divides a UTF-8 rune. Remove these suggestions first: a bad span
@@ -1125,8 +1153,9 @@ func (s *Service) finalize(ctx context.Context, req Request, candidates correcti
 		return all[i].Span.Start < all[j].Span.Start
 	})
 	all = deduplicateFinalizeSuggestions(all)
-	if len(candidates.capitalizations) > 0 {
-		caps := candidates.capitalizations
+	// Remove a hidden capitalization before the pair step. A pair replaces the punctuation edit,
+	// which is on an earlier word and must stay.
+	if caps := noise.filter(candidates.capitalizations); len(caps) > 0 {
 		if s.allowlist != nil {
 			caps = s.dropAllowlisted(req.Text, caps)
 		}
@@ -1145,7 +1174,7 @@ func (s *Service) finalize(ctx context.Context, req Request, candidates correcti
 		// The sentence cache must not retain a decision that a later accept can change.
 		normal, all = s.autoVocabulary.filter(req.Text, normal, all)
 	}
-	normal, all = s.filterSpellingNoise(req.Text, normal, all)
+	normal, all = noise.filter(normal), noise.filter(all)
 	result := Correction{Original: req.Text, Suggestions: all, Score: score(req.Text, normal)}
 	if len(all) == 0 {
 		return result, nil
@@ -1317,7 +1346,7 @@ func (s *Service) runFast(ctx context.Context, req Request) correctionCandidates
 	result := correctionCandidates{
 		suggestions: mergeSuggestions(raw), capitalizations: capitalizations, advisoryCandidates: advisories,
 	}
-	if s.chatFilters || s.terseChatFilter {
+	if s.chatFilters || s.terseChatFilter || s.longerWords != nil {
 		result.fastPathSuggestionsBySegment = [][]Suggestion{raw}
 	}
 	return result
@@ -1460,7 +1489,8 @@ func (s *Service) runFastIncremental(ctx context.Context, req Request, onFast fu
 		if terseChat {
 			candidates = filterFastPathTerseChat(req.Text, candidates)
 		}
-		preview := mergeSuggestions(candidates)
+		noise := s.newSpellingNoiseFilter(req.Text)
+		preview := mergeSuggestions(noise.dropUnfinishedGECToR(candidates))
 		if s.allowlist != nil && len(preview) > 0 {
 			preview = s.dropAllowlisted(req.Text, preview)
 		}
@@ -1468,7 +1498,7 @@ func (s *Service) runFastIncremental(ctx context.Context, req Request, onFast fu
 		if s.autoVocabulary != nil {
 			preview, combined = s.autoVocabulary.filter(req.Text, preview, combined)
 		}
-		preview, combined = s.filterSpellingNoise(req.Text, preview, combined)
+		preview, combined = noise.filter(preview), noise.filter(combined)
 		onFast(Correction{Original: req.Text, Suggestions: combined, Score: score(req.Text, preview)})
 	}
 }
