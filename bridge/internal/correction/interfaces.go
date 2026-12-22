@@ -224,6 +224,12 @@ type WordAllowlist interface {
 	Contains(word string) bool
 }
 
+// LongerWordFinder reports whether a dictionary word starts with prefix and is longer than prefix.
+// The comparison ignores letter case. The method must permit concurrent calls.
+type LongerWordFinder interface {
+	HasLongerWord(prefix string) bool
+}
+
 // Store persists correction events and user signals (SQLite in Plan 1B).
 type Store interface {
 	// LogCorrection inserts the event plus one edits row per Event.Edits entry.

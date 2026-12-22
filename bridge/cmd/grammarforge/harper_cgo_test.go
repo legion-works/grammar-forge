@@ -73,3 +73,16 @@ func TestBuildHarperQuestionVerbAgreementDefaultAndOverride(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildHarperIndexesWordsForUnfinishedWordSetting(t *testing.T) {
+	for _, value := range []string{"false", "true"} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv("GF_FASTPATH_SKIP_UNFINISHED_WORD", value)
+			cfg := config.FromOS()
+			cfg.HarperUserDictPath = ""
+			harper := buildHarper(cfg)
+			t.Cleanup(harper.Close)
+			require.Equal(t, value == "true", harper.HasLongerWord("tomorr"))
+		})
+	}
+}

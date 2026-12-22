@@ -251,6 +251,32 @@ pub extern "C" fn harper_free_merged_dict(dict: *mut MergedDict) {
     }
 }
 
+/// Gets the words of the dictionary, one on each line, in no fixed order.
+/// A word can occur more than one time if the user dictionary repeats a curated word.
+/// Returns a newly allocated string that must be freed by the caller using free().
+/// The list does not include a word that contains a NUL character.
+/// Returns NULL if dict is NULL.
+#[no_mangle]
+pub extern "C" fn harper_get_dictionary_words(dict: *const MergedDict) -> *mut c_char {
+    if dict.is_null() {
+        return ptr::null_mut();
+    }
+    let dict = unsafe { &*dict };
+    let mut words = String::new();
+    for word in dict.0.words_iter() {
+        // A C string ends at the first NUL character.
+        if word.contains(&'\0') {
+            continue;
+        }
+        words.extend(word);
+        words.push('\n');
+    }
+    match CString::new(words) {
+        Ok(cstr) => cstr.into_raw(),
+        Err(_) => ptr::null_mut(),
+    }
+}
+
 /// Creates a curated lint group backed by the given merged dictionary handle for
 /// the given dialect code (see dialect_from_code). Returns NULL if dict is NULL.
 /// The caller must free the group with harper_free_lint_group (and the dict
@@ -598,6 +624,50 @@ mod tests {
 
     extern "C" {
         fn free(ptr: *mut c_void);
+    }
+
+    #[test]
+    fn dictionary_words_gives_each_word_on_one_line() {
+        assert!(harper_get_dictionary_words(ptr::null()).is_null());
+
+        let dict = harper_create_merged_dict(ptr::null());
+        let word_count = unsafe { &*dict }.0.words_iter().count();
+        let raw = harper_get_dictionary_words(dict);
+        harper_free_merged_dict(dict);
+        assert!(!raw.is_null());
+        let words = unsafe { CStr::from_ptr(raw) }.to_str().unwrap().to_owned();
+        unsafe { free(raw.cast()) };
+
+        assert!(words.ends_with('\n'));
+        assert_eq!(words.lines().count(), word_count);
+        assert!(words.lines().any(|word| word == "tomorrow"));
+        assert!(words.lines().any(|word| word == "Taipei"));
+        assert!(words.lines().all(|word| !word.is_empty()));
+    }
+
+    #[test]
+    fn dictionary_words_skips_a_word_with_a_nul_character() {
+        let path = std::env::temp_dir().join("harper-c-nul-word-dictionary.txt");
+        std::fs::write(&path, "qwzxflorp\nqwzx\0nul\n").unwrap();
+        let c_path = CString::new(path.to_str().unwrap()).unwrap();
+        let dict = harper_create_merged_dict(c_path.as_ptr());
+        std::fs::remove_file(&path).unwrap();
+        assert!(unsafe { &*dict }
+            .0
+            .words_iter()
+            .any(|word| word.contains(&'\0')));
+
+        let raw = harper_get_dictionary_words(dict);
+        harper_free_merged_dict(dict);
+        assert!(!raw.is_null());
+        let words = unsafe { CStr::from_ptr(raw) }.to_str().unwrap().to_owned();
+        unsafe { free(raw.cast()) };
+
+        assert!(words.lines().any(|word| word == "qwzxflorp"));
+        assert!(words.lines().any(|word| word == "tomorrow"));
+        assert!(!words
+            .lines()
+            .any(|word| word.starts_with("qwzx") && word != "qwzxflorp"));
     }
 
     #[test]

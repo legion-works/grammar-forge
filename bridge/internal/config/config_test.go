@@ -137,6 +137,26 @@ func TestFastPathSpellingFilterOptIn(t *testing.T) {
 	}
 }
 
+func TestSpellingNoiseSettingsOptIn(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{
+		{"", false},
+		{"false", false},
+		{"true", true},
+	} {
+		for _, name := range []string{"GF_FASTPATH_SKIP_UNFINISHED_WORD", "GF_FASTPATH_SKIP_NON_PROSE_SPELLING"} {
+			cfg := Load(func(key string) (string, bool) {
+				return tc.value, key == name && tc.value != ""
+			})
+			require.Equal(t, tc.want && name == "GF_FASTPATH_SKIP_UNFINISHED_WORD", cfg.FastPathSkipUnfinishedWord)
+			require.Equal(t, tc.want && name == "GF_FASTPATH_SKIP_NON_PROSE_SPELLING", cfg.FastPathSkipNonProseSpelling)
+		}
+	}
+}
+
 func TestLoad_LLMDefaultsAreLlamaCppGemma(t *testing.T) {
 	cfg := Load(func(string) (string, bool) { return "", false })
 	require.Equal(t, "http://llamacpp:8000/v1", cfg.LLMBaseURL)

@@ -86,6 +86,12 @@ MergedDict* harper_create_merged_dict(const char* user_dict_path);
 // Free a merged dictionary handle created by harper_create_merged_dict.
 void harper_free_merged_dict(MergedDict* dict);
 
+// Get the words of the dictionary, one on each line, in no fixed order.
+// Returns a newly allocated string that must be freed by the caller using free()
+// The list does not include a word that contains a NUL character
+// Returns NULL if dict is NULL
+char* harper_get_dictionary_words(const MergedDict* dict);
+
 // Create a curated lint group backed by the merged dictionary handle for the
 // given dialect code (see HARPER_DIALECT_*). Returns NULL if dict is NULL. Free
 // the group with harper_free_lint_group; free the dict separately with

@@ -176,6 +176,8 @@ type Service struct {
 	terseChatFilter        bool
 	pairedCapitalization   *pairedCapitalizationConfig
 	fastPathSpellingFilter bool
+	longerWords            LongerWordFinder
+	skipNonProseSpelling   bool
 	// sf collapses concurrent identical-key correctOnce calls onto ONE
 	// execution (singleflight escalation quick-win). Debounce races (a
 	// client re-sending the same keystroke-triggered check before the first
@@ -1143,6 +1145,7 @@ func (s *Service) finalize(ctx context.Context, req Request, candidates correcti
 		// The sentence cache must not retain a decision that a later accept can change.
 		normal, all = s.autoVocabulary.filter(req.Text, normal, all)
 	}
+	normal, all = s.filterSpellingNoise(req.Text, normal, all)
 	result := Correction{Original: req.Text, Suggestions: all, Score: score(req.Text, normal)}
 	if len(all) == 0 {
 		return result, nil
@@ -1465,6 +1468,7 @@ func (s *Service) runFastIncremental(ctx context.Context, req Request, onFast fu
 		if s.autoVocabulary != nil {
 			preview, combined = s.autoVocabulary.filter(req.Text, preview, combined)
 		}
+		preview, combined = s.filterSpellingNoise(req.Text, preview, combined)
 		onFast(Correction{Original: req.Text, Suggestions: combined, Score: score(req.Text, preview)})
 	}
 }

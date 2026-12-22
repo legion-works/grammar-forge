@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -106,6 +107,8 @@ type Options struct {
 	// of the curated dictionary (blank/'#' lines ignored). Empty = curated only.
 	// When set, the file is watched and the LintGroup hot-reloaded on change.
 	UserDictPath string
+	// IndexWords builds the word list for HasLongerWord. The default is off because the list uses memory.
+	IndexWords bool
 }
 
 // UnknownRuleOverrides lists the unknown rule keys in each option.
@@ -126,7 +129,9 @@ type Harper struct {
 	// user-dictionary words are not recognised (harper-core assigns word
 	// metadata at parse time). Swapped under mu on hot-reload alongside grp.
 	dict *C.MergedDict
-	opts Options
+	// words is nil when Options.IndexWords is off.
+	words atomic.Pointer[[]string]
+	opts  Options
 	// done stops the user-dictionary watcher; closed once by Close via stopOnce.
 	// nil (and stopOnce unused) when no watcher is running (no UserDictPath).
 	done     chan struct{}
@@ -162,6 +167,9 @@ func newWithPollInterval(opts Options, pollInterval time.Duration) *Harper {
 	}
 	grp, dict := buildGroup(opts)
 	h := &Harper{grp: grp, dict: dict, opts: opts, pollInterval: pollInterval}
+	if opts.IndexWords {
+		h.words.Store(indexWords(dict))
+	}
 	if opts.UserDictPath != "" {
 		h.done = make(chan struct{})
 		go h.watchUserDict(h.done, initialDictModTime)

@@ -233,6 +233,8 @@ type Config struct {
 	FastPathPairedCapitalization              bool
 	FastPathPairedCapitalizationMinConfidence float64
 	FastPathSpellingFilter                    bool
+	FastPathSkipUnfinishedWord                bool
+	FastPathSkipNonProseSpelling              bool
 
 	// Phase-2 P4 prompt-cache personalisation. On by default. The cache is
 	// TTL-bounded (no background goroutine) and the snapshot is read
@@ -513,6 +515,8 @@ func Load(getenv Getenv) Config {
 		FastPathPairedCapitalization:              getBool("GF_FASTPATH_PAIRED_CAPITALIZATION", false),
 		FastPathPairedCapitalizationMinConfidence: validatePairedCapitalizationConfidence(getFloat("GF_FASTPATH_PAIRED_CAPITALIZATION_MIN_CONFIDENCE", pairedCapitalizationDefaultConfidence)),
 		FastPathSpellingFilter:                    getBool("GF_FASTPATH_SPELL_RANKING", false),
+		FastPathSkipUnfinishedWord:                getBool("GF_FASTPATH_SKIP_UNFINISHED_WORD", false),
+		FastPathSkipNonProseSpelling:              getBool("GF_FASTPATH_SKIP_NON_PROSE_SPELLING", false),
 		FastHintsEnabled:                          getBool("GF_FAST_HINTS", false),
 		LLMSentenceContext:                        getBool("GF_LLM_SENTENCE_CONTEXT", false),
 

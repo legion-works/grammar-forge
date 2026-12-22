@@ -54,6 +54,10 @@ func (h *Harper) watchUserDict(done <-chan struct{}, last int64) {
 // resurrects a freed handle.
 func (h *Harper) reloadGroup() {
 	freshGrp, freshDict := buildGroup(h.opts)
+	var freshWords *[]string
+	if h.opts.IndexWords {
+		freshWords = indexWords(freshDict)
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.grp == nil {
@@ -66,6 +70,7 @@ func (h *Harper) reloadGroup() {
 	}
 	oldGrp, oldDict := h.grp, h.dict
 	h.grp, h.dict = freshGrp, freshDict
+	h.words.Store(freshWords)
 	C.harper_free_lint_group(oldGrp)
 	if oldDict != nil {
 		C.harper_free_merged_dict(oldDict)

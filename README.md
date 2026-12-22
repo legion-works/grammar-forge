@@ -244,6 +244,8 @@ Start the stack with `docker compose -f docker-compose.yml -f docker-compose.ove
 | `GF_FASTPATH_SPELL_RANKING` | `false` | Drops some ambiguous Harper spelling suggestions after GECToR completes. |
 | `GF_AUTO_VOCABULARY_MIN_FLAGS` | `0` (off) | Hides Harper `SpellCheck` suggestions for words with at least this many recorded flags and no accepted edits. The bridge rejects negative values. |
 | `GF_AUTO_VOCABULARY_TYPO_GUARD` | `true` | Keeps suggestions if a recorded first candidate is at most one edit from the original word. An edit is an insertion, deletion, substitution, or swap of adjacent letters. The check ignores case. |
+| `GF_FASTPATH_SKIP_UNFINISHED_WORD` | `false` | Hides a Harper `SpellCheck` suggestion for the last word if no character follows the word and it is the start of a longer dictionary word. The check ignores case and includes the user dictionary. |
+| `GF_FASTPATH_SKIP_NON_PROSE_SPELLING` | `false` | Hides Harper `SpellCheck` suggestions for words in file names, paths, flags, user names, and code. Also hides them for a word directly after a full stop, such as `end.Next`. A single hyphen between two words does not hide a suggestion. |
 
 `QuestionVerbAgreement` is on by default. It corrected 8 more of 30 Harper examples. It did not add flags on negative examples or British clean sentences. To turn it off, set `GF_HARPER_DISABLED_RULES=QuestionVerbAgreement`.
 

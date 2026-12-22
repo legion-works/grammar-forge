@@ -18,6 +18,7 @@ func buildHarper(cfg config.Config) *harperffi.Harper {
 		EnabledRules:    cfg.HarperEnabledRules,
 		MaxInputLen:     cfg.HarperMaxInputLen,
 		UserDictPath:    cfg.HarperUserDictPath,
+		IndexWords:      cfg.FastPathSkipUnfinishedWord,
 	})
 	// Log the warning here because `config` supplies the environment names and the adapter supplies only the keys.
 	unknown := harper.UnknownRuleOverrides()
