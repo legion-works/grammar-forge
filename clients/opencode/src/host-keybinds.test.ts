@@ -15,6 +15,7 @@ test.each([
     ["2.3.2", 172], ["2.4.2", 172], ["2.4.3", 174], ["2.4.4", 174], ["2.4.5", 174],
     ["2.4.6", 176], ["2.5.0", 176], ["2.5.1", 176],
     ["2.6.0", 176], ["2.6.1", 176], ["2.6.3", 180],
+    ["2.6.4", 180], ["2.6.5", 180], ["2.6.6", 180], ["2.6.7", 180],
 ])("no GrammarForge default collides with OpenCode %s", (version, count) => {
     const host = hostKeybinds[version];
     expect(host).toHaveLength(count);
@@ -29,14 +30,14 @@ test.each([
     }
 });
 
-test.each(["2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.5.0", "2.5.1", "2.6.0", "2.6.1", "2.6.3"])("OpenCode %s allows all candidate Alt chords", (version) => {
+test.each(["2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.5.0", "2.5.1", "2.6.0", "2.6.1", "2.6.3", "2.6.4", "2.6.5", "2.6.6", "2.6.7"])("OpenCode %s allows all candidate Alt chords", (version) => {
     for (const chord of [...Object.values(composerHotkeyDefaults), "alt+m"]) {
         const field = chord === composerHotkeyDefaults.applyPinnedHotkey ? "applyAllHotkey" : "applyPinnedHotkey";
         expect(resolveOc2Options({ [field]: chord }, version)[field]).toBe(chord);
     }
 });
 
-test.each(["2.3.2", "2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.5.0", "2.5.1", "2.6.0", "2.6.1", "2.6.3"])("OpenCode %s conflicts warn and fall back; valid overrides still work", (version) => {
+test.each(["2.3.2", "2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.5.0", "2.5.1", "2.6.0", "2.6.1", "2.6.3", "2.6.4", "2.6.5", "2.6.6", "2.6.7"])("OpenCode %s conflicts warn and fall back; valid overrides still work", (version) => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
         const settings = resolveOc2Options({
@@ -69,6 +70,10 @@ test.each([
     // The host splits comma-delimited bindings before parsing each stroke.
     const bindings = composerHotkeyDefaults[field].split(",").map((part) => part.trim().split("+"));
     expect(bindings).toEqual([["alt", letter]]);
+});
+
+test.each(["2.6.4", "2.6.5", "2.6.6", "2.6.7"])("OpenCode %s has the same host keys as 2.6.3", (version) => {
+    expect(hostKeybinds[version]).toEqual(hostKeybinds["2.6.3"]);
 });
 
 test("the OpenCode 2.6.3 fixture has the new palette and message-navigation chords", () => {
