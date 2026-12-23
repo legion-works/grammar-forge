@@ -30,8 +30,12 @@ import (
 )
 
 func main() {
+	// The JSON logger must be set before the settings load, because the load
+	// logs a warning for each setting that it cannot use.
+	var level slog.LevelVar
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: &level})))
 	cfg := config.FromOS()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: parseLevel(cfg.LogLevel)})))
+	level.Set(parseLevel(cfg.LogLevel))
 	if cfg.AutoVocabularyMinFlags < 0 {
 		slog.Error("GF_AUTO_VOCABULARY_MIN_FLAGS must not be negative")
 		os.Exit(1)

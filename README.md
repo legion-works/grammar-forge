@@ -248,6 +248,8 @@ Start the stack with `docker compose -f docker-compose.yml -f docker-compose.ove
 | `GF_FASTPATH_SKIP_UNFINISHED_WORD` | `false` | Hides Harper `SpellCheck` suggestions and GECToR suggestions that end at the last word. Applies only if no character follows the word and it is the start of a longer dictionary word. The check ignores case and includes the user dictionary. |
 | `GF_FASTPATH_SKIP_NON_PROSE_SPELLING` | `false` | Hides Harper `SpellCheck` suggestions for words in file names, paths, flags, user names, and code. Also hides them for a word directly after a full stop, such as `end.Next`. A single hyphen between two words does not hide a suggestion. |
 
+Use `true` or `1` to turn a setting on, and `false` or `0` to turn it off. If the bridge cannot read a value, it logs a warning at startup. The warning gives the setting, its value, and the value that the bridge uses. For a number or a time, the bridge uses the default. For a `true` or `false` setting, the bridge uses `false`, also if the default is `true`.
+
 `QuestionVerbAgreement` is on by default. It corrected 8 more of 30 Harper examples. It did not add flags on negative examples or British clean sentences. To turn it off, set `GF_HARPER_DISABLED_RULES=QuestionVerbAgreement`.
 
 In British English, `PreferIse` suggests `organise` for `organize`. If you use Oxford spelling, set `GF_HARPER_DISABLED_RULES=PreferIse`.

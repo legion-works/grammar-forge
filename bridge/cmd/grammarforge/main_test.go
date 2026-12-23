@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -75,6 +76,28 @@ func TestStartupReportsBusyDatabaseWithoutOwnershipHelp(t *testing.T) {
 	require.Contains(t, output, dbPath)
 	require.Contains(t, output, "Stop the other writer and retry")
 	require.NotContains(t, output, "README.md#bridge-data-ownership")
+}
+
+func TestStartupLogsSettingWarningsAsJSON(t *testing.T) {
+	for _, tc := range []struct {
+		level string
+		info  bool
+	}{{"info", true}, {"error", false}} {
+		t.Run(tc.level, func(t *testing.T) {
+			t.Setenv("GF_LOG_LEVEL", tc.level)
+			t.Setenv("GF_GECTOR_MIN_CONFIDENCE", "high")
+			t.Setenv("GF_GECTOR_PASSES", "9")
+			dir := t.TempDir()
+
+			// A directory is not a database, so the bridge stops after the first log lines.
+			output := runRejectedStartup(t, dir, filepath.Join(dir, "user-dict.txt"))
+
+			require.Regexp(t, `(?m)^\{.*"level":"WARN".*"setting":"GF_GECTOR_MIN_CONFIDENCE"`, output)
+			require.Regexp(t, `(?m)^\{.*"level":"WARN","msg":"GF_GECTOR_PASSES out of range`, output)
+			require.Contains(t, output, `"level":"ERROR"`)
+			require.Equal(t, tc.info, strings.Contains(output, `"level":"INFO"`), "%s", output)
+		})
+	}
 }
 
 func runRejectedStartup(t *testing.T, dbPath, dictionaryPath string) string {

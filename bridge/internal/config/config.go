@@ -415,23 +415,32 @@ func Load(getenv Getenv) Config {
 	}
 	getBool := func(k string, def bool) bool {
 		if v, ok := getenv(k); ok {
-			return v == "1" || v == "true" || v == "TRUE"
+			switch v {
+			case "1", "true", "TRUE":
+				return true
+			case "", "0", "false", "FALSE":
+			default:
+				warnUnreadable(k, "true or false", v, "false")
+			}
+			return false
 		}
 		return def
 	}
 	getFloat := func(k string, def float64) float64 {
-		if v, ok := getenv(k); ok {
+		if v, ok := getenv(k); ok && v != "" {
 			if f, err := strconv.ParseFloat(v, 64); err == nil {
 				return f
 			}
+			warnUnreadable(k, "a number", v, strconv.FormatFloat(def, 'g', -1, 64))
 		}
 		return def
 	}
 	getInt := func(k string, def int) int {
-		if v, ok := getenv(k); ok {
+		if v, ok := getenv(k); ok && v != "" {
 			if n, err := strconv.Atoi(v); err == nil {
 				return n
 			}
+			warnUnreadable(k, "a whole number", v, strconv.Itoa(def))
 		}
 		return def
 	}
@@ -453,6 +462,7 @@ func Load(getenv Getenv) Config {
 			if d, err := time.ParseDuration(v); err == nil {
 				return d
 			}
+			warnUnreadable(k, "a duration with a unit, such as 5m", v, def.String())
 		}
 		return def
 	}
@@ -555,6 +565,10 @@ func Load(getenv Getenv) Config {
 		LLMNBestTemperature: getFloat("GF_LLM_NBEST_TEMPERATURE", 0.3),
 		LLMNBestWire:        validateNBestWire(get("GF_LLM_NBEST_WIRE", "sequential")),
 	}
+}
+
+func warnUnreadable(setting, want, requested, used string) {
+	slog.Warn("cannot read setting; it must be "+want, "setting", setting, "requested", requested, "used", used)
 }
 
 const pairedCapitalizationDefaultConfidence = 0.85

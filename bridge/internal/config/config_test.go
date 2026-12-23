@@ -1,6 +1,9 @@
 package config
 
 import (
+	"bytes"
+	"encoding/json"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -864,4 +867,68 @@ func TestValidateNBestWire(t *testing.T) {
 	require.Equal(t, "n_param", validateNBestWire("n_param"))
 	require.Equal(t, "sequential", validateNBestWire(""))
 	require.Equal(t, "sequential", validateNBestWire("bogus"))
+}
+
+// Not parallel: the test replaces the default logger.
+func TestLoadWarnsAboutUnreadableSettings(t *testing.T) {
+	for _, tc := range []struct {
+		name, setting, value string
+		used                 string // empty: the setting is readable, no warning
+		got                  func(Config) any
+		want                 any
+	}{
+		{"number", "GF_GECTOR_MIN_CONFIDENCE", "high", "0", func(c Config) any { return c.GECToRMinConfidence }, 0.0},
+		{"decimal comma", "GF_ESCALATE_MIN_CONFIDENCE", "0,8", "0.7", func(c Config) any { return c.EscalateMinConfidence }, 0.7},
+		{"readable number", "GF_GECTOR_MIN_CONFIDENCE", "0.7", "", func(c Config) any { return c.GECToRMinConfidence }, 0.7},
+		{"empty number", "GF_GECTOR_MIN_CONFIDENCE", "", "", func(c Config) any { return c.GECToRMinConfidence }, 0.0},
+		{"whole number", "GF_RETENTION_DAYS", "30d", "90", func(c Config) any { return c.RetentionDays }, 90},
+		{"fraction", "GF_RETENTION_DAYS", "1.5", "90", func(c Config) any { return c.RetentionDays }, 90},
+		{"readable whole number", "GF_RETENTION_DAYS", "30", "", func(c Config) any { return c.RetentionDays }, 30},
+		{"empty whole number", "GF_RETENTION_DAYS", "", "", func(c Config) any { return c.RetentionDays }, 90},
+		{"duration", "GF_PERSONALIZATION_TTL", "300", "5m0s", func(c Config) any { return c.PersonalizationTTL }, 5 * time.Minute},
+		{"readable duration", "GF_PERSONALIZATION_TTL", "10m", "", func(c Config) any { return c.PersonalizationTTL }, 10 * time.Minute},
+		{"empty duration", "GF_PERSONALIZATION_TTL", "", "", func(c Config) any { return c.PersonalizationTTL }, 5 * time.Minute},
+		{"boolean, default true", "GF_HARPER_ENABLED", "True", "false", func(c Config) any { return c.HarperEnabled }, false},
+		{"boolean, default false", "GF_FASTPATH_CHAT_FILTERS", "yes", "false", func(c Config) any { return c.FastPathChatFilters }, false},
+		{"true", "GF_FASTPATH_CHAT_FILTERS", "true", "", func(c Config) any { return c.FastPathChatFilters }, true},
+		{"TRUE", "GF_FASTPATH_CHAT_FILTERS", "TRUE", "", func(c Config) any { return c.FastPathChatFilters }, true},
+		{"1", "GF_FASTPATH_CHAT_FILTERS", "1", "", func(c Config) any { return c.FastPathChatFilters }, true},
+		{"false", "GF_HARPER_ENABLED", "false", "", func(c Config) any { return c.HarperEnabled }, false},
+		{"FALSE", "GF_HARPER_ENABLED", "FALSE", "", func(c Config) any { return c.HarperEnabled }, false},
+		{"0", "GF_HARPER_ENABLED", "0", "", func(c Config) any { return c.HarperEnabled }, false},
+		{"empty boolean", "GF_HARPER_ENABLED", "", "", func(c Config) any { return c.HarperEnabled }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+
+			cfg := Load(func(key string) (string, bool) { return tc.value, key == tc.setting })
+
+			require.Equal(t, tc.want, tc.got(cfg))
+			if tc.used == "" {
+				require.Empty(t, logs.String())
+				return
+			}
+			var line struct{ Level, Msg, Setting, Requested, Used string }
+			require.NoError(t, json.Unmarshal(logs.Bytes(), &line), "want one log line, got %q", logs.String())
+			require.Equal(t, "WARN", line.Level)
+			require.Contains(t, line.Msg, "cannot read setting")
+			require.Equal(t, tc.setting, line.Setting)
+			require.Equal(t, tc.value, line.Requested)
+			require.Equal(t, tc.used, line.Used)
+		})
+	}
+}
+
+func TestLoadDefaultsGiveNoWarning(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	Load(func(string) (string, bool) { return "", false })
+
+	require.Empty(t, logs.String())
 }
