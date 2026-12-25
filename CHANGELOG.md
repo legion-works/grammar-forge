@@ -16,6 +16,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.17.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.16.0...grammar-forge-v0.17.0) (2026-12-25)
+
+
+### Features
+
+* **bridge:** hide spelling marks that the user ignores again and again ([c9e0178](https://github.com/legion-works/grammar-forge/commit/c9e01782fc9c7ff57934e05333f46345dcfaf50d))
+* **vencord:** send the ignored signal for marks in a sent message ([49c4a9a](https://github.com/legion-works/grammar-forge/commit/49c4a9abf2de157e1a1ecbc9a67dbb36fbaaa4d2))
+
+
+### Bug Fixes
+
+* **bridge:** warn about settings that the bridge cannot read ([483d34b](https://github.com/legion-works/grammar-forge/commit/483d34bb15521ea2e5fd3f8241e7fc0c048d2540))
+* **opencode:** undo a replaced word with one press ([40377ae](https://github.com/legion-works/grammar-forge/commit/40377ae4ed0d627c0c2b07f9b7d8f7a56d8698be))
+
 ## [0.16.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.15.0...grammar-forge-v0.16.0) (2026-12-22)
 
 
