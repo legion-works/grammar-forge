@@ -48,6 +48,7 @@ Set these fields in `options`:
 | `addToDictionaryHotkey` | `alt+shift+d` | Adds the word from a spelling advisory to the user dictionary. |
 
 Each hotkey must include `Ctrl`, `Alt`, `Meta`, or `Super`.
+On a Mac, `Alt` is the Option key. The terminal must send Option as Alt, for example `macos_option_as_alt yes` in kitty.
 If a hotkey uses an OpenCode default key, GrammarForge uses its own default key.
 
 ## Use

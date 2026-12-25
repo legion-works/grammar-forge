@@ -412,6 +412,22 @@ describe("OpenCode 2 setup", () => {
         });
     });
 
+    it.each([
+        ["unavailable", "GrammarForge: bridge unavailable"],
+        ["unchecked", "GrammarForge: text not checked"],
+        ["ready", ""],
+    ] as const)("shows the bridge state %s one time without a result", async (state, expected) => {
+        const { createRoot } = await import("solid-js");
+        createRoot((dispose) => {
+            try {
+                expect(statusModule.renderStatusSlot(createDetailsPanelController(), () => state, () => undefined, "alt+."))
+                    .toMatchObject({ text: expected });
+            } finally {
+                dispose();
+            }
+        });
+    });
+
     it("isolates a slot render error and disables GrammarForge once", async () => {
         const context = host();
         setupModule.setupOc2(context);

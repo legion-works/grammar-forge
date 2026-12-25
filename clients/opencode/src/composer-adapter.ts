@@ -42,8 +42,10 @@ interface RendererSelection {
 interface Renderer {
     readonly currentFocusedEditor: unknown;
     on(event: "focused_editor", listener: (current: unknown, previous: unknown) => void): void;
+    on(event: "focus" | "blur", listener: Listener): void;
     on(event: "selection", listener: (selection?: RendererSelection | null) => void): void;
     off(event: "focused_editor", listener: (current: unknown, previous: unknown) => void): void;
+    off(event: "focus" | "blur", listener: Listener): void;
     off(event: "selection", listener: (selection?: RendererSelection | null) => void): void;
     setFrameCallback?(callback: Frame): void;
     removeFrameCallback?(callback: Frame): void;
@@ -226,6 +228,7 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
     let focusRegistered = false;
     let attached: ReturnType<typeof attach> | undefined;
     let focusQueued = false;
+    let terminalFocused = true;
 
     function report(operation: string): void {
         // Host errors can contain prompt text. Log only the operation name.
@@ -247,7 +250,11 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
     function dispose(): void {
         if (stopped) return;
         stopped = true;
-        if (focusRegistered) release("remove focus listener", () => renderer.off("focused_editor", focusChanged));
+        if (focusRegistered) release("remove focus listener", () => {
+            renderer.off("focused_editor", focusChanged);
+            renderer.off("focus", terminalFocus);
+            renderer.off("blur", terminalBlur);
+        });
         if (frameRegistered) release("remove frame callback", () => renderer.removeFrameCallback?.(frame));
         detach();
         changes.clear();
@@ -337,7 +344,11 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
                 if (cursor) for (const callback of cursors) callback();
             }));
         };
-        const content = () => observe(true, false);
+        const content = () => {
+            // An edit proves the focus. Without this, a lost focus report stops the health checks for good.
+            terminalFocused = true;
+            observe(true, false);
+        };
         const cursor = () => observe(false, true);
         const cursorFromClick = (selection?: RendererSelection | null): void => {
             if (selection?.isStart === true && selection.behavior === "cell" &&
@@ -519,6 +530,12 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
         }));
     }
 
+    const terminalFocus = (): void => {
+        terminalFocused = true;
+        focusChanged();
+    };
+    const terminalBlur = (): void => { terminalFocused = false; };
+
     async function frame(): Promise<void> {
         guarded("reconcile issue marks", undefined, () => {
             if (attached?.editor.isDestroyed) detach();
@@ -535,6 +552,7 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
             attached?.focused() ? attached.ref : undefined),
         onChange: (callback) => subscribe(changes, callback),
         onCursorChange: (callback) => subscribe(cursors, callback),
+        hasTerminalFocus: () => terminalFocused,
     };
     // Keep stable style IDs for the orchestrator when OpenCode replaces its syntaxStyle.
     const syntax: SyntaxStyleApi = {
@@ -553,6 +571,8 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
         }
         focusRegistered = true;
         renderer.on("focused_editor", focusChanged);
+        renderer.on("focus", terminalFocus);
+        renderer.on("blur", terminalBlur);
         // A theme switch or mark-only clear can occur without a buffer event.
         if (renderer.setFrameCallback && renderer.removeFrameCallback) {
             frameRegistered = true;

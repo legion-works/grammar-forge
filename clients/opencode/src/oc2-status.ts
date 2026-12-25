@@ -3,7 +3,7 @@ import { createElement, effect, insert, setProp } from "@opentui/solid";
 import { createSignal, onCleanup } from "solid-js";
 import type { PanelController } from "./details-panel-view";
 
-export type BridgeState = "idle" | "checking" | "ready" | "unavailable";
+export type BridgeState = "idle" | "checking" | "ready" | "unavailable" | "unchecked";
 
 export function renderStatusSlot(
     controller: PanelController,
@@ -39,10 +39,11 @@ export function renderStatusSlot(
         if (!text && !hint) {
             if (state === "checking") return "GrammarForge: checking…";
             if (state === "unavailable") return "GrammarForge: bridge unavailable";
+            if (state === "unchecked") return "GrammarForge: text not checked";
             return "";
         }
         const count = suggestion ? formatIssueCounts(suggestion.total, suggestion.fixCount, { short: true }) : text;
-        const bridgeText = state === "checking" ? "checking…" : state === "idle" ? "" : `bridge ${state}`;
+        const bridgeText = state === "checking" ? "checking…" : state === "unchecked" ? "text not checked" : state === "idle" ? "" : `bridge ${state}`;
         return [count, hint, bridgeText].filter(Boolean).join(" · ");
     });
     return node;

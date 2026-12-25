@@ -293,6 +293,27 @@ describe("OC2 composer adapter", () => {
         },
     );
 
+    it("knows if the terminal has the focus and reports a change when it comes back", async () => {
+        const renderer = new FakeRenderer(fakeEditor());
+        const adapter = adapterModule.createComposerAdapter(renderer, vi.fn());
+        const changed = vi.fn();
+        adapter.prompt.onChange(changed);
+        await Promise.resolve();
+        changed.mockClear();
+        expect(adapter.prompt.hasTerminalFocus?.()).toBe(true);
+        renderer.emit("blur");
+        expect(adapter.prompt.hasTerminalFocus?.()).toBe(false);
+        // Typing proves the focus, also if the terminal did not report it.
+        (renderer.currentFocusedEditor as ReturnType<typeof fakeEditor>).insertText("x");
+        expect(adapter.prompt.hasTerminalFocus?.()).toBe(true);
+        renderer.emit("blur");
+        renderer.emit("focus");
+        await vi.waitFor(() => expect(changed).toHaveBeenCalled());
+        expect(adapter.prompt.hasTerminalFocus?.()).toBe(true);
+        adapter.dispose();
+        expect(renderer.eventNames()).toEqual([]);
+    });
+
     it("isolates a listener error, then detaches without observing later edits", async () => {
         const editor = fakeEditor();
         const renderer = new FakeRenderer(editor);

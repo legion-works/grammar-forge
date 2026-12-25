@@ -84,6 +84,8 @@ export interface PromptApi {
      * (packages/plugin/src/tui.ts). Optional: unpatched builds lack it.
      */
     onCursorChange?(callback: () => void): () => void;
+    /** False while a different window or terminal tab has the focus. */
+    hasTerminalFocus?(): boolean;
 }
 
 export interface SyntaxStyleApi {

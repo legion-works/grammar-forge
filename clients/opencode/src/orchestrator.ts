@@ -16,8 +16,10 @@
 // All state transitions call GF_TUI_DEBUG=1 file logging (see
 // src/debug.ts) for live-smoke instrumentation.
 
+import { createBridgeGate } from "@/api/bridge-gate";
 import { BridgeClient, type BridgeFetch, type SignalEvent } from "@/api/client";
 import { verifyByteSpan } from "@/api/offset";
+import { isTextRefused } from "@/api/status-error";
 import { buildRenderableItems, correctionReplacement, isAdvisory, isSpanStillValid, type RenderableItem } from "@/lib/pipeline";
 import { createSignalQueue } from "@/signal/queue";
 import { resolveCommonSettings } from "@/storage/settings-core";
@@ -325,7 +327,7 @@ export interface OrchestratorDeps {
      *  tui-entry.tsx. Path B swaps to promptRef.ghostText at one call-site. */
     ghostRenderer?: GhostRenderer;
     fetch?: BridgeFetch;
-    onBridgeState?: (state: "checking" | "ready" | "unavailable") => void;
+    onBridgeState?: (state: "checking" | "ready" | "unavailable" | "unchecked") => void;
 }
 
 /** Minimal shape of the item the panel needs to build its view-model.
@@ -369,7 +371,19 @@ export function startOrchestrator(
             ? ref.displaySpanFromCodeUnits(span)
             : displaySpanFromCodeUnits(ref.text, span, displayWidthOf);
     const client = new BridgeClient(settings.bridgeUrl, settings.allowRemoteBridge, deps?.fetch);
-    const signalQueue = createSignalQueue({ send: (events) => client.signal(events) });
+    const gate = createBridgeGate({
+        probe: () => client.health(),
+        isActive: () => Boolean(api.prompt?.ref()) && (api.prompt?.hasTerminalFocus?.() ?? true),
+        onRecovered: () => {
+            void signalQueue.flush();
+            deps?.onBridgeState?.("ready");
+            const ref = api.prompt?.ref();
+            if (ref) void runCheck(ref).catch(() => { logDebug("check failed outside bridge handling"); });
+        },
+    });
+    const signalQueue = createSignalQueue({
+        send: (events) => gate.isHeld() ? Promise.reject(new Error("bridge unavailable")) : client.signal(events),
+    });
     const correctFn = deps?.correct ?? ((req: CorrectRequest) => client.correct(req));
     const rephraseFn = deps?.rephrase ?? ((req: RephraseRequest) => client.rephrase(req));
     const completeFn = deps?.complete ?? ((req: CompleteRequest) => client.complete(req));
@@ -490,17 +504,21 @@ export function startOrchestrator(
         });
     };
 
+    const clearResult = (): void => {
+        state.items = [];
+        state.displaySpans = [];
+        state.checkedText = "";
+        clearActiveExtmarks();
+        detailsState.itemsChanged(0);
+        pushStatusLine();
+    };
+
     const runCheck = async (ref: PromptRef): Promise<void> => {
         if (api.prompt?.ref() !== ref) return;
         const text = ref.text;
         logDebug("check start", { textLength: text.length, seq: state.checkSeq + 1 });
         if (text === "") {
-            state.items = [];
-            state.displaySpans = [];
-            state.checkedText = "";
-            clearActiveExtmarks();
-            detailsState.itemsChanged(0);
-            pushStatusLine();
+            clearResult();
             logDebug("check empty (empty buffer, no suggestions)", {});
             return;
         }
@@ -547,6 +565,12 @@ export function startOrchestrator(
         const { text: bridgeText, ranges: secretRanges } = maskSecretShapes(pasteMaskedText, privateKeys);
         const maskedRanges = [...pasteRanges, ...secretRanges];
         const seq = ++state.checkSeq;
+        const check = gate.begin();
+        if (!check) {
+            clearResult();
+            deps?.onBridgeState?.("unavailable");
+            return;
+        }
         try {
             deps?.onBridgeState?.("checking");
             const res = await correctFn({
@@ -554,6 +578,8 @@ export function startOrchestrator(
                 source: SIGNAL_SOURCE,
                 ...(settings.advisorySuggestions ? { advisory: true } : {}),
             });
+            check.answered();
+            signalQueue.retryFailed();
             // Stale-seq guard: the ref-swap path bumps state.checkSeq to
             // invalidate every in-flight check against the OLD ref.
             if (seq !== state.checkSeq) {
@@ -629,10 +655,13 @@ export function startOrchestrator(
             const refreshPinnedView = pinnedItem !== undefined && isAdvisory(pinnedItem);
             detailsState.itemsChanged(state.items.length, state.items.map(snapshotOfItem), refreshPinnedView);
         } catch (e) {
-            if (seq === state.checkSeq && api.prompt?.ref() === ref && ref.text === text) {
-                deps?.onBridgeState?.("unavailable");
+            check.failed(e, seq === state.checkSeq);
+            if (seq === state.checkSeq) {
+                // The marks are for older text.
+                clearResult();
+                deps?.onBridgeState?.(isTextRefused(e) ? "unchecked" : "unavailable");
             }
-            // Bridge unreachable / errored: silent idle, retry on the next change.
+            // Bridge unreachable / errored: silent idle, the gate starts the next check.
             logDebug("check errored", {
                 message: e instanceof Error ? e.message : String(e),
             });
@@ -1835,6 +1864,7 @@ export function startOrchestrator(
 
     return (): void => {
         state.checkSeq++;
+        gate.stop();
         if (state.debounceTimer !== null) {
             clearTimeout(state.debounceTimer);
             state.debounceTimer = null;
