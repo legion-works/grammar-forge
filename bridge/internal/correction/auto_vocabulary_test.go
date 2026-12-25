@@ -2,6 +2,7 @@ package correction
 
 import (
 	"context"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -12,11 +13,15 @@ type autoVocabularyTestStore struct {
 	fakeStore
 	reads   int
 	accepts int
+	onRead  func()
 }
 
-func (st *autoVocabularyTestStore) AutoVocabularyWords(context.Context, int, bool) (map[string]struct{}, error) {
+func (st *autoVocabularyTestStore) AutoVocabularyWords(context.Context, AutoVocabularyRules) (map[string]struct{}, int, error) {
 	st.reads++
-	return map[string]struct{}{"florp": {}, "blorp": {}, "we": {}}, nil
+	if st.onRead != nil {
+		st.onRead()
+	}
+	return map[string]struct{}{"florp": {}, "blorp": {}, "we": {}}, 0, nil
 }
 
 func (st *autoVocabularyTestStore) LogAutoVocabularyAccept(ctx context.Context, id int64, replacement *string) (string, error) {
@@ -34,7 +39,7 @@ func TestAutoVocabularyFiltersNormalAndAdvisoryInEveryStage(t *testing.T) {
 		{Span: Span{15, 18}, NoCandidate: true, Model: ModelHarper, RuleID: "SpellCheck", Confidence: .95},
 	}}
 	svc := NewService(fakePB{}, []Corrector{fast}, nil, st, "test", fastPolicy())
-	svc.StartAutoVocabulary(t.Context(), st, 2, true, time.Hour)
+	svc.StartAutoVocabulary(t.Context(), st, AutoVocabularyRules{MinFlags: 2, TypoGuard: true}, time.Hour)
 	for _, advisory := range []bool{false, true} {
 		check := func(result Correction) {
 			t.Helper()
@@ -68,7 +73,7 @@ func TestAutoVocabularyAcceptRestoresCachedSpellingSuggestion(t *testing.T) {
 	}}
 	svc := NewService(fakePB{}, []Corrector{fast}, nil, st, "test", fastPolicy())
 	svc.SetSentenceCache(16)
-	svc.StartAutoVocabulary(t.Context(), st, 2, true, time.Hour)
+	svc.StartAutoVocabulary(t.Context(), st, AutoVocabularyRules{MinFlags: 2, TypoGuard: true}, time.Hour)
 	req := Request{Text: "Florp is here. Blorp is here."}
 	before, err := svc.Correct(t.Context(), req)
 	require.NoError(t, err)
@@ -92,12 +97,24 @@ func TestAutoVocabularyOffDoesNotQueryStore(t *testing.T) {
 	t.Parallel()
 	st := &autoVocabularyTestStore{}
 	svc := NewService(fakePB{}, []Corrector{fakeCorrector{name: string(ModelHarper)}}, nil, st, "test", fastPolicy())
-	svc.StartAutoVocabulary(t.Context(), st, 0, true, time.Hour)
+	svc.StartAutoVocabulary(t.Context(), st, AutoVocabularyRules{TypoGuard: true}, time.Hour)
 	_, err := svc.Correct(t.Context(), Request{Text: "Florp."})
 	require.NoError(t, err)
 	require.NoError(t, svc.Signal(t.Context(), 7, SignalAccepted, nil))
 	require.Zero(t, st.reads)
 	require.Zero(t, st.accepts)
-	svc.StartAutoVocabulary(t.Context(), st, 2, true, time.Hour)
+	svc.StartAutoVocabulary(t.Context(), st, AutoVocabularyRules{MinFlags: 2, TypoGuard: true}, time.Hour)
 	require.Equal(t, 1, st.reads)
+	svc.StartAutoVocabulary(t.Context(), st, AutoVocabularyRules{MinIgnored: 1}, time.Hour)
+	require.Equal(t, 2, st.reads)
+}
+
+func TestAutoVocabularyAcceptDuringRefreshRemovesWord(t *testing.T) {
+	t.Parallel()
+	st := &autoVocabularyTestStore{}
+	vocabulary := &autoVocabulary{store: st}
+	st.onRead = func() { require.NoError(t, vocabulary.recordAccept(t.Context(), 7, nil)) }
+	vocabulary.refresh(t.Context(), slog.Default(), AutoVocabularyRules{MinIgnored: 1})
+	require.NotContains(t, vocabulary.words, "florp")
+	require.Contains(t, vocabulary.words, "blorp")
 }

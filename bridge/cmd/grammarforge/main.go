@@ -40,6 +40,10 @@ func main() {
 		slog.Error("GF_AUTO_VOCABULARY_MIN_FLAGS must not be negative")
 		os.Exit(1)
 	}
+	if cfg.AutoVocabularyMinIgnored < 0 {
+		slog.Error("GF_AUTO_VOCABULARY_MIN_IGNORED must not be negative")
+		os.Exit(1)
+	}
 	slog.Info(
 		"starting grammarforge bridge",
 		"rest_addr", cfg.RESTAddr,
@@ -279,10 +283,14 @@ func main() {
 	if cfg.RejectSuppressionEnabled {
 		svc.SetRejectSuppressor(correction.NewRejectSuppressor(st, cfg.RejectSuppressionTTL))
 	}
-	if cfg.AutoVocabularyMinFlags > 0 {
+	if cfg.AutoVocabularyMinFlags > 0 || cfg.AutoVocabularyMinIgnored > 0 {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		svc.StartAutoVocabulary(ctx, st, cfg.AutoVocabularyMinFlags, cfg.AutoVocabularyTypoGuard, cfg.RejectSuppressionTTL)
+		svc.StartAutoVocabulary(ctx, st, correction.AutoVocabularyRules{
+			MinFlags:   cfg.AutoVocabularyMinFlags,
+			TypoGuard:  cfg.AutoVocabularyTypoGuard,
+			MinIgnored: cfg.AutoVocabularyMinIgnored,
+		}, cfg.RejectSuppressionTTL)
 	}
 
 	// Task 3/5 confidence calibration (GF_CONFIDENCE_CALIBRATION /

@@ -8,9 +8,19 @@ import (
 	"time"
 )
 
+// AutoVocabularyRules selects the words to hide. A word is hidden if one of the two rules selects it.
+type AutoVocabularyRules struct {
+	// MinFlags is the minimum number of recorded edits. 0 turns the rule off.
+	MinFlags int
+	// TypoGuard applies only to the MinFlags rule.
+	TypoGuard bool
+	// MinIgnored is the minimum number of corrections with an ignored edit. 0 turns the rule off.
+	MinIgnored int
+}
+
 // AutoVocabularyStore reads spelling history and records accepts that can change it.
 type AutoVocabularyStore interface {
-	AutoVocabularyWords(ctx context.Context, minimum int, guard bool) (map[string]struct{}, error)
+	AutoVocabularyWords(ctx context.Context, rules AutoVocabularyRules) (words map[string]struct{}, ignoredWords int, err error)
 	LogAutoVocabularyAccept(ctx context.Context, editID int64, appliedReplacement *string) (string, error)
 }
 
@@ -23,15 +33,15 @@ type autoVocabulary struct {
 }
 
 // StartAutoVocabulary loads the first set before serving requests. Cancel ctx to stop refreshes.
-func (s *Service) StartAutoVocabulary(ctx context.Context, store AutoVocabularyStore, minimum int, guard bool, period time.Duration) {
-	if minimum <= 0 {
+func (s *Service) StartAutoVocabulary(ctx context.Context, store AutoVocabularyStore, rules AutoVocabularyRules, period time.Duration) {
+	if rules.MinFlags <= 0 && rules.MinIgnored <= 0 {
 		return
 	}
 	if period <= 0 {
 		period = 5 * time.Minute
 	}
 	vocabulary := &autoVocabulary{store: store}
-	vocabulary.refresh(ctx, s.log, minimum, guard)
+	vocabulary.refresh(ctx, s.log, rules)
 	s.autoVocabulary = vocabulary
 	go func() {
 		ticker := time.NewTicker(period)
@@ -41,20 +51,20 @@ func (s *Service) StartAutoVocabulary(ctx context.Context, store AutoVocabularyS
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				vocabulary.refresh(ctx, s.log, minimum, guard)
+				vocabulary.refresh(ctx, s.log, rules)
 			}
 		}
 	}()
 }
 
-func (vocabulary *autoVocabulary) refresh(ctx context.Context, log *slog.Logger, minimum int, guard bool) {
+func (vocabulary *autoVocabulary) refresh(ctx context.Context, log *slog.Logger, rules AutoVocabularyRules) {
 	vocabulary.mu.Lock()
 	vocabulary.acceptsDuringRefresh = make(map[string]struct{})
 	vocabulary.mu.Unlock()
 
 	ctx, cancel := context.WithTimeout(ctx, rejectSuppressorRefreshTimeout)
 	defer cancel()
-	words, err := vocabulary.store.AutoVocabularyWords(ctx, minimum, guard)
+	words, ignoredWords, err := vocabulary.store.AutoVocabularyWords(ctx, rules)
 	vocabulary.mu.Lock()
 	if err == nil {
 		for word := range vocabulary.acceptsDuringRefresh {
@@ -70,7 +80,7 @@ func (vocabulary *autoVocabulary) refresh(ctx context.Context, log *slog.Logger,
 		log.Warn("auto vocabulary refresh failed; kept last set", "size", size)
 		return
 	}
-	log.Info("auto vocabulary rebuilt", "size", size)
+	log.Info("auto vocabulary rebuilt", "size", size, "ignored_rule_words", ignoredWords)
 }
 
 func (vocabulary *autoVocabulary) recordAccept(ctx context.Context, editID int64, appliedReplacement *string) error {

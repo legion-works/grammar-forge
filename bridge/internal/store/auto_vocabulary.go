@@ -19,16 +19,32 @@ const autoVocabularyQuery = `
 	WHERE model = 'harper' AND rule_id = 'SpellCheck'
 	GROUP BY original, first_candidate`
 
-// AutoVocabularyWords returns the lowercased originals that meet the threshold and have no veto.
-func (s *SQLite) AutoVocabularyWords(ctx context.Context, minimum int, guard bool) (map[string]struct{}, error) {
-	rows, err := s.db.QueryContext(ctx, autoVocabularyQuery, guard)
+// The order puts all rows of one correction together, so that the reader can count it one time.
+const ignoredWordsQuery = `
+	SELECT original, correction_id
+	FROM edits
+	WHERE signal = 'ignored' AND model = 'harper' AND rule_id = 'SpellCheck'
+	ORDER BY correction_id`
+
+// AutoVocabularyWords returns the lowercased originals that a rule selects and that have no accepted edit.
+// The number is the count of words that the MinIgnored rule selects.
+func (s *SQLite) AutoVocabularyWords(ctx context.Context, rules correction.AutoVocabularyRules) (map[string]struct{}, int, error) {
+	ignored := make(map[string]int)
+	if rules.MinIgnored > 0 {
+		var err error
+		if ignored, err = s.ignoredCorrections(ctx); err != nil {
+			return nil, 0, err
+		}
+	}
+	rows, err := s.db.QueryContext(ctx, autoVocabularyQuery, rules.TypoGuard)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer func() { _ = rows.Close() }()
 	type wordHistory struct {
-		flags int
-		veto  bool
+		flags    int
+		accepted bool
+		typo     bool
 	}
 	history := make(map[string]wordHistory)
 	for rows.Next() {
@@ -36,25 +52,58 @@ func (s *SQLite) AutoVocabularyWords(ctx context.Context, minimum int, guard boo
 		var flags int
 		var accepted bool
 		if err := rows.Scan(&original, &candidate, &flags, &accepted); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		// SQLite lowercases only ASCII. Group case variants here to match the request filter.
 		word := strings.ToLower(original)
 		entry := history[word]
 		entry.flags += flags
-		entry.veto = entry.veto || accepted || (guard && candidate != "" && withinOneSpellingEdit(word, strings.ToLower(candidate)))
+		entry.accepted = entry.accepted || accepted
+		entry.typo = entry.typo || (rules.TypoGuard && candidate != "" && withinOneSpellingEdit(word, strings.ToLower(candidate)))
 		history[word] = entry
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	words := make(map[string]struct{})
+	ignoredWords := 0
 	for word, entry := range history {
-		if entry.flags >= minimum && !entry.veto {
+		if entry.accepted {
+			continue
+		}
+		byIgnored := rules.MinIgnored > 0 && ignored[word] >= rules.MinIgnored
+		if byIgnored {
+			ignoredWords++
+		}
+		if byIgnored || (rules.MinFlags > 0 && entry.flags >= rules.MinFlags && !entry.typo) {
 			words[word] = struct{}{}
 		}
 	}
-	return words, nil
+	return words, ignoredWords, nil
+}
+
+// ignoredCorrections returns the number of corrections with an ignored spelling edit for each lowercased original.
+func (s *SQLite) ignoredCorrections(ctx context.Context) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, ignoredWordsQuery)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	counts := make(map[string]int)
+	last := make(map[string]int64)
+	for rows.Next() {
+		var original string
+		var correctionID int64
+		if err := rows.Scan(&original, &correctionID); err != nil {
+			return nil, err
+		}
+		word := strings.ToLower(original)
+		if previous, seen := last[word]; !seen || previous != correctionID {
+			counts[word]++
+			last[word] = correctionID
+		}
+	}
+	return counts, rows.Err()
 }
 
 func withinOneSpellingEdit(word, candidate string) bool {

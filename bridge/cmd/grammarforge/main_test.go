@@ -100,6 +100,18 @@ func TestStartupLogsSettingWarningsAsJSON(t *testing.T) {
 	}
 }
 
+func TestStartupRejectsNegativeAutoVocabularySettings(t *testing.T) {
+	for _, setting := range []string{"GF_AUTO_VOCABULARY_MIN_FLAGS", "GF_AUTO_VOCABULARY_MIN_IGNORED"} {
+		t.Run(setting, func(t *testing.T) {
+			t.Setenv(setting, "-1")
+			dir := t.TempDir()
+			output := runRejectedStartup(t, filepath.Join(dir, "corrections.db"), filepath.Join(dir, "user-dict.txt"))
+			require.Contains(t, output, setting+" must not be negative")
+			require.NotContains(t, output, "starting grammarforge bridge")
+		})
+	}
+}
+
 func runRejectedStartup(t *testing.T, dbPath, dictionaryPath string) string {
 	t.Helper()
 	t.Setenv("GF_DB_PATH", dbPath)

@@ -1,9 +1,15 @@
 package store
 
 import (
+	"context"
+	"maps"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/grammarforge/bridge/internal/correction"
+	"github.com/grammarforge/bridge/internal/prompt"
 	"github.com/stretchr/testify/require"
 )
 
@@ -52,14 +58,128 @@ func TestAutoVocabularyWords(t *testing.T) {
 		{"guarded", true, []string{"évor", "retain", "czr", "x"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			words, err := st.AutoVocabularyWords(t.Context(), 2, test.guard)
+			words, ignoredWords, err := st.AutoVocabularyWords(t.Context(), correction.AutoVocabularyRules{MinFlags: 2, TypoGuard: test.guard})
 			require.NoError(t, err)
+			require.Zero(t, ignoredWords)
 			require.Len(t, words, len(test.words))
 			for _, word := range test.words {
 				require.Contains(t, words, word)
 			}
 		})
 	}
+}
+
+func TestAutoVocabularyWordsByIgnoredCorrections(t *testing.T) {
+	t.Parallel()
+	st := newTestStore(t)
+	spelling := func(original, candidate string) correction.EditRecord {
+		return correction.EditRecord{Original: original, Replacement: candidate, RuleID: "SpellCheck", Model: correction.ModelHarper}
+	}
+	otherRule, gector := spelling("other", "pavilion"), spelling("other", "pavilion")
+	otherRule.RuleID, gector.Model = "OtherRule", correction.ModelGECToR
+	for _, message := range []struct {
+		signal correction.Signal
+		edits  []correction.EditRecord
+	}{
+		{correction.SignalIgnored, []correction.EditRecord{spelling("once", "pavilion"), spelling("ct", "cat")}},
+		// A message can have a word two times, with two case forms or two candidates.
+		{correction.SignalIgnored, []correction.EditRecord{
+			spelling("repeat", "pavilion"), spelling("other", "pavilion"), spelling("repeat", "pavilion"),
+			spelling("Éclat", "pavilion"), spelling("éclat", "precaution"),
+		}},
+		{correction.SignalIgnored, []correction.EditRecord{spelling("Éclat", "pavilion"), spelling("éclat", "precaution")}},
+		{correction.SignalIgnored, []correction.EditRecord{spelling("Évor", "pavilion"), spelling("ct", "cat")}},
+		{correction.SignalIgnored, []correction.EditRecord{spelling("ÉVOR", "precaution"), spelling("veto", "pavilion")}},
+		{correction.SignalIgnored, []correction.EditRecord{spelling("veto", "pavilion"), otherRule, gector}},
+		{correction.SignalAccepted, []correction.EditRecord{spelling("Veto", "pavilion")}},
+		{correction.SignalIgnored, []correction.EditRecord{otherRule, gector}},
+		{correction.SignalRejected, []correction.EditRecord{spelling("rejected", "pavilion"), spelling("once", "pavilion")}},
+		{correction.SignalRejected, []correction.EditRecord{spelling("rejected", "pavilion"), spelling("flagged", "pavilion")}},
+		{"", []correction.EditRecord{spelling("flagged", "pavilion"), spelling("flagged", "pavilion"), spelling("once", "pavilion")}},
+	} {
+		_, ids, err := st.LogCorrection(t.Context(), correction.Event{Edits: message.edits})
+		require.NoError(t, err)
+		for _, id := range ids {
+			if message.signal != "" {
+				require.NoError(t, st.LogSignal(t.Context(), id, message.signal, nil))
+			}
+		}
+	}
+	for _, test := range []struct {
+		name    string
+		rules   correction.AutoVocabularyRules
+		words   []string
+		ignored int
+	}{
+		{"one message", correction.AutoVocabularyRules{MinIgnored: 1}, []string{"ct", "once", "other", "repeat", "éclat", "évor"}, 6},
+		{"two messages", correction.AutoVocabularyRules{MinIgnored: 2}, []string{"ct", "éclat", "évor"}, 3},
+		{"three messages", correction.AutoVocabularyRules{MinIgnored: 3}, nil, 0},
+		{"guard does not apply", correction.AutoVocabularyRules{MinIgnored: 2, TypoGuard: true}, []string{"ct", "éclat", "évor"}, 3},
+		{"flags only", correction.AutoVocabularyRules{MinFlags: 3, TypoGuard: true}, []string{"flagged", "once", "éclat"}, 0},
+		{"flags keep a typo", correction.AutoVocabularyRules{MinFlags: 2, TypoGuard: true}, []string{"flagged", "once", "rejected", "repeat", "éclat", "évor"}, 0},
+		{"two rules", correction.AutoVocabularyRules{MinFlags: 3, TypoGuard: true, MinIgnored: 2}, []string{"ct", "flagged", "once", "éclat", "évor"}, 3},
+		{"off", correction.AutoVocabularyRules{}, nil, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			words, ignored, err := st.AutoVocabularyWords(t.Context(), test.rules)
+			require.NoError(t, err)
+			require.Equal(t, test.words, slices.Sorted(maps.Keys(words)))
+			require.Equal(t, test.ignored, ignored)
+		})
+	}
+}
+
+type spellingCorrector struct{}
+
+func (spellingCorrector) Name() correction.Model { return correction.ModelHarper }
+
+func (spellingCorrector) Correct(_ context.Context, req correction.Request) ([]correction.Suggestion, error) {
+	var suggestions []correction.Suggestion
+	for _, edit := range [][2]string{{"ct", "cat"}, {"blorp", ""}} {
+		word, candidate := edit[0], edit[1]
+		start := strings.Index(strings.ToLower(req.Text), word)
+		suggestions = append(suggestions, correction.Suggestion{
+			Span: correction.Span{Start: start, End: start + len(word)}, Replacement: candidate, NoCandidate: candidate == "",
+			Model: correction.ModelHarper, RuleID: "SpellCheck", Confidence: .95,
+		})
+	}
+	return suggestions, nil
+}
+
+func TestIgnoredMarksHideAWordInEveryStageUntilAnAccept(t *testing.T) {
+	t.Parallel()
+	st := newTestStore(t)
+	svc := correction.NewService(prompt.New("chat_instruct"), []correction.Corrector{spellingCorrector{}}, nil, st, "test",
+		correction.EscalationPolicy{MinConfidence: .7, MaxSentenceLen: 1000})
+	rules := correction.AutoVocabularyRules{MinIgnored: 2}
+	check := func(advisory bool, want int) []correction.Suggestion {
+		t.Helper()
+		var frames []correction.Correction
+		final, err := svc.CorrectStaged(t.Context(), correction.Request{Text: "the Ct and Blorp.", Advisory: advisory},
+			func(frame correction.Correction) { frames = append(frames, frame) })
+		require.NoError(t, err)
+		require.Len(t, frames, 1)
+		require.Len(t, frames[0].Suggestions, want)
+		require.Len(t, final.Suggestions, want)
+		return final.Suggestions
+	}
+	var last []correction.Suggestion
+	for range 2 {
+		svc.StartAutoVocabulary(t.Context(), st, rules, time.Hour)
+		last = check(true, 2)
+		for _, suggestion := range last {
+			require.NoError(t, svc.Signal(t.Context(), suggestion.ID, correction.SignalIgnored, nil))
+		}
+	}
+	svc.StartAutoVocabulary(t.Context(), st, rules, time.Hour)
+	check(false, 0)
+	check(true, 0)
+
+	require.NoError(t, svc.Signal(t.Context(), last[0].ID, correction.SignalAccepted, nil))
+	check(false, 1)
+	check(true, 1)
+	svc.StartAutoVocabulary(t.Context(), st, rules, time.Hour)
+	check(true, 1)
 }
 
 func TestLogAutoVocabularyAcceptReturnsOriginalOnlyForSpellCheck(t *testing.T) {

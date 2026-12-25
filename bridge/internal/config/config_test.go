@@ -594,6 +594,14 @@ func TestLoad_RejectSuppressionDefaults(t *testing.T) {
 		"GF_REJECT_SUPPRESSION_TTL_SECONDS must default 300 seconds")
 }
 
+func TestAutoVocabularyMinIgnored(t *testing.T) {
+	t.Parallel()
+	for value, want := range map[string]int{"": 0, "2": 2, "-1": -1, "two": 0} {
+		cfg := Load(func(key string) (string, bool) { return value, key == "GF_AUTO_VOCABULARY_MIN_IGNORED" })
+		require.Equal(t, want, cfg.AutoVocabularyMinIgnored, value)
+	}
+}
+
 func TestLoad_RejectSuppressionOverrides(t *testing.T) {
 	env := map[string]string{
 		"GF_REJECT_SUPPRESSION":             "true",
