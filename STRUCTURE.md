@@ -104,6 +104,7 @@ grammar-forge/
 - Purpose: Repo-root helper scripts.
 - `e2e.sh` checks the stack on a GPU host. `fetch-models.sh` puts GECToR and MiniLM assets in `bridge/models/` and LLM weights in `models/llm/`.
 - `fetch-models.sh --gector-only` downloads only the GECToR bundle. The full fetch removes LLVM bitcode sections from `libtokenizers.a` only if the archive contains them. Go 1.26.11 rejects these sections in CGo archives.
+- `build-macos-bridge.sh` builds the native macOS archive. `macos-install.sh` is its `install.sh`, and `macos-launch.sh` is the program that launchd starts. `test-macos-bridge.sh` tests the archive on a CI runner.
 - `smoke-bridge-image.sh` starts the bridge without an LLM. It checks `/health` and looks for a GECToR suggestion in the `/correct` response.
 
 **`.opencode/`:**
@@ -113,6 +114,7 @@ grammar-forge/
 **`.github/workflows/`:**
 - Purpose: CI configuration.
 - `ci.yml` runs `changes` and `secrets` for all pull requests. `ci-complete` checks that each gives `success`. It accepts `skipped` only for a check with a `false` path filter.
+- `macos-bridge` builds and tests the native macOS archive. `ci-complete` does not wait for it, because Mac runners are slow. Read its result before a release.
 - For Go changes, `go` checks the non-CGo build. `harper-cgo` tests Harper, its REST integration, and startup code. It also runs the GECToR and startup tests with `-tags ORT`.
 - `gate-regressions` tests the eval, script, and CI checks when their path filter is `true`. It does not run a live model eval.
 - `release-artifacts.yml` runs the smoke test for each bridge image on its native runner. The workflow makes the multi-architecture manifest only after the two native runners report success.

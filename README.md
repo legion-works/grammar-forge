@@ -108,6 +108,7 @@ Give the bridge write access to that directory. Dictionary updates replace the f
 ### macOS (Apple Silicon / Metal)
 
 The release workflow builds bridge images for `linux/amd64` and `linux/arm64`.
+To run the bridge without Docker, see [Native macOS bridge](#native-macos-bridge-apple-silicon).
 On macOS, run llama.cpp on the host to use Metal:
 
 Keep host port `8080` off untrusted networks. The example lets the container connect to the backend at the host address.
@@ -148,6 +149,77 @@ Do not set `COMPOSE_PROFILES=disabled` or `--profile disabled`.
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.override.yml up -d
 ```
+
+### Native macOS bridge (Apple Silicon)
+
+This package runs the fast path (Harper and GECToR) as a usual program. Docker, Homebrew, and administrator rights are not necessary. macOS 15 or newer and approximately 1 GB of disk space are necessary.
+
+Each release has the archive `grammarforge-bridge-VERSION-macos-arm64.tar.gz`. Replace `VERSION` with the release version:
+
+```bash
+curl -fLO https://github.com/legion-works/grammar-forge/releases/download/grammar-forge-vVERSION/grammarforge-bridge-VERSION-macos-arm64.tar.gz
+tar -xzf grammarforge-bridge-VERSION-macos-arm64.tar.gz
+./grammarforge-bridge-VERSION-macos-arm64/install.sh
+curl http://127.0.0.1:8000/health
+```
+
+The installer downloads the GECToR model (361 MB) and checks its digests. If you have the model files, use `install.sh --model-dir DIR`.
+The bridge starts at each login and starts again after a crash. It listens only on `127.0.0.1`.
+If no person is logged in at the screen, the installer tests the bridge and tells you that it starts at the next login.
+
+**Update.** Run `install.sh` from the new archive. It keeps your data and settings. If the new version does not become healthy, the installer starts the earlier version again.
+
+**Files.** The installer uses these paths in your home directory:
+
+| Path | Contents |
+|---|---|
+| `~/Library/Application Support/GrammarForge/settings.env` | Settings. An update does not change this file. |
+| `~/Library/Application Support/GrammarForge/data/` | Correction database, user dictionary, and optional thesaurus. |
+| `~/Library/Application Support/GrammarForge/models/` | GECToR model, and a copy of it for the low-memory mode. |
+| `~/Library/Application Support/GrammarForge/versions/` | Installed version and the version before it. `current` shows the active version. |
+| `~/Library/LaunchAgents/com.grammarforge.bridge.plist` | Start at login. |
+| `~/Library/Logs/GrammarForge/` | Logs, approximately 10 MB at most. |
+
+The settings file selects British English and no LLM. See [Bridge configuration](#bridge-configuration) for the settings. After a change, restart the bridge:
+
+```bash
+launchctl kickstart -k "gui/$(id -u)/com.grammarforge.bridge"
+```
+
+**Move your data.** Stop the bridge on the first computer, and copy its full `data/` directory to the Mac. If you do not stop it, the copy can miss the last corrections. Set `OLD_DATA` to the copy. The first step checks the database and changes nothing on the Mac:
+
+```bash
+OLD_DATA="$HOME/Downloads/data"
+DATA="$HOME/Library/Application Support/GrammarForge/data"
+cp "$OLD_DATA/corrections.db" "$DATA/new.db"
+if [ -f "$OLD_DATA/corrections.db-wal" ]; then cp "$OLD_DATA/corrections.db-wal" "$DATA/new.db-wal"; fi
+sqlite3 "$DATA/new.db" "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA quick_check;"
+```
+
+If the last line of the output is not `ok`, stop and copy the directory again. If it is `ok`, stop the bridge on the Mac and replace the database. The old database and dictionary stay in the directory with the date in their names:
+
+```bash
+launchctl bootout "gui/$(id -u)/com.grammarforge.bridge"
+DAY="$(date +%Y%m%d-%H%M%S)"
+sqlite3 "$DATA/corrections.db" "PRAGMA wal_checkpoint(TRUNCATE);"
+mv "$DATA/corrections.db" "$DATA/corrections-$DAY.db"
+rm -f "$DATA"/corrections.db-* "$DATA"/new.db-*
+mv "$DATA/new.db" "$DATA/corrections.db"
+mv "$DATA/user-dict.txt" "$DATA/user-dict-$DAY.txt"
+cp "$OLD_DATA/user-dict.txt" "$DATA/user-dict.txt"
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.grammarforge.bridge.plist"
+```
+
+For offline synonyms, also copy `mthesaur.txt` if the first computer has it.
+
+**Remove.** The first command keeps your data and settings. The second command also deletes them:
+
+```bash
+"$HOME/Library/Application Support/GrammarForge/current/install.sh" uninstall
+./grammarforge-bridge-VERSION-macos-arm64/install.sh uninstall --purge
+```
+
+To build the package on a Mac, install Go, Rust, and the Xcode command line tools. Then run `scripts/build-macos-bridge.sh`.
 
 ### CPU-only
 
@@ -242,6 +314,7 @@ Start the stack with `docker compose -f docker-compose.yml -f docker-compose.ove
 | `GF_FASTPATH_PAIRED_CAPITALIZATION` | `false` | Pairs a GECToR capitalization that the repair removed with punctuation that adds a sentence boundary. The bridge offers the pair as one edit in the response, not in previews. `GF_CAPITALIZATION_FIX` must be `true`. |
 | `GF_FASTPATH_PAIRED_CAPITALIZATION_MIN_CONFIDENCE` | `0.85` | Minimum confidence of the GECToR capitalization, not of the punctuation. If the value is not in `[0,1]`, the bridge uses the default. |
 | `GF_FASTPATH_SPELL_RANKING` | `false` | Drops some ambiguous Harper spelling suggestions after GECToR completes. |
+| `GF_GECTOR_LOW_MEMORY` | `false` | Uses approximately 350 MB less private memory and more time for each check. To prepare the model, run `go run ./cmd/map-weights MODEL_DIR/model.onnx MODEL_DIR` in `bridge/`. Without the prepared files, the bridge uses the usual model file and logs a warning. The native macOS package sets this to `true`. |
 | `GF_GECTOR_MIN_CONFIDENCE` | `0` (off) | Hides GECToR suggestions with a confidence below this value. If the value is not in `[0,1]`, the bridge uses the default. In the fast-path test, `0.7` gave a higher F0.5 and a lower recall. |
 | `GF_AUTO_VOCABULARY_MIN_FLAGS` | `0` (off) | Hides Harper `SpellCheck` suggestions for words with at least this many recorded flags and no accepted edits. The bridge rejects negative values. |
 | `GF_AUTO_VOCABULARY_TYPO_GUARD` | `true` | Applies only to `GF_AUTO_VOCABULARY_MIN_FLAGS`. Keeps suggestions if a recorded first candidate is at most one edit from the original word. An edit is an insertion, deletion, substitution, or swap of adjacent letters. The check ignores case. |
