@@ -87,6 +87,29 @@ describeNative("suggestion offsets in the OpenTUI editor", () => {
         expect(marks).toEqual([[2, 4], [5, 7], [9, 11]]);
     });
 
+    it("takes back the fixes of one apply-all with one undo each, in reverse order", async () => {
+        const text = "i am. He go. They was late.";
+        const run = start(text, [[0, 1, "I"], [9, 11, "goes"], [18, 21, "were"]]);
+        await vi.waitFor(() => expect(underlines()).toEqual([[0, 1], [9, 12], [18, 21]]));
+        run("applyAll");
+        expect(editor.plainText).toBe("I am. He goes. They were late.");
+        const undone = ["i am. He goes. They were late.", "i am. He go. They were late.", text];
+        for (const expected of undone) {
+            editor.undo();
+            expect(editor.plainText).toBe(expected);
+        }
+        for (const expected of [undone[1], undone[0], "I am. He goes. They were late."]) {
+            editor.redo();
+            expect(editor.plainText).toBe(expected);
+        }
+        for (const _ of undone) editor.undo();
+        // The undo of the host also restores old underlines. The adapter removes them before a frame.
+        await vi.waitFor(async () => {
+            await setup.renderOnce();
+            expect(underlines()).toEqual([[0, 1], [9, 12], [18, 21]]);
+        });
+    });
+
     it("skips a suggestion with an edge in a host grapheme", async () => {
         const run = start("cafe\u0301 go", [[3, 4, "a"], [7, 9, "goes"]]);
         await vi.waitFor(() => expect(underlines()).not.toEqual([]));

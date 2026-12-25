@@ -15,6 +15,9 @@ interface Editor {
         off(event: string, listener: Listener): void;
         cellOffsetToStringIndex?(offset: number): number;
         stringIndexToCellOffset?(index: number): number;
+        undo?(): unknown;
+        redo?(): unknown;
+        clear?(): void;
     };
     readonly extmarks: Omit<PromptExtmarks, "getAllForTypeId"> & {
         getTypeId(name: string): number | null;
@@ -53,6 +56,7 @@ interface Decoration {
 
 const issueType = "grammarforge-issue";
 const promptPartType = "prompt-part";
+const betweenStepsType = "grammarforge-between-steps";
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function composerCandidate(value: unknown): value is Editor {
@@ -128,6 +132,88 @@ function readPrompt(editor: Editor, partTypeId: number): PromptInfo {
     return { input, parts };
 }
 
+/**
+ * Makes one undo or redo move over both history steps of a replacement.
+ *
+ * The host keeps extmarks in its history, not only text. An invisible mark on the text between the two steps thus comes
+ * back only when the host moves to that step. The same text from other edits does not have the mark.
+ */
+function pairReplacementSteps(editor: Editor, release: (operation: string, action: () => void) => void) {
+    const buffer = editor.editBuffer;
+    const { undo, redo, clear } = buffer;
+    const steps = new Map<number, string>();
+    if (typeof undo !== "function" || typeof redo !== "function" || typeof clear !== "function") {
+        return { replace: () => false, dispose: () => undefined };
+    }
+    const typeId = editor.extmarks.registerType(betweenStepsType);
+    const moveOverPair = (move: () => unknown) => (): unknown => {
+        const result = move.call(buffer);
+        release("complete history step", () => {
+            if (steps.size === 0) return;
+            const between = editor.plainText;
+            const mark = editor.extmarks.getAllForTypeId(typeId).find(({ id }) => steps.get(id) === between);
+            if (!mark) return;
+            // If the second step fails, the next edits of the user keep the mark, so it is not proof any more.
+            steps.delete(mark.id);
+            move.call(buffer);
+            if (editor.plainText !== between) steps.set(mark.id, between);
+        });
+        return result;
+    };
+    const patched = {
+        undo: moveOverPair(undo),
+        redo: moveOverPair(redo),
+        // A clear removes the text but keeps the history, so the marks of the old prompt can come back.
+        clear() {
+            steps.clear();
+            clear.call(buffer);
+        },
+    };
+    Object.assign(buffer, patched);
+    return {
+        /** Returns false, with the initial text, if the host must do the replacement. */
+        replace(start: number, end: number, replacement: string, before: string, expected: string): boolean {
+            const text = editor.plainText;
+            const restore = (): void => {
+                for (let step = 0; step < 2 && editor.plainText !== text; step++) undo.call(buffer);
+                if (editor.plainText !== text) throw new Error("Cannot restore the composer text");
+            };
+            editor.setSelection(start, end);
+            editor.deleteSelection();
+            // If the deletion joins characters, the host moves the cursor after them.
+            if (editor.cursorOffset !== start) {
+                restore();
+                return false;
+            }
+            const between = editor.plainText;
+            let mark: number | undefined;
+            release("mark history step", () => { mark = editor.extmarks.create({ start: 0, end: 0, typeId, virtual: false }); });
+            try {
+                // The host saves the mark with the text between the steps when this edit starts.
+                editor.insertText(replacement);
+            } catch (error) {
+                restore();
+                throw error;
+            }
+            // An insertion goes after zero-width text, but one replacement by the host goes before it.
+            if (editor.plainText !== before + replacement + text.slice(before.length + expected.length)) {
+                restore();
+                return false;
+            }
+            release("remove history mark", () => {
+                if (mark !== undefined && editor.extmarks.delete(mark)) steps.set(mark, between);
+            });
+            return true;
+        },
+        dispose(): void {
+            steps.clear();
+            if (buffer.undo === patched.undo) buffer.undo = undo;
+            if (buffer.redo === patched.redo) buffer.redo = redo;
+            if (buffer.clear === patched.clear) buffer.clear = clear;
+        },
+    };
+}
+
 export function createComposerAdapter(host: unknown, onFailure: (reason: string) => void) {
     const renderer = host as Renderer;
     const changes = new Set<Listener>();
@@ -190,6 +276,7 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
         const alive = () => attached?.ref === ref && !editor.isDestroyed;
         const focused = () => alive() && renderer.currentFocusedEditor === editor;
         const ownMarks = () => editor.extmarks.getAllForTypeId(typeId);
+        const history = pairReplacementSteps(editor, release);
 
         const paint = (decoration: Decoration): void => {
             const style = editor.syntaxStyle;
@@ -320,7 +407,8 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
                 // Moving the cursor does not clear an active host selection.
                 editor.clearSelection();
                 logDebug("OC2 cleared host selection", { start, end });
-                if (start === end || !replacement || !editInOneStep(start, end, replacement, expected, before)) {
+                if (start === end || !replacement || (!editInOneStep(start, end, replacement, expected, before) &&
+                    !history.replace(start, end, replacement, before, expected))) {
                     if (start === end) editor.cursorOffset = start;
                     else editor.setSelection(start, end);
                     if (replacement) editor.insertText(replacement);
@@ -371,6 +459,7 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
                 renderer.on("selection", cursorFromClick);
             },
             dispose() {
+                release("restore history functions", history.dispose);
                 release("remove content listener", () => editor.editBuffer.off("content-changed", content));
                 release("remove cursor listener", () => editor.editBuffer.off("cursor-changed", cursor));
                 release("remove selection listener", () => renderer.off("selection", cursorFromClick));
