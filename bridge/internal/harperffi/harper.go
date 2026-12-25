@@ -81,6 +81,11 @@ var defaultDisabledRules = [...]string{
 	"Wanna",
 }
 
+// checksPerCache is the number of checks between two clears of the lint cache.
+// The cache helps when the user continues to type in the same text. After 100
+// checks it uses approximately 20 MB. Without a clear it grows to 100 MB.
+const checksPerCache = 100
+
 var warnMissingHarperRuleKey sync.Once
 
 // Options configures the Harper corrector.
@@ -129,6 +134,8 @@ type Harper struct {
 	// user-dictionary words are not recognised (harper-core assigns word
 	// metadata at parse time). Swapped under mu on hot-reload alongside grp.
 	dict *C.MergedDict
+	// checks counts the checks for checksPerCache. The mutex protects it.
+	checks int
 	// words is nil when Options.IndexWords is off.
 	words atomic.Pointer[[]string]
 	opts  Options
@@ -295,7 +302,12 @@ func freeCString(p *C.char) {
 // Correct returns Harper lints as byte-offset Suggestions. Harper reports CHAR
 // (rune) offsets, converted to byte offsets here; the structured suggestion kind
 // (replace/insert-after/remove) is read via harper_get_suggestion.
-func (h *Harper) Correct(_ context.Context, req correction.Request) ([]correction.Suggestion, error) {
+func (h *Harper) Correct(_ context.Context, req correction.Request) (suggestions []correction.Suggestion, err error) {
+	onHarperThread(func() { suggestions, err = h.correct(req) })
+	return suggestions, err
+}
+
+func (h *Harper) correct(req correction.Request) ([]correction.Suggestion, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
@@ -329,6 +341,9 @@ func (h *Harper) Correct(_ context.Context, req correction.Request) ([]correctio
 	}
 	defer C.harper_free_document(doc)
 
+	if h.checks++; h.checks%checksPerCache == 0 {
+		C.harper_lint_group_clear_cache(h.grp)
+	}
 	var count C.int32_t
 	lints := C.harper_get_lints(doc, h.grp, &count)
 	if lints == nil || count == 0 {

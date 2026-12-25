@@ -383,6 +383,22 @@ pub extern "C" fn harper_lint_group_rule_state(
     c_int::from(group.config.is_rule_enabled(key))
 }
 
+/// Drops the cached results of a lint group. The rules and their configuration stay.
+/// harper-core keeps the results of the last 1000 chunks and 1000 sentences, with one
+/// entry for each rule. A full cache uses approximately 100 MB, and its size is fixed.
+#[no_mangle]
+pub extern "C" fn harper_lint_group_clear_cache(lint_group: *mut LintGroup) {
+    if lint_group.is_null() {
+        return;
+    }
+    let group = unsafe { &mut *lint_group };
+    let config = group.config.clone();
+    // merge_from moves the rules, but not the caches.
+    let old = std::mem::replace(group, LintGroup::empty());
+    group.merge_from(old);
+    group.config = config;
+}
+
 /// Frees a lint group created by harper_create_lint_group.
 #[no_mangle]
 pub extern "C" fn harper_free_lint_group(lint_group: *mut LintGroup) {
@@ -683,6 +699,37 @@ mod tests {
 
         assert_eq!(count, 0);
         assert!(lints.is_null(), "a clean document must return NULL");
+    }
+
+    #[test]
+    fn clear_cache_keeps_rules_configuration_and_lints() {
+        harper_lint_group_clear_cache(ptr::null_mut());
+
+        let group = harper_create_lint_group_with_dialect(1);
+        let key = CString::new("AnA").unwrap();
+        assert_eq!(harper_lint_group_set_rule_enabled(group, key.as_ptr(), 0), 0);
+        let docs = [
+            "He go to a apple, and i recieve it.",
+            "The color of a apple. Its a nice day, isnt it?",
+        ]
+        .map(Document::new_plain_english_curated);
+
+        let state = |group: *mut LintGroup| {
+            let group = unsafe { &mut *group };
+            let rules: Vec<(String, bool)> = group
+                .iter_keys()
+                .map(|key| (key.to_owned(), group.config.is_rule_enabled(key)))
+                .collect();
+            (rules, docs.each_ref().map(|doc| group.organized_lints(doc)))
+        };
+        let before = state(group);
+        assert!(before.1.iter().all(|lints| lints.values().any(|l| !l.is_empty())));
+        harper_lint_group_clear_cache(group);
+        let after = state(group);
+        harper_free_lint_group(group);
+
+        assert_eq!(before, after);
+        assert!(after.0.contains(&("AnA".to_owned(), false)));
     }
 
     #[test]
