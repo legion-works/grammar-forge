@@ -30,7 +30,7 @@ func buildFastPath(cfg config.Config) ([]correction.Corrector, func()) {
 			"user_dict", cfg.HarperUserDictPath != "")
 	}
 
-	if g, err := gector.New(cfg.GECToRModelDir); err != nil {
+	if g, err := gector.NewWithOptions(cfg.GECToRModelDir, gector.Options{LowMemory: cfg.GECToRLowMemory}); err != nil {
 		slog.Warn("gector unavailable; running without it", "err", err)
 	} else {
 		// GF_GECTOR_PASSES (Task 7): cfg.GECToRPasses is already clamped to
@@ -38,7 +38,7 @@ func buildFastPath(cfg config.Config) ([]correction.Corrector, func()) {
 		// through. Default 1 makes SetPasses a no-op (New already sets 1).
 		g.SetPasses(cfg.GECToRPasses)
 		fast = append(fast, g)
-		slog.Info("fast path: gector loaded", "model_dir", cfg.GECToRModelDir, "passes", cfg.GECToRPasses)
+		slog.Info("fast path: gector loaded", "model_dir", cfg.GECToRModelDir, "passes", cfg.GECToRPasses, "low_memory", cfg.GECToRLowMemory)
 	}
 
 	cleanup := func() {

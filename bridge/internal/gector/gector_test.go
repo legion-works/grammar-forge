@@ -142,3 +142,57 @@ func TestGECToRAppliesVerbFormTransform(t *testing.T) {
 	}
 	require.Equal(t, "I saw it yesterday.", out, "GECToR should turn %q into %q with the verb-form vocab loaded", in, "I saw it yesterday.")
 }
+
+func TestGECToRLowMemoryGivesTheSameSuggestions(t *testing.T) {
+	if os.Getenv("GF_ORT_LIB_DIR") == "" {
+		t.Setenv("GF_ORT_LIB_DIR", "../../native")
+	}
+	source, err := filepath.Abs(modelDir(t))
+	require.NoError(t, err)
+	dir := t.TempDir()
+	for _, name := range []string{"config.json", "model.onnx", "tokenizer.json", "verb-form-vocab.txt"} {
+		require.NoError(t, os.Symlink(filepath.Join(source, name), filepath.Join(dir, name)))
+	}
+	suggest := func(opts Options) [][]correction.Suggestion {
+		g, err := NewWithOptions(dir, opts)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, g.Close()) }()
+		var all [][]correction.Suggestion
+		for _, text := range []string{"I has three cats", "She see the bird yesterday .", "This is correct."} {
+			suggestions, err := g.Correct(context.Background(), correction.Request{Text: text})
+			require.NoError(t, err)
+			for i := range suggestions {
+				suggestions[i].Confidence = 0 // The CPU kernels can round differently.
+			}
+			all = append(all, suggestions)
+		}
+		return all
+	}
+
+	want := suggest(Options{})
+	require.NotEmpty(t, want[0])
+	require.Empty(t, selectModelFile(dir, true), "without mapped files, the usual model file is necessary")
+	require.Equal(t, want, suggest(Options{LowMemory: true}))
+
+	require.NoError(t, WriteMappedModel(filepath.Join(dir, modelFile), dir))
+	require.Equal(t, mappedModelFile, selectModelFile(dir, true))
+	require.Equal(t, want, suggest(Options{LowMemory: true}))
+	require.Equal(t, modelFile, selectModelFile(dir, false))
+	require.Equal(t, want, suggest(Options{}))
+
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+	before, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.Truncate(filepath.Join(dir, mappedDataFile), 1<<20))
+	require.Equal(t, want, suggest(Options{LowMemory: true}), "with a short data file, the usual model file is necessary")
+	require.Contains(t, logs.String(), "cannot load the mapped weights")
+	after, err := os.Getwd()
+	require.NoError(t, err)
+	require.Equal(t, before, after, "a model that does not load must not change the working directory")
+
+	require.NoError(t, os.Remove(filepath.Join(dir, mappedDataFile)))
+	require.Equal(t, want, suggest(Options{LowMemory: true}), "without the data file, the usual model file is necessary")
+}

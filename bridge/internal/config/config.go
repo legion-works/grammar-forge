@@ -104,8 +104,11 @@ type Config struct {
 	// suppression.go, cache.go), so the clamp warning is emitted here via
 	// slog.Warn rather than deferred to fastpath_ort.go, the sole consumer —
 	// this also keeps the clamp behaviour unit-testable in config_test.go.
-	GECToRPasses  int
-	HarperEnabled bool
+	GECToRPasses int
+	// GECToRLowMemory (GF_GECTOR_LOW_MEMORY, default false) uses less memory
+	// and more time for each check (see gector.Options).
+	GECToRLowMemory bool
+	HarperEnabled   bool
 	// HarperMarkdown parses Harper input as Markdown so code spans, fenced code
 	// blocks, math, and HTML are masked unlintable (default true). Set
 	// GF_HARPER_MARKDOWN=false for plain-English parsing. HarperIgnoreLinkTitle
@@ -504,6 +507,7 @@ func Load(getenv Getenv) Config {
 
 		GECToRModelDir:                            get("GF_GECTOR_MODEL_DIR", "/models/gector"),
 		GECToRPasses:                              clampGECToRPasses(getInt("GF_GECTOR_PASSES", 1)),
+		GECToRLowMemory:                           getBool("GF_GECTOR_LOW_MEMORY", false),
 		HarperEnabled:                             getBool("GF_HARPER_ENABLED", true),
 		HarperMarkdown:                            getBool("GF_HARPER_MARKDOWN", true),
 		HarperIgnoreLinkTitle:                     getBool("GF_HARPER_IGNORE_LINK_TITLE", false),

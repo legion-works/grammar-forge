@@ -897,6 +897,7 @@ func TestLoadWarnsAboutUnreadableSettings(t *testing.T) {
 		{"readable duration", "GF_PERSONALIZATION_TTL", "10m", "", func(c Config) any { return c.PersonalizationTTL }, 10 * time.Minute},
 		{"empty duration", "GF_PERSONALIZATION_TTL", "", "", func(c Config) any { return c.PersonalizationTTL }, 5 * time.Minute},
 		{"boolean, default true", "GF_HARPER_ENABLED", "True", "false", func(c Config) any { return c.HarperEnabled }, false},
+		{"low memory", "GF_GECTOR_LOW_MEMORY", "true", "", func(c Config) any { return c.GECToRLowMemory }, true},
 		{"boolean, default false", "GF_FASTPATH_CHAT_FILTERS", "yes", "false", func(c Config) any { return c.FastPathChatFilters }, false},
 		{"true", "GF_FASTPATH_CHAT_FILTERS", "true", "", func(c Config) any { return c.FastPathChatFilters }, true},
 		{"TRUE", "GF_FASTPATH_CHAT_FILTERS", "TRUE", "", func(c Config) any { return c.FastPathChatFilters }, true},

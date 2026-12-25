@@ -7,6 +7,7 @@ package gector
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"github.com/knights-analytics/hugot/backends"
 	"github.com/knights-analytics/hugot/options"
 	"github.com/knights-analytics/hugot/pipelines"
+	ort "github.com/yalue/onnxruntime_go"
 )
 
 // GECToR is a process-wide ONNX Corrector. Build with -tags ORT.
@@ -31,21 +33,93 @@ type GECToR struct {
 	passes int
 }
 
-// New loads the INT8 ONNX model + tokenizer from modelDir. The ONNX runtime
-// library path is taken from $GF_ORT_LIB_DIR (default /usr/local/lib for the
-// container image; bridge/native during local dev).
-func New(modelDir string) (*GECToR, error) {
+// Options configures the ONNX session.
+type Options struct {
+	// LowMemory makes ONNX Runtime calculate with the weights in the mapped
+	// model file (see mappedModelFile). By default, ONNX Runtime keeps a copy
+	// of the weights in the layout of the CPU kernels. That copy makes each
+	// inference faster, but it uses more than 300 MB of private memory.
+	LowMemory bool
+}
+
+const modelFile = "model.onnx"
+
+// selectModelFile gives the name of the model file for hugot. An empty name lets
+// hugot use the only model file in the directory. With more than one model file,
+// hugot must have a name.
+func selectModelFile(modelDir string, lowMemory bool) string {
+	_, modelErr := os.Stat(filepath.Join(modelDir, mappedModelFile))
+	_, dataErr := os.Stat(filepath.Join(modelDir, mappedDataFile))
+	missing := errors.Join(modelErr, dataErr)
+	if lowMemory && missing == nil {
+		return mappedModelFile
+	}
+	if lowMemory {
+		slog.Warn("gector: no mapped weights; using the usual model file and more memory", "err", missing)
+	}
+	if modelErr != nil {
+		return ""
+	}
+	return modelFile
+}
+
+// New loads the model with the default options.
+func New(modelDir string) (*GECToR, error) { return NewWithOptions(modelDir, Options{}) }
+
+// NewWithOptions loads the INT8 ONNX model + tokenizer from modelDir. The ONNX
+// runtime library path is taken from $GF_ORT_LIB_DIR (default /usr/local/lib
+// for the container image; bridge/native during local dev).
+//
+// If the mapped files do not load, for example because a write to the disk was
+// not complete, it loads the usual model file.
+func NewWithOptions(modelDir string, opts Options) (*GECToR, error) {
+	name := selectModelFile(modelDir, opts.LowMemory)
+	if name != mappedModelFile {
+		return load(modelDir, name, opts)
+	}
+	// hugot changes the working directory while it loads a model. After an error
+	// it does not change it back, and modelDir can be a relative path.
+	workingDir, err := os.Getwd()
+	if err != nil {
+		return nil, fmt.Errorf("gector: %w", err)
+	}
+	g, mappedErr := load(modelDir, name, opts)
+	if mappedErr == nil {
+		return g, nil
+	}
+	slog.Warn("gector: cannot load the mapped weights; using the usual model file and more memory", "err", mappedErr)
+	if err := os.Chdir(workingDir); err != nil {
+		return nil, fmt.Errorf("gector: %w", err)
+	}
+	return load(modelDir, modelFile, opts)
+}
+
+func load(modelDir, name string, opts Options) (*GECToR, error) {
 	ortDir := os.Getenv("GF_ORT_LIB_DIR")
 	if ortDir == "" {
 		ortDir = "/usr/local/lib"
 	}
-	sess, err := hugot.NewORTSession(context.Background(), options.WithOnnxLibraryPath(ortDir))
+	// hugot has no option for session.disable_prepacking. It creates the ONNX
+	// session in NewPipeline from the options that this pointer shows.
+	var sessionOptions *options.Options
+	keepOptions := func(o *options.Options) error {
+		sessionOptions = o
+		return nil
+	}
+	sess, err := hugot.NewORTSession(context.Background(), options.WithOnnxLibraryPath(ortDir), keepOptions)
 	if err != nil {
 		return nil, fmt.Errorf("hugot session: %w", err)
 	}
+	if opts.LowMemory {
+		if err := skipWeightPacking(sessionOptions); err != nil {
+			_ = sess.Destroy()
+			return nil, err
+		}
+	}
 	cfg := backends.PipelineConfig[*pipelines.TokenClassificationPipeline]{
-		Name:      "gector",
-		ModelPath: modelDir,
+		Name:         "gector",
+		ModelPath:    modelDir,
+		OnnxFilename: name,
 		Options: []backends.PipelineOption[*pipelines.TokenClassificationPipeline]{
 			pipelines.WithoutAggregation(), // we group subwords ourselves
 		},
@@ -63,6 +137,17 @@ func New(modelDir string) (*GECToR, error) {
 		vocab = VerbVocab{}
 	}
 	return &GECToR{session: sess, pipeline: pipe, vocab: vocab, passes: 1}, nil
+}
+
+func skipWeightPacking(o *options.Options) error {
+	ortOptions, ok := o.BackendOptions.(*ort.SessionOptions)
+	if !ok {
+		return fmt.Errorf("hugot session options have type %T, want ONNX Runtime options", o.BackendOptions)
+	}
+	if err := ortOptions.AddSessionConfigEntry("session.disable_prepacking", "1"); err != nil {
+		return fmt.Errorf("disable weight packing: %w", err)
+	}
+	return nil
 }
 
 // Close releases the ONNX session.
