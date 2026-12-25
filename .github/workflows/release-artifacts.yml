@@ -191,6 +191,52 @@ jobs:
             clients/vencord/.output/*.zip \
             --clobber
 
+  # No other job needs this one. A failure here does not stop the images or the other packages.
+  build-macos-bridge:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The build script gets the version from the release tag.
+          fetch-depth: 0
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.12"
+          cache-dependency-path: bridge/go.sum
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: stable
+          rustflags: ''
+          cache-workspaces: bridge/native/harper-c
+
+      - name: Build the native macOS bridge
+        run: scripts/build-macos-bridge.sh
+
+      - name: Fetch GECToR model for the test
+        run: scripts/fetch-models.sh --gector-ci
+
+      - name: Test the archive through its installer
+        env:
+          CI: "true"
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          scripts/test-macos-bridge.sh \
+            "dist/macos/grammarforge-bridge-${TAG#grammar-forge-v}-macos-arm64.tar.gz" \
+            .cache/grammarforge/gector
+
+      - name: Upload the archive to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          gh release upload "$TAG" \
+            "dist/macos/grammarforge-bridge-${TAG#grammar-forge-v}-macos-arm64.tar.gz" \
+            --clobber
+
   # master is the release-only mirror — fast-forward to the published tag
   sync-master:
     runs-on: ubuntu-latest
