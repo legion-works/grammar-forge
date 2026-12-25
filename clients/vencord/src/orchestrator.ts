@@ -29,7 +29,9 @@ import {
 } from '@/lib/preview-advisory'
 import { appendInverseEdit, planUndo, type InverseEdit } from '@/lib/undo'
 import { applyScopedOverlayClear } from '@/lib/scoped-clear'
+import { createBridgeGate } from '@/api/bridge-gate'
 import { BridgeClient } from '@/api/client'
+import { isTextRefused } from '@/api/status-error'
 import { createSignalQueue, type SignalQueue } from '@/signal/queue'
 import { addWordToDictionary, type DictionaryDeps } from './dictionary'
 import { openRephraseFor, resolveRephraseScope, type RephraseDeps } from './rephrase'
@@ -212,6 +214,12 @@ interface FieldState {
      *  `phase === 'done'` / teardown. Per-field so two composers with
      *  overlapping phase windows don't share a sweep. */
     scanlineHandle: ScanlineHandle | null
+    /** Why the current text has no result ('' when it has one). */
+    notice: string
+    /** Check the text again when the bridge answers. */
+    recheckOnRecovery: boolean
+    /** The last edit is a paste. */
+    pasted: boolean
 }
 
 export interface OrchestratorApi {
@@ -230,6 +238,8 @@ export interface OrchestratorApi {
         byCategory: Partial<Record<string, number>>
         paused: boolean
         phase: Phase
+        /** Why the text has no result, for the tooltip. '' when it has one. */
+        notice: string
     }
     /** Subscribe to every render / pause-toggle / attach-detach event. The
      *  callback is invoked synchronously; unsubscribe via the returned fn. */
@@ -306,8 +316,31 @@ export function startOrchestrator(
         }
         return client
     }
+    const gate = createBridgeGate({
+        probe: () => refreshClient().health(),
+        isActive: () =>
+            !paused &&
+            document.visibilityState === 'visible' &&
+            document.hasFocus() &&
+            focusedTrackedField() !== null,
+        onRecovered: () => {
+            void signalQueue.flush()
+            for (const [el, st] of fields) {
+                if (!st.notice) continue
+                const text = getText(el)
+                const eligible =
+                    st.recheckOnRecovery && (!st.pasted || getConfig().checkPastedText)
+                if (text.trim() === '') showNoResult(el, st, '')
+                else if (eligible) void rerunFor(el)(text)
+                else showNoResult(el, st, 'text not checked')
+            }
+        },
+    })
     const bridgeSignals = createSignalQueue({
-        send: (events) => refreshClient().signal(events),
+        send: (events) =>
+            gate.isHeld()
+                ? Promise.reject(new Error('bridge unavailable'))
+                : refreshClient().signal(events),
     })
     // The bridge keeps only the latest signal of an edit. An accepted or
     // dismissed item can stay in `items` until the next check, and an
@@ -496,6 +529,7 @@ export function startOrchestrator(
                         getConfig().goals,
                         st.phase ?? 'done',
                         true, // onRephrase is wired in buildReviewPanelOptions
+                        st.notice,
                     )
                 } else {
                     debugLog(
@@ -570,6 +604,7 @@ export function startOrchestrator(
                     getConfig().goals,
                     st.phase ?? 'done',
                     true, // onRephrase is wired in buildReviewPanelOptions
+                    st.notice,
                 )
             } else {
                 debugLog(
@@ -577,6 +612,26 @@ export function startOrchestrator(
                 )
             }
         }
+    }
+
+    const showNoResult = (el: HTMLElement, st: FieldState, notice: string): void => {
+        st.items = []
+        st.phase = 'done'
+        st.notice = notice
+        renderField(el, st)
+    }
+
+    /** A draft without a check has no result. */
+    const noticeForDraft = (el: HTMLElement): string =>
+        getText(el).trim() === '' ? '' : 'text not checked'
+
+    /** The user pasted text that no check may send. */
+    const leaveUnchecked = (el: HTMLElement, st: FieldState): void => {
+        closePopoverFor(el)
+        // The answer to an older check is not for this text.
+        st.checkSeq += 1
+        st.recheckOnRecovery = false
+        if (!st.notice) showNoResult(el, st, 'text not checked')
     }
 
     const rerunFor =
@@ -596,6 +651,12 @@ export function startOrchestrator(
                 return
             }
             const seq = ++st.checkSeq
+            const check = gate.begin()
+            if (!check) {
+                st.recheckOnRecovery = true
+                showNoResult(el, st, 'bridge unavailable')
+                return
+            }
             debugLog('check start', { seq, textLen: text.length })
             // W3-3: streaming fast→slow. The bridge's /correct/stream returns
             // a `fast` frame (Harper + GECToR + cached LLM) then a `final`
@@ -608,17 +669,23 @@ export function startOrchestrator(
                 const res = await refreshClient().correctStream(
                     { text, source: 'vencord', advisory: getConfig().advisorySuggestions === true ? true : undefined },
                     (fastRes) => {
+                        check.heard()
                         if (seq !== st.checkSeq) return
                         st.items = buildRenderableItems(text, fastRes).items
                         st.phase = 'fast'
+                        st.notice = ''
                         debugLog('check fast', { seq, items: st.items.length })
                         renderField(el, st)
                     },
                 )
+                check.answered()
+                signalQueue.retryFailed()
                 if (seq !== st.checkSeq) return
                 const pending = getOpenPreviewAdvisory(openPopovers.get(el))
                 st.items = buildRenderableItems(text, res).items
                 st.phase = 'done'
+                st.notice = ''
+                st.recheckOnRecovery = false
                 debugLog('check done', { seq, items: st.items.length })
                 renderField(el, st)
                 reconcilePreviewAdvisory(pending, seq, st.items,
@@ -634,10 +701,14 @@ export function startOrchestrator(
                 // browser's catch path (state.phase = 'done' + clear items
                 // + re-render) so the field is consistent AND the next
                 // panel open reads phase='done' and skips the banner.
+                check.failed(e, seq === st.checkSeq)
                 if (seq === st.checkSeq) {
-                    st.items = []
-                    st.phase = 'done'
-                    renderField(el, st)
+                    st.recheckOnRecovery = !isTextRefused(e)
+                    showNoResult(
+                        el,
+                        st,
+                        isTextRefused(e) ? 'text not checked' : 'bridge unavailable',
+                    )
                 }
                 debugLog('check failed', e)
             }
@@ -1403,6 +1474,7 @@ export function startOrchestrator(
             // streaming LLM frame is still in flight, the panel shows
             // the streaming banner; once it lands, the LLM items appear.
             phase: st.phase,
+            notice: st.notice,
             // W3-3b follow-up: when the site is paused (togglePause flipped
             // `paused` to true), the panel renders the paused empty-state
             // — "GrammarForge is paused" + "Turn on for this site". The
@@ -1516,6 +1588,7 @@ export function startOrchestrator(
                     getConfig().goals,
                     stNow.phase ?? 'done',
                     true, // onRephrase is wired in buildReviewPanelOptions
+                    stNow.notice,
                 )
                 if (!restored) {
                     // Body gone — fall back to full rebuild.
@@ -1664,6 +1737,8 @@ export function startOrchestrator(
             st.items = []
             st.itemRects = []
             st.lastApplied = null
+            st.notice = noticeForDraft(el)
+            st.recheckOnRecovery = false
             // W3-3 follow-up: a paused composer must not show a stale
             // streaming scan-line. Reset phase so renderField's scan-line
             // gate (mount on 'fast' / remove on 'done') tears it down.
@@ -1717,6 +1792,7 @@ export function startOrchestrator(
         closePopoverFor(el)
         st.items = []
         st.phase = 'done'
+        if (st.notice === 'text not checked') st.notice = ''
         debugLog('send: composer emptied — clearing state', { seq: st.checkSeq })
         renderField(el, st)
     }
@@ -1881,6 +1957,7 @@ export function startOrchestrator(
             // unconditionally on any input event (paste / typing / drop)
             // — better no popover than a ghost-anchored one.
             closePopoverFor(el)
+            st.pasted = isPasteInput(inputType)
             if (decision === 'check') {
                 // Spec §3: scoped-clear BEFORE the debounced check
                 // returns. Mirrors the browser orchestrator's
@@ -1898,6 +1975,7 @@ export function startOrchestrator(
             else {
                 attachment.cancelPending()
                 clearPasteGrace(st)
+                leaveUnchecked(el, st)
             }
             return false
         }
@@ -1932,6 +2010,9 @@ export function startOrchestrator(
             phase: 'done',
             // W3-3 follow-up: scan-line is mounted on first `phase === 'fast'`.
             scanlineHandle: null,
+            notice: noticeForDraft(el),
+            recheckOnRecovery: false,
+            pasted: false,
         }
         fields.set(el, st)
         trackedFields.add(el)
@@ -2190,11 +2271,13 @@ export function startOrchestrator(
             if (!s) return
             if (paused) return
             if (getConfig().checkPastedText) {
+                s.pasted = true
                 armPasteGrace(el, s, attachment)
                 return
             }
             attachment.cancelPending()
             clearPasteGrace(s)
+            leaveUnchecked(el, s)
         }
         el.addEventListener('paste', onFieldPaste, { capture: true })
         cleanups.push(() => el.removeEventListener('paste', onFieldPaste, { capture: true }))
@@ -2364,6 +2447,15 @@ export function startOrchestrator(
     document.addEventListener('keydown', onKeydown, { capture: true })
     cleanups.push(() => document.removeEventListener('keydown', onKeydown, { capture: true }))
 
+    // Capture: a focus event of an element does not bubble to the window.
+    window.addEventListener('focus', gate.wake, { capture: true })
+    document.addEventListener('visibilitychange', gate.wake)
+    cleanups.push(() => {
+        gate.stop()
+        window.removeEventListener('focus', gate.wake, { capture: true })
+        document.removeEventListener('visibilitychange', gate.wake)
+    })
+
     // Track panel state transitions for the pill. The local `panelOpen`
     // mirror lets hidePill / renderField skip the pill update while the
     // W2b review panel is open (an update() during that window would
@@ -2430,6 +2522,7 @@ export function startOrchestrator(
                 byCategory: st ? tallyByCategory(st.items) : {},
                 paused,
                 phase,
+                notice: st?.notice ?? '',
             }
         },
         subscribe: (cb) => {

@@ -2044,8 +2044,9 @@ describe('vencord orchestrator — ignored signals for a sent message', () => {
         await tick()
     }
     /** stop() flushes the queue, so the result has every signal of the test. */
-    const allSignals = () => {
+    const allSignals = async () => {
         api.stop()
+        await tick()
         return signalMock.mock.calls.flatMap(([events]) => events)
     }
 
@@ -2078,7 +2079,7 @@ describe('vencord orchestrator — ignored signals for a sent message', () => {
         const composer = await mountChecked([TEH, FOXX])
         await send(composer)
         expect(api.getSummary().count).toBe(0)
-        expect(allSignals()).toEqual([ignored(11), ignored(12)])
+        expect(await allSignals()).toEqual([ignored(11), ignored(12)])
     })
 
     it('sends one signal for each mark when the hook runs two times and the settle timer ends', async () => {
@@ -2090,7 +2091,7 @@ describe('vencord orchestrator — ignored signals for a sent message', () => {
         await tick()
         api.messageSending()
         await tick(200)
-        expect(allSignals()).toEqual([ignored(11)])
+        expect(await allSignals()).toEqual([ignored(11)])
     })
 
     it('starts no observer when the message has no mark', async () => {
@@ -2102,7 +2103,7 @@ describe('vencord orchestrator — ignored signals for a sent message', () => {
         composer.textContent = ''
         await tick(200)
         expect(api.getSummary().count).toBe(0)
-        expect(allSignals()).toEqual([])
+        expect(await allSignals()).toEqual([])
     })
 
     it('does not give an error to Discord when the hook fails', async () => {
@@ -2139,7 +2140,7 @@ describe('vencord orchestrator — ignored signals for a sent message', () => {
         window.removeEventListener('error', uncaught)
         expect(measure).toHaveBeenCalled()
         expect(uncaught).not.toHaveBeenCalled()
-        expect(allSignals()).toEqual([ignored(11)])
+        expect(await allSignals()).toEqual([ignored(11)])
     })
 
     it('sends the signals when a different plugin delays the clear past the settle timer', async () => {
@@ -2149,7 +2150,7 @@ describe('vencord orchestrator — ignored signals for a sent message', () => {
         await tick(250)
         composer.textContent = ''
         await tick()
-        expect(allSignals()).toEqual([ignored(11)])
+        expect(await allSignals()).toEqual([ignored(11)])
     })
 
     it('sends the signals when the user types the next message immediately', async () => {
@@ -2159,7 +2160,7 @@ describe('vencord orchestrator — ignored signals for a sent message', () => {
         type(composer)
         composer.textContent = 'n'
         await tick(200)
-        expect(allSignals()).toEqual([ignored(11)])
+        expect(await allSignals()).toEqual([ignored(11)])
     })
 
     it.each(['focus loss', 'channel change'])('sends nothing on a %s', async (action) => {
@@ -2167,7 +2168,7 @@ describe('vencord orchestrator — ignored signals for a sent message', () => {
         if (action === 'focus loss') composer.blur()
         else composer.parentElement?.remove()
         await tick(50)
-        expect(allSignals()).toEqual([])
+        expect(await allSignals()).toEqual([])
     })
 
     it('sends nothing when the user deletes the text', async () => {
@@ -2175,7 +2176,7 @@ describe('vencord orchestrator — ignored signals for a sent message', () => {
         press(composer, 'Backspace')
         composer.textContent = ''
         await tick(200)
-        expect(allSignals()).toEqual([])
+        expect(await allSignals()).toEqual([])
     })
 
     it('sends nothing when the composer becomes empty without a message', async () => {
@@ -2183,7 +2184,7 @@ describe('vencord orchestrator — ignored signals for a sent message', () => {
         press(composer, 'Enter')
         composer.textContent = ''
         await tick(200)
-        expect(allSignals()).toEqual([])
+        expect(await allSignals()).toEqual([])
     })
 
     it('sends nothing when Enter leaves the text in the composer', async () => {
@@ -2191,7 +2192,7 @@ describe('vencord orchestrator — ignored signals for a sent message', () => {
         press(composer, 'Enter')
         await tick(200)
         expect(api.getSummary().count).toBe(1)
-        expect(allSignals()).toEqual([])
+        expect(await allSignals()).toEqual([])
     })
 
     it.each(['key', 'mouse edit', 'focus loss', 'pause'])(
@@ -2207,7 +2208,7 @@ describe('vencord orchestrator — ignored signals for a sent message', () => {
             else api.togglePause()
             composer.textContent = ''
             await tick(200)
-            expect(allSignals()).toEqual([])
+            expect(await allSignals()).toEqual([])
         },
     )
 
@@ -2215,13 +2216,13 @@ describe('vencord orchestrator — ignored signals for a sent message', () => {
         const advisory = { ...TEH, replacements: ['the'], applyable: false }
         const composer = await mountChecked([advisory, FOXX], true)
         await send(composer)
-        expect(allSignals()).toEqual([ignored(12)])
+        expect(await allSignals()).toEqual([ignored(12)])
     })
 
     it('sends nothing for a preview item without an id', async () => {
         const composer = await mountChecked([{ ...TEH, id: undefined }, FOXX])
         await send(composer)
-        expect(allSignals()).toEqual([ignored(12)])
+        expect(await allSignals()).toEqual([ignored(12)])
     })
 
     it('does not replace the signal of an accepted item', async () => {
@@ -2251,7 +2252,7 @@ describe('vencord orchestrator — ignored signals for a sent message', () => {
             ).toContain('Fixed'),
         )
         await send(composer)
-        expect(allSignals()).toEqual([{ ...ignored(11), action: 'accepted' }, ignored(12)])
+        expect(await allSignals()).toEqual([{ ...ignored(11), action: 'accepted' }, ignored(12)])
     })
 
     it('does not replace the signal of a dismissed item that the user shows again', async () => {
@@ -2267,14 +2268,14 @@ describe('vencord orchestrator — ignored signals for a sent message', () => {
         undo?.click()
         expect(api.getSummary().count).toBe(1)
         await send(composer)
-        expect(allSignals()).toEqual([{ ...ignored(11), action: 'rejected' }])
+        expect(await allSignals()).toEqual([{ ...ignored(11), action: 'rejected' }])
     })
 
     it('sends nothing for a mark that is not at its position in the sent text', async () => {
         const composer = await mountChecked([TEH, FOXX])
         composer.textContent = 'the quick foxx'
         await send(composer)
-        expect(allSignals()).toEqual([ignored(12)])
+        expect(await allSignals()).toEqual([ignored(12)])
     })
 
     it('sends nothing during a pause, also when a check result comes after the pause', async () => {
@@ -2287,7 +2288,7 @@ describe('vencord orchestrator — ignored signals for a sent message', () => {
         finish(reply([TEH]))
         await tick()
         await send(composer)
-        expect(allSignals()).toEqual([])
+        expect(await allSignals()).toEqual([])
     })
 
     it.each(['before', 'after'])(
@@ -2324,7 +2325,7 @@ describe('vencord orchestrator — ignored signals for a sent message', () => {
             await tick(200)
 
             expect(api.getSummary().count).toBe(0)
-            expect(allSignals()).toEqual([ignored(11)])
+            expect(await allSignals()).toEqual([ignored(11)])
         },
     )
 
@@ -2336,7 +2337,7 @@ describe('vencord orchestrator — ignored signals for a sent message', () => {
         expect(api.messageSending()).toBeUndefined()
         composer.textContent = ''
         await tick()
-        expect(allSignals()).toEqual([ignored(11)])
+        expect(await allSignals()).toEqual([ignored(11)])
         await tick()
         expect(warn).toHaveBeenCalledOnce()
     })

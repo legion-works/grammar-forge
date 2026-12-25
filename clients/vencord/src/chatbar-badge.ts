@@ -18,8 +18,11 @@ export function badgeStateFor(summary: {
     count: number
     paused: boolean
     phase: 'fast' | 'done'
+    notice?: string
 }): BadgeState {
     if (summary.paused) return null
+    // The text has no result, so the green check would be wrong.
+    if (summary.notice) return null
     if (summary.count > 0) return 'count'
     return summary.phase === 'fast' ? 'pip' : 'clean'
 }

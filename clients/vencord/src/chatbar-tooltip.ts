@@ -3,6 +3,11 @@
 // bundle never has to resolve Vencord's ambient modules under vitest.
 import { formatIssueCounts } from '@/lib/issue-counts'
 
-export function tooltipFor(summary: { count: number; fixCount?: number; paused: boolean }): string {
-    return `GrammarForge: ${summary.paused ? 'paused' : formatIssueCounts(summary.count, summary.fixCount)}`
+export function tooltipFor(summary: {
+    count: number
+    fixCount?: number
+    paused: boolean
+    notice?: string
+}): string {
+    return `GrammarForge: ${summary.paused ? 'paused' : summary.notice || formatIssueCounts(summary.count, summary.fixCount)}`
 }
