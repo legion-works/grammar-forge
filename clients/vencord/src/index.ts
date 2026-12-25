@@ -129,6 +129,11 @@ export default definePlugin({
         )
         moveChatBarButtonFirst('GrammarForge')
     },
+    // Vencord waits for the result of this listener before it sends the
+    // message, and a result can cancel the message. Return nothing.
+    onBeforeMessageSend() {
+        orchestrator?.messageSending()
+    },
     stop() {
         orchestrator?.stop()
         orchestrator = null

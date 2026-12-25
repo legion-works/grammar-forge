@@ -30,7 +30,7 @@ import {
 import { appendInverseEdit, planUndo, type InverseEdit } from '@/lib/undo'
 import { applyScopedOverlayClear } from '@/lib/scoped-clear'
 import { BridgeClient } from '@/api/client'
-import { createSignalQueue } from '@/signal/queue'
+import { createSignalQueue, type SignalQueue } from '@/signal/queue'
 import { addWordToDictionary, type DictionaryDeps } from './dictionary'
 import { openRephraseFor, resolveRephraseScope, type RephraseDeps } from './rephrase'
 import { configureVencordDebug, debugLog } from './debug-log'
@@ -186,6 +186,9 @@ interface FieldState {
      *  listener on Enter arms this 150ms timer; on fire, if the composer
      *  is empty, the field state is cleared. null = no timer pending. */
     sendSettleTimer: ReturnType<typeof setTimeout> | null
+    /** Waits for the clear of the composer after Vencord reports a send. The
+     *  next user action in the field stops it. null = no send in progress. */
+    pendingSend: MutationObserver | null
     highlightLayer: HighlightLayer | null
     /** Index of the item the pointer is currently hovering (parallel to
      *  items), or null when nothing is hovered. Drives the per-word
@@ -242,6 +245,9 @@ export interface OrchestratorApi {
      *  false, rerunFor is a no-op, every field's items are cleared and
      *  popovers closed; on resume, the focused composer is re-checked. */
     togglePause: () => void
+    /** Vencord calls this before it sends a message. When the composer is
+     *  empty, each mark of the message gets one 'ignored' signal. */
+    messageSending: () => void
 }
 
 /** Back-compat alias. Older callers (and the v1 plugin entry) reference
@@ -300,9 +306,20 @@ export function startOrchestrator(
         }
         return client
     }
-    const signalQueue = createSignalQueue({
+    const bridgeSignals = createSignalQueue({
         send: (events) => refreshClient().signal(events),
     })
+    // The bridge keeps only the latest signal of an edit. An accepted or
+    // dismissed item can stay in `items` until the next check, and an
+    // 'ignored' signal for it would replace the signal of the user.
+    const signaledIds = new Set<number>()
+    const signalQueue: SignalQueue = {
+        ...bridgeSignals,
+        enqueue: (event) => {
+            if (event.id !== undefined) signaledIds.add(event.id)
+            bridgeSignals.enqueue(event)
+        },
+    }
     const overlay = createOverlayHost()
     // W3-4: Vencord is always dark (Discord is always dark). Set the
     // data-gf-theme attribute on the host so the design tokens resolve
@@ -1643,6 +1660,7 @@ export function startOrchestrator(
         debugLog('pause toggle', { paused })
         for (const [el, st] of fields) {
             closePopoverFor(el)
+            dropPendingSend(st)
             st.items = []
             st.itemRects = []
             st.lastApplied = null
@@ -1669,6 +1687,77 @@ export function startOrchestrator(
             const focused = focusedTrackedField()
             if (focused) void rerunFor(focused)(getText(focused))
         }
+    }
+
+    const isComposerEmpty = (el: HTMLElement): boolean => getText(el).trim().length === 0
+
+    const dropPendingSend = (st: FieldState): void => {
+        st.pendingSend?.disconnect()
+        st.pendingSend = null
+    }
+
+    /** The marks that an 'ignored' signal can describe, for the current text.
+     *  A check that started before a pause can put items in a paused field. */
+    const marksInText = (el: HTMLElement, st: FieldState): RenderableItem[] => {
+        if (paused) return []
+        const text = getText(el)
+        return st.items.filter(
+            (item) =>
+                typeof item.id === 'number' && !isAdvisory(item) && isSpanStillValid(text, item),
+        )
+    }
+
+    // Composer emptied by send. Invalidate any in-flight check (seq guard
+    // drops its late result) and kill the pending debounced check for the
+    // pre-send text so it can't land afterward and re-render stale items.
+    const clearSentField = (el: HTMLElement, st: FieldState): void => {
+        st.checkSeq++
+        st.attachment.cancelPending()
+        clearPasteGrace(st)
+        closePopoverFor(el)
+        st.items = []
+        st.phase = 'done'
+        debugLog('send: composer emptied — clearing state', { seq: st.checkSeq })
+        renderField(el, st)
+    }
+
+    /** An error of the send tracking must not go into the code of Discord. */
+    const runSendStep = (step: () => void): void => {
+        try {
+            step()
+        } catch (e) {
+            debugLog('send', 'tracking failed', e)
+        }
+    }
+
+    const sendIgnoredSignals = (marks: readonly RenderableItem[]): void => {
+        for (const { id, category } of marks) {
+            if (id === undefined || signaledIds.has(id)) continue
+            signalQueue.enqueue({ id, action: 'ignored', category, source: 'vencord' })
+        }
+    }
+
+    // Two events together prove a send. The Vencord hook alone is not
+    // sufficient: a plugin that runs after this one can cancel the message, and
+    // the text then stays in the composer. An empty composer alone is not
+    // sufficient: the user can delete the text, and a command also clears it.
+    const trackSend = (): void => {
+        const el = focusedTrackedField()
+        const st = el ? fields.get(el) : undefined
+        if (!el || !st) return
+        dropPendingSend(st)
+        const marks = marksInText(el, st)
+        if (marks.length === 0) return
+        const finishSend = (): void => {
+            if (!isComposerEmpty(el)) return
+            dropPendingSend(st)
+            runSendStep(() => sendIgnoredSignals(marks))
+            clearSentField(el, st)
+        }
+        // Not a timer: a slow plugin can delay the clear for longer than any
+        // fixed time, and the user can type again before a timer ends.
+        st.pendingSend = new MutationObserver(() => runSendStep(finishSend))
+        st.pendingSend.observe(el, { childList: true, characterData: true, subtree: true })
     }
 
     // Shared, rAF-coalesced scroll/resize loop. Re-measures every tracked
@@ -1779,6 +1868,8 @@ export function startOrchestrator(
         // fire synchronously during createFieldAttachment.
         let attachment: FieldAttachment
         const onInputEvent = (inputType: string): boolean => {
+            const edited = fields.get(el)
+            if (edited) dropPendingSend(edited)
             if (paused) return false
             const decision = inputGate(inputType, {
                 checkPastedText: getConfig().checkPastedText,
@@ -1831,6 +1922,7 @@ export function startOrchestrator(
             checkSeq: nextCheckSeq(),
             pasteGraceTimer: null,
             sendSettleTimer: null,
+            pendingSend: null,
             highlightLayer: null,
             hoverItemIndex: null,
             lastApplied: null,
@@ -2060,6 +2152,7 @@ export function startOrchestrator(
             if (withinGf) return
             const s = fields.get(el)
             if (!s) return
+            dropPendingSend(s)
             // Hide the hover tooltip on genuine field exit (mirrors browser
             // client's hideTooltipNow call in onFieldBlur).
             hideTooltipNow()
@@ -2113,9 +2206,10 @@ export function startOrchestrator(
         // (items, phase, highlights, popover, badge all flip to clean).
         // Gated: plain Enter only (Shift+Enter = newline, isComposing = IME).
         const onFieldKeydown = (e: KeyboardEvent): void => {
-            if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
             const s = fields.get(el)
             if (!s) return
+            dropPendingSend(s)
+            if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
             // Clear any prior settle timer before arming a new one (rapid
             // sends should not stack timers).
             if (s.sendSettleTimer != null) {
@@ -2126,22 +2220,8 @@ export function startOrchestrator(
                 if (!settleSt) return
                 settleSt.sendSettleTimer = null
                 if (!el.isConnected) return
-                const text = getText(el)
-                if (text.trim().length > 0) return
-                // Composer emptied by send. Invalidate any in-flight check
-                // (seq guard drops its late result) and kill the pending
-                // debounced check for the pre-send text so it can't land
-                // afterward and re-render stale items.
-                settleSt.checkSeq++
-                attachment.cancelPending()
-                clearPasteGrace(settleSt)
-                closePopoverFor(el)
-                settleSt.items = []
-                settleSt.phase = 'done'
-                debugLog('send settle: composer emptied — clearing state', {
-                    seq: settleSt.checkSeq,
-                })
-                renderField(el, settleSt)
+                if (!isComposerEmpty(el)) return
+                clearSentField(el, settleSt)
             }, 150)
         }
         el.addEventListener('keydown', onFieldKeydown, { capture: true })
@@ -2152,6 +2232,7 @@ export function startOrchestrator(
         const st = fields.get(el)
         if (!st) return
         clearPasteGrace(st)
+        dropPendingSend(st)
         if (st.sendSettleTimer != null) {
             clearTimeout(st.sendSettleTimer)
             st.sendSettleTimer = null
@@ -2361,5 +2442,6 @@ export function startOrchestrator(
         hidePill,
         togglePanel,
         togglePause,
+        messageSending: () => runSendStep(trackSend),
     }
 }

@@ -66,7 +66,7 @@ shows an Undo toast that re-enables them.
 6. Discord search box stays underline-free (composer gate).
 7. Inline message edit (`e` on your own message) → checking works there.
 8. Disable plugin in settings → overlays vanish; re-enable → works without restart.
-9. `curl localhost:8000/stats` → accepted/ignored counts move after Apply/Ignore.
+9. Run `curl localhost:8000/stats` after each step. **Apply** increases `edits_accepted`. **Ignore once** increases `edits_rejected`. A sent message increases `edits_ignored` by one for each underline that is on the text when you send it. Advisories do not count.
 10. Stop the bridge → typing logs no console errors (silent idle); restart bridge → next edit checks.
 11. Hover the chat-bar button → status pill appears anchored to it.
 12. Click the chat-bar button → corrections panel opens with the active composer's items.

@@ -1971,3 +1971,373 @@ describe('vencord orchestrator — send-clears-state (Enter send path)', () => {
         wrapper.remove()
     })
 })
+
+describe('vencord orchestrator — ignored signals for a sent message', () => {
+    let api: OrchestratorApi
+    const cfg: GrammarForgeConfig = {
+        bridgeUrl: 'http://localhost',
+        realtimeDelayMs: 0,
+        acceptHotkey: 'ctrl+.',
+        rephraseHotkey: 'ctrl+/',
+        checkPastedText: false,
+        allowRemoteBridge: false,
+        debugLogging: false,
+        goals: { audience: 'general', formality: 'neutral' },
+    }
+    const TEXT = 'teh quick foxx'
+    const TEH = {
+        id: 11,
+        span: { start: 0, end: 3 },
+        replacement: 'the',
+        model: 'harper',
+        category: 'spelling',
+    } as const
+    const FOXX = {
+        id: 12,
+        span: { start: 10, end: 14 },
+        replacement: 'fox',
+        model: 'harper',
+        category: 'spelling',
+    } as const
+    const ignored = (id: number) => ({
+        id,
+        action: 'ignored',
+        category: 'spelling',
+        source: 'vencord',
+    })
+    const originalGetClientRects = Range.prototype.getClientRects
+
+    beforeEach(() => {
+        correctStreamMock.mockReset()
+        signalMock.mockClear()
+        Range.prototype.getClientRects = () => [new DOMRect(0, 0, 10, 10)] as unknown as DOMRectList
+    })
+    afterEach(() => {
+        api.stop()
+        vi.restoreAllMocks()
+        Range.prototype.getClientRects = originalGetClientRects
+        document.querySelectorAll('[data-grammarforge-overlay]').forEach((el) => el.remove())
+        document.querySelectorAll('.channelTextArea_inner').forEach((el) => el.remove())
+    })
+
+    const reply = (suggestions: CorrectResponse['suggestions'], original = TEXT) => ({
+        original,
+        suggestions,
+        score: 60,
+    })
+    const tick = (ms = 0) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+    const type = (el: HTMLElement) =>
+        el.dispatchEvent(
+            new InputEvent('beforeinput', { inputType: 'insertText', bubbles: true, data: 'x' }),
+        )
+    const press = (el: HTMLElement, key: string) =>
+        el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+    const overlayButton = (action: string) =>
+        document
+            .querySelector('[data-grammarforge-overlay]')
+            ?.shadowRoot?.querySelector<HTMLButtonElement>(`.gf-card [data-action="${action}"]`)
+    /** Enter, the Vencord hook, then the clear by Discord. */
+    const send = async (el: HTMLElement) => {
+        press(el, 'Enter')
+        api.messageSending()
+        el.textContent = ''
+        await tick()
+    }
+    /** stop() flushes the queue, so the result has every signal of the test. */
+    const allSignals = () => {
+        api.stop()
+        return signalMock.mock.calls.flatMap(([events]) => events)
+    }
+
+    async function mountChecked(
+        suggestions: CorrectResponse['suggestions'],
+        advisorySuggestions = false,
+    ): Promise<HTMLElement> {
+        correctStreamMock.mockResolvedValueOnce(reply(suggestions))
+        api = startOrchestrator(
+            () => ({ ...cfg, advisorySuggestions }),
+            () => {},
+        )
+        const composer = document.createElement('div')
+        composer.setAttribute('role', 'textbox')
+        composer.setAttribute('contenteditable', 'true')
+        composer.tabIndex = 0
+        composer.textContent = TEXT
+        const wrapper = document.createElement('div')
+        wrapper.className = 'channelTextArea_inner'
+        wrapper.appendChild(composer)
+        document.body.appendChild(wrapper)
+        await tick(50)
+        composer.focus()
+        type(composer)
+        await vi.waitFor(() => expect(api.getSummary().count).toBe(suggestions.length))
+        return composer
+    }
+
+    it('sends one signal for each visible mark', async () => {
+        const composer = await mountChecked([TEH, FOXX])
+        await send(composer)
+        expect(api.getSummary().count).toBe(0)
+        expect(allSignals()).toEqual([ignored(11), ignored(12)])
+    })
+
+    it('sends one signal for each mark when the hook runs two times and the settle timer ends', async () => {
+        const composer = await mountChecked([TEH])
+        press(composer, 'Enter')
+        api.messageSending()
+        api.messageSending()
+        composer.textContent = ''
+        await tick()
+        api.messageSending()
+        await tick(200)
+        expect(allSignals()).toEqual([ignored(11)])
+    })
+
+    it('starts no observer when the message has no mark', async () => {
+        const composer = await mountChecked([{ ...TEH, id: undefined }])
+        const observe = vi.spyOn(MutationObserver.prototype, 'observe')
+        press(composer, 'Enter')
+        api.messageSending()
+        expect(observe).not.toHaveBeenCalled()
+        composer.textContent = ''
+        await tick(200)
+        expect(api.getSummary().count).toBe(0)
+        expect(allSignals()).toEqual([])
+    })
+
+    it('does not give an error to Discord when the hook fails', async () => {
+        await mountChecked([TEH])
+        const active = vi.spyOn(document, 'activeElement', 'get').mockImplementationOnce(() => {
+            throw new Error('hook')
+        })
+        expect(() => api.messageSending()).not.toThrow()
+        expect(active).toHaveBeenCalled()
+    })
+
+    it('clears the field when the signals fail', async () => {
+        const composer = await mountChecked([TEH])
+        api.messageSending()
+        const schedule = vi.spyOn(globalThis, 'setTimeout').mockImplementationOnce(() => {
+            throw new Error('queue')
+        })
+        composer.textContent = ''
+        await Promise.resolve()
+        expect(schedule).toHaveBeenCalledOnce()
+        expect(api.getSummary().count).toBe(0)
+    })
+
+    it('sends the signals and catches the error when the cleanup fails', async () => {
+        const composer = await mountChecked([TEH])
+        api.messageSending()
+        const uncaught = vi.fn()
+        window.addEventListener('error', uncaught, { once: true })
+        const measure = vi.spyOn(composer, 'getBoundingClientRect').mockImplementationOnce(() => {
+            throw new Error('cleanup')
+        })
+        composer.textContent = ''
+        await tick()
+        window.removeEventListener('error', uncaught)
+        expect(measure).toHaveBeenCalled()
+        expect(uncaught).not.toHaveBeenCalled()
+        expect(allSignals()).toEqual([ignored(11)])
+    })
+
+    it('sends the signals when a different plugin delays the clear past the settle timer', async () => {
+        const composer = await mountChecked([TEH])
+        press(composer, 'Enter')
+        api.messageSending()
+        await tick(250)
+        composer.textContent = ''
+        await tick()
+        expect(allSignals()).toEqual([ignored(11)])
+    })
+
+    it('sends the signals when the user types the next message immediately', async () => {
+        const composer = await mountChecked([TEH])
+        await send(composer)
+        press(composer, 'n')
+        type(composer)
+        composer.textContent = 'n'
+        await tick(200)
+        expect(allSignals()).toEqual([ignored(11)])
+    })
+
+    it.each(['focus loss', 'channel change'])('sends nothing on a %s', async (action) => {
+        const composer = await mountChecked([TEH])
+        if (action === 'focus loss') composer.blur()
+        else composer.parentElement?.remove()
+        await tick(50)
+        expect(allSignals()).toEqual([])
+    })
+
+    it('sends nothing when the user deletes the text', async () => {
+        const composer = await mountChecked([TEH])
+        press(composer, 'Backspace')
+        composer.textContent = ''
+        await tick(200)
+        expect(allSignals()).toEqual([])
+    })
+
+    it('sends nothing when the composer becomes empty without a message', async () => {
+        const composer = await mountChecked([TEH])
+        press(composer, 'Enter')
+        composer.textContent = ''
+        await tick(200)
+        expect(allSignals()).toEqual([])
+    })
+
+    it('sends nothing when Enter leaves the text in the composer', async () => {
+        const composer = await mountChecked([TEH])
+        press(composer, 'Enter')
+        await tick(200)
+        expect(api.getSummary().count).toBe(1)
+        expect(allSignals()).toEqual([])
+    })
+
+    it.each(['key', 'mouse edit', 'focus loss', 'pause'])(
+        'sends nothing when a plugin cancels the message and the text goes away after a %s',
+        async (action) => {
+            const composer = await mountChecked([TEH])
+            press(composer, 'Enter')
+            api.messageSending()
+            await tick()
+            if (action === 'key') press(composer, 'Backspace')
+            else if (action === 'mouse edit') type(composer)
+            else if (action === 'focus loss') composer.blur()
+            else api.togglePause()
+            composer.textContent = ''
+            await tick(200)
+            expect(allSignals()).toEqual([])
+        },
+    )
+
+    it('sends nothing for an advisory', async () => {
+        const advisory = { ...TEH, replacements: ['the'], applyable: false }
+        const composer = await mountChecked([advisory, FOXX], true)
+        await send(composer)
+        expect(allSignals()).toEqual([ignored(12)])
+    })
+
+    it('sends nothing for a preview item without an id', async () => {
+        const composer = await mountChecked([{ ...TEH, id: undefined }, FOXX])
+        await send(composer)
+        expect(allSignals()).toEqual([ignored(12)])
+    })
+
+    it('does not replace the signal of an accepted item', async () => {
+        // The text before an insertion stays the same after the edit, so the
+        // position check alone does not find that the item was accepted.
+        const insertion = { ...TEH, span: { start: 3, end: 3 }, replacement: 'm' }
+        const composer = await mountChecked([insertion, { ...FOXX, span: { start: 0, end: 3 } }])
+        correctStreamMock.mockReturnValue(neverResolving)
+        // The caret after the text keeps the marks during the edit.
+        document.getSelection()?.collapse(composer.firstChild, TEXT.length)
+        composer.addEventListener('beforeinput', (event) => {
+            if (event.inputType === 'insertReplacementText')
+                composer.textContent = 'tehm quick foxx'
+        })
+        composer.dispatchEvent(
+            new KeyboardEvent('keydown', {
+                key: '.',
+                code: 'Period',
+                ctrlKey: true,
+                bubbles: true,
+                cancelable: true,
+            }),
+        )
+        await vi.waitFor(() =>
+            expect(
+                document.querySelector('[data-grammarforge-overlay]')?.shadowRoot?.textContent,
+            ).toContain('Fixed'),
+        )
+        await send(composer)
+        expect(allSignals()).toEqual([{ ...ignored(11), action: 'accepted' }, ignored(12)])
+    })
+
+    it('does not replace the signal of a dismissed item that the user shows again', async () => {
+        const composer = await mountChecked([TEH])
+        composer.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 1, clientY: 1 }))
+        overlayButton('dismiss')?.click()
+        expect(api.getSummary().count).toBe(0)
+        const undo = [
+            ...(document
+                .querySelector('[data-grammarforge-overlay]')
+                ?.shadowRoot?.querySelectorAll('button') ?? []),
+        ].find((button) => button.textContent === 'Undo')
+        undo?.click()
+        expect(api.getSummary().count).toBe(1)
+        await send(composer)
+        expect(allSignals()).toEqual([{ ...ignored(11), action: 'rejected' }])
+    })
+
+    it('sends nothing for a mark that is not at its position in the sent text', async () => {
+        const composer = await mountChecked([TEH, FOXX])
+        composer.textContent = 'the quick foxx'
+        await send(composer)
+        expect(allSignals()).toEqual([ignored(12)])
+    })
+
+    it('sends nothing during a pause, also when a check result comes after the pause', async () => {
+        const composer = await mountChecked([TEH])
+        let finish = (_result: CorrectResponse) => {}
+        correctStreamMock.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+        type(composer)
+        await vi.waitFor(() => expect(correctStreamMock).toHaveBeenCalledTimes(2))
+        api.togglePause()
+        finish(reply([TEH]))
+        await tick()
+        await send(composer)
+        expect(allSignals()).toEqual([])
+    })
+
+    it.each(['before', 'after'])(
+        'keeps the signals of the sent message when a late result comes %s the clear',
+        async (moment) => {
+            const composer = await mountChecked([TEH])
+            let finish = (_result: CorrectResponse) => {}
+            correctStreamMock.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+            // The caret after the text keeps the mark during the new check.
+            document.getSelection()?.collapse(composer.firstChild, TEXT.length)
+            type(composer)
+            await vi.waitFor(() => expect(correctStreamMock).toHaveBeenCalledTimes(2))
+            expect(api.getSummary().count).toBe(1)
+
+            press(composer, 'Enter')
+            api.messageSending()
+            if (moment === 'before')
+                finish(
+                    reply([
+                        { ...TEH, id: 21 },
+                        { ...FOXX, id: 22 },
+                    ]),
+                )
+            await tick()
+            composer.textContent = ''
+            await tick()
+            if (moment === 'after')
+                finish(
+                    reply([
+                        { ...TEH, id: 21 },
+                        { ...FOXX, id: 22 },
+                    ]),
+                )
+            await tick(200)
+
+            expect(api.getSummary().count).toBe(0)
+            expect(allSignals()).toEqual([ignored(11)])
+        },
+    )
+
+    it('does not delay or fail the send when the bridge does not accept the signal', async () => {
+        const composer = await mountChecked([TEH])
+        signalMock.mockRejectedValueOnce(new Error('bridge down'))
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        press(composer, 'Enter')
+        expect(api.messageSending()).toBeUndefined()
+        composer.textContent = ''
+        await tick()
+        expect(allSignals()).toEqual([ignored(11)])
+        await tick()
+        expect(warn).toHaveBeenCalledOnce()
+    })
+})
