@@ -20,6 +20,7 @@ GGUF_FILE="gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf"
 # Pre-exported INT8 ONNX — plain download, no Optimum/custom-export step.
 GECTOR_REVISION="93faea4b7a13a0384a37b10779a567dacea5ba41"
 GECTOR_REPO="https://huggingface.co/Meyssa/gector-large-2024/resolve/$GECTOR_REVISION"
+GECTOR_SUPPORT_FILES=(config.json id2label.json tokenizer.json tokenizer_config.json vocab.json merges.txt special_tokens_map.json)
 GECTOR_VERB_VOCAB_URL="https://raw.githubusercontent.com/grammarly/gector/4ad259f25c6bb408a99788d468cd8958845e647e/data/verb-form-vocab.txt"
 # sentence-transformers/all-MiniLM-L6-v2 = 6-layer 22M-param MiniLM, Apache-2.0.
 # HF ships a plain FP32 ONNX export at onnx/model.onnx — ~90 MB. hugot's
@@ -61,6 +62,28 @@ PY
   fi
 }
 
+# The macOS installer has no copy of this repository. The archive gives it this list.
+list_gector_sources() {
+  local f
+  printf 'model.onnx %s\n' "$GECTOR_REPO/onnx/model_quantized.onnx"
+  for f in "${GECTOR_SUPPORT_FILES[@]}"; do
+    printf '%s %s\n' "$f" "$GECTOR_REPO/$f"
+  done
+  printf 'verb-form-vocab.txt %s\n' "$GECTOR_VERB_VOCAB_URL"
+}
+
+fetch_gector_support_files() {
+  local f
+  mkdir -p "$GECTOR_DIR"
+  for f in "$@"; do
+    if [ ! -f "$GECTOR_DIR/$f" ]; then
+      curl -fL --retry 5 -o "$GECTOR_DIR/$f.partial" "$GECTOR_REPO/$f"
+      mv "$GECTOR_DIR/$f.partial" "$GECTOR_DIR/$f"
+    fi
+  done
+  merge_gector_config
+}
+
 fetch_gector() {
   mkdir -p "$GECTOR_DIR"
 
@@ -72,13 +95,7 @@ fetch_gector() {
   fi
 
   echo "==> GECToR support files"
-  for f in config.json id2label.json tokenizer.json tokenizer_config.json vocab.json merges.txt special_tokens_map.json; do
-    if [ ! -f "$GECTOR_DIR/$f" ]; then
-      curl -fL --retry 5 -o "$GECTOR_DIR/$f.partial" "$GECTOR_REPO/$f"
-      mv "$GECTOR_DIR/$f.partial" "$GECTOR_DIR/$f"
-    fi
-  done
-  merge_gector_config
+  fetch_gector_support_files "${GECTOR_SUPPORT_FILES[@]}"
 
   echo "==> GECToR verb-form vocabulary"
   if [ ! -f "$GECTOR_DIR/verb-form-vocab.txt" ]; then
@@ -88,7 +105,12 @@ fetch_gector() {
 }
 
 verify_gector_ci() (
-  cd "$GECTOR_DIR" && sha256sum --strict -c "$ROOT/scripts/gector-ci.sha256"
+  local check=(sha256sum --strict)
+  # The sha256sum command of macOS does not have the --strict option.
+  if [[ $(uname -s) == Darwin ]]; then
+    check=(shasum -a 256 --strict)
+  fi
+  cd "$GECTOR_DIR" && "${check[@]}" -c "$ROOT/scripts/gector-ci.sha256"
 )
 
 fetch_gector_ci() {
@@ -134,10 +156,12 @@ fetch_ort_native() {
 case "${1:-}" in
   --gector-only) fetch_gector; exit ;;
   --gector-ci) fetch_gector_ci; exit ;;
+  --gector-config) fetch_gector_support_files config.json id2label.json; exit ;;
+  --gector-sources) list_gector_sources; exit ;;
   --gector-revision) printf '%s\n' "$GECTOR_REVISION"; exit ;;
   --ort-native-only) fetch_ort_native fresh; exit ;;
   '') ;;
-  *) echo "Usage: $0 [--gector-only|--gector-ci|--gector-revision|--ort-native-only]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [--gector-only|--gector-ci|--gector-config|--gector-sources|--gector-revision|--ort-native-only]" >&2; exit 2 ;;
 esac
 
 mkdir -p "$LLM_DIR" "$NATIVE_DIR" "$GECTOR_DIR" "$MINILM_DIR"
