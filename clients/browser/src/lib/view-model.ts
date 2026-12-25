@@ -93,7 +93,7 @@ export const BAND_COLOR: Record<Band, string> = LEGION_BAND_COLOR
  *  a check yet) defaults to 100 — the ring renders FULL + green and the orb
  *  reads as "nothing to flag." `band` short-circuits the score→band lookup
  *  when the caller already has it (saves one map access per render). */
-export type OrbCenter = 'count' | 'clean' | 'power' | 'pip'
+export type OrbCenter = 'count' | 'clean' | 'power' | 'pip' | 'unchecked'
 
 export interface OrbStateInput {
     /** 0-100 writing score (see `computeScore`). Undefined = not yet computed. */
@@ -106,6 +106,8 @@ export interface OrbStateInput {
     phase: Phase
     /** Site-paused state — power glyph always wins. */
     disabled: boolean
+    /** The current text has no result. */
+    unchecked?: boolean
 }
 
 export interface OrbState {
@@ -126,6 +128,7 @@ export function orbState(input: OrbStateInput): OrbState {
     const ringColor = BAND_COLOR[effectiveBand]
     const ringOffset = arcOffset(effectiveScore)
     if (disabled) return { center: 'power', count: 0, ringOffset, ringColor }
+    if (input.unchecked) return { center: 'unchecked', count: 0, ringOffset: arcOffset(0), ringColor }
     if (phase === 'fast' && openCount > 0) return { center: 'pip', count: 0, ringOffset, ringColor }
     if (openCount === 0) return { center: 'clean', count: 0, ringOffset, ringColor }
     return { center: 'count', count: openCount, ringOffset, ringColor }

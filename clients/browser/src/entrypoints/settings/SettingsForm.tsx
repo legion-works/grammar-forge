@@ -3,6 +3,7 @@
 // Hotkey / Blocked sites / Dictionary sections.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { BridgeClient } from '@/api/client'
+import { hotkeyLabel } from '@/hotkeys/label'
 import { getSettings, setSettings, type Settings } from '@/storage/settings'
 
 type HealthState =
@@ -13,8 +14,7 @@ type HealthState =
 
 // Values use PHYSICAL key names (event.code: Period, Comma, Enter, Backslash,
 // KeyJ) so the chord matches regardless of keyboard layout or the shifted glyph
-// the OS produces (a `.`-glyph chord can never match Shift+. → '>'; see
-// hotkeys/accept.ts matchesHotkey). Avoid Enter as a default (it inserts a
+// the OS produces (see hotkeys/accept.ts matchesHotkey). Avoid Enter as a default (it inserts a
 // newline in textareas).
 const HOTKEYS: { value: Settings['acceptHotkey']; label: string }[] = [
     { value: 'Alt+Period', label: 'Alt + .  (default)' },
@@ -305,7 +305,7 @@ export function SettingsForm() {
                     >
                         {HOTKEYS.map((h) => (
                             <option key={h.value} value={h.value}>
-                                {h.label}
+                                {hotkeyLabel(h.label)}
                             </option>
                         ))}
                     </select>
@@ -323,7 +323,7 @@ export function SettingsForm() {
                     >
                         {REPHRASE_HOTKEYS.map((h) => (
                             <option key={h.value} value={h.value}>
-                                {h.label}
+                                {hotkeyLabel(h.label)}
                             </option>
                         ))}
                     </select>

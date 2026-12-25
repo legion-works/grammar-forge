@@ -31,6 +31,8 @@ The default bridge URL is `http://localhost:8000`. For a remote bridge, enable t
 - **Rephrase** (default `Ctrl + /`) — rephrases the focused field's selection, or
   the whole field if nothing is selected.
 
+On a Mac, `Alt` is the Option key. Accept and Rephrase use the Control key or the Command key for `Ctrl`. The browser uses the Command key for `Ctrl` in `Check the focused field now`.
+
 ## Attribution
 
 DOM techniques adapted (MIT) from [`codextde/textchecker`](https://github.com/codextde/textchecker);

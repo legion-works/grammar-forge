@@ -65,7 +65,9 @@ import { showGoals, type GoalsHandle } from '@/overlay/goals'
 import { mountStatsView, type StatsViewHandle } from '@/overlay/stats-view'
 import { showSynonyms, type ResolvedWord, type SynonymsHandle } from '@/overlay/synonyms'
 import { createBackgroundBridgeFetch } from '@/background/bridge-transport'
+import { createBridgeGate, type BridgeGate } from '@/api/bridge-gate'
 import { BridgeClient } from '@/api/client'
+import { isTextRefused } from '@/api/status-error'
 import { createSignalQueue, type SignalQueue } from '@/signal/queue'
 import {
     getSettings,
@@ -234,6 +236,12 @@ interface FieldState {
      * guard.
      */
     abortController: AbortController | null
+    /** Why the current text has no result ('' when it has one). Shown on the orb. */
+    notice: string
+    /** Check the text again when the bridge answers. */
+    recheckOnRecovery: boolean
+    /** The last edit is a paste. */
+    pasted: boolean
 }
 
 interface ActiveSuggestion {
@@ -244,6 +252,8 @@ interface ActiveSuggestion {
 
 interface Runtime {
     client: BridgeClient
+    /** null until wireRuntime. */
+    gate: BridgeGate | null
     signalQueue: SignalQueue
     overlay: ReturnType<typeof createOverlayHost>
     active: ActiveSuggestion | null
@@ -426,6 +436,7 @@ async function start(ctx: ContentScriptContext): Promise<void> {
         //     teardown the page is going back to its unmonitored state
         //     and both must go away.
         getNativeHighlighter().destroy()
+        r.gate?.stop()
         // 4. Flush any pending feedback (best-effort).
         void r.signalQueue.flush()
         r.active = null
@@ -433,19 +444,25 @@ async function start(ctx: ContentScriptContext): Promise<void> {
         r.fieldCount = 0
     }
 
+    const makeSignalQueue = (client: BridgeClient): SignalQueue =>
+        createSignalQueue({
+            send: (events) =>
+                runtime?.gate?.isHeld()
+                    ? Promise.reject(new Error('bridge unavailable'))
+                    : client.signal(events),
+            sendFinal: (events) => client.signalOnUnload(events),
+        })
+
     const makeRuntime = (s: Settings): Runtime => {
         const client = new BridgeClient(
             s.bridgeBaseUrl,
             s.allowRemoteBridge,
             createBackgroundBridgeFetch(s.bridgeBaseUrl),
         )
-        const signalQueue: SignalQueue = createSignalQueue({
-            send: (events) => client.signal(events),
-            sendFinal: (events) => client.signalOnUnload(events),
-        })
         return {
             client,
-            signalQueue,
+            gate: null,
+            signalQueue: makeSignalQueue(client),
             overlay: createOverlayHost(),
             active: null,
             fields: new WeakMap(),
@@ -610,10 +627,7 @@ async function start(ctx: ContentScriptContext): Promise<void> {
                 createBackgroundBridgeFetch(next.bridgeBaseUrl),
             )
             runtime.client = newClient
-            runtime.signalQueue = createSignalQueue({
-                send: (events) => newClient.signal(events),
-                sendFinal: (events) => newClient.signalOnUnload(events),
-            })
+            runtime.signalQueue = makeSignalQueue(newClient)
         }
         // A spellcheck-suppression flip must re-attach fields so the attribute
         // is applied/restored. The cheapest correct path is a full runtime
@@ -644,6 +658,8 @@ async function start(ctx: ContentScriptContext): Promise<void> {
     // keepalive-fetch/sendBeacon sender (BridgeClient.signalOnUnload) so the
     // request has a chance to land after the page starts tearing down.
     const flushSignalsOnUnload = (): void => {
+        // A hidden page usually comes back, so keep the events for the recovery.
+        if (runtime?.gate?.isHeld()) return
         runtime?.signalQueue.flushFinal()
     }
     ctx.addEventListener(window, 'pagehide', flushSignalsOnUnload)
@@ -828,6 +844,58 @@ function wireRuntime(
         }
     }
 
+    let failureLogged = false
+    const showNoResult = (el: HTMLElement, state: FieldState, notice: string): void => {
+        state.items = []
+        state.phase = 'done'
+        state.notice = notice
+        renderField(el, overlay.root, state)
+        updateFocusedCounts(runtime, el)
+    }
+
+    /** The user pasted text that no check may send. */
+    const leaveUnchecked = (el: HTMLElement, state: FieldState): void => {
+        closePopoverFor(el)
+        // The pending check would read the pasted text.
+        state.attachment.cancelPending()
+        // The answer to an older check is not for this text.
+        state.checkSeq += 1
+        state.recheckOnRecovery = false
+        if (state.statusHandle && !state.notice) showNoResult(el, state, 'Text not checked')
+    }
+
+    const gate = createBridgeGate({
+        probe: () => runtime.client.health(),
+        isActive: () =>
+            document.visibilityState === 'visible' &&
+            document.hasFocus() &&
+            focusedTrackedField() !== null,
+        onRecovered: () => {
+            void signalQueue.flush()
+            for (const el of runtime.trackedFields) {
+                const state = runtime.fields.get(el)
+                if (!state?.notice) continue
+                const text = getText(el)
+                const s = getSettings()
+                const eligible =
+                    state.recheckOnRecovery &&
+                    s.checkMode === 'realtime' &&
+                    (!state.pasted || s.checkPastedText)
+                if (text.trim() === '') showNoResult(el, state, '')
+                else if (eligible) void rerunFor(el)(text)
+                else showNoResult(el, state, 'Text not checked')
+            }
+        },
+    })
+    runtime.gate = gate
+    // Capture: a focus event of an element does not bubble to the window.
+    window.addEventListener('focus', gate.wake, { capture: true })
+    document.addEventListener('visibilitychange', gate.wake)
+    runtime.cleanups.push(() => {
+        window.removeEventListener('focus', gate.wake, { capture: true })
+        document.removeEventListener('visibilitychange', gate.wake)
+    })
+
     const rerunFor =
         (el: HTMLElement) =>
         async (text: string): Promise<void> => {
@@ -852,6 +920,12 @@ function wireRuntime(
             // setHandles(new) — which destroys the previous set. Clearing here
             // instead would blink the highlights off for the whole round-trip.
             const seq = ++state.checkSeq
+            const check = gate.begin()
+            if (!check) {
+                state.recheckOnRecovery = true
+                showNoResult(el, state, 'Bridge unavailable')
+                return
+            }
             // P1-9: a new check supersedes any still-in-flight correctStream
             // for this field — abort its connection instead of letting it
             // run to completion server-side with the result simply
@@ -876,6 +950,13 @@ function wireRuntime(
                 // The phase is set on the field state BEFORE the render
                 // so renderField reads the fresh value.
                 state.phase = preview ? 'fast' : 'done'
+                // In realtime mode, an edit during the request starts a new check.
+                const unchecked =
+                    items.length === 0 &&
+                    getSettings().checkMode === 'ondemand' &&
+                    getText(el) !== text
+                state.notice = unchecked ? 'Text not checked' : ''
+                state.recheckOnRecovery = false
                 renderField(el, overlay.root, state)
                 updateFocusedCounts(runtime, el)
                 reconcilePreviewAdvisory(pending, seq, items,
@@ -886,27 +967,37 @@ function wireRuntime(
             try {
                 const final = await runtime.client.correctStream(
                     { text, picky: s.picky, source: 'browser', advisory: s.advisorySuggestions === true ? true : undefined },
-                    (fast) => renderStage(fast, true),
+                    (fast) => {
+                        check.heard()
+                        renderStage(fast, true)
+                    },
                     abortController.signal,
                 )
+                check.answered()
+                signalQueue.retryFailed()
+                failureLogged = false
                 renderStage(final, false)
             } catch (e) {
                 // An abort means THIS check was superseded by a newer one (or
                 // the field/runtime was torn down) — the seq guard below
                 // already no-ops in that case, and the newer check owns the
                 // render; nothing to clear or warn about.
-                if (e instanceof DOMException && e.name === 'AbortError') return
+                // The time limit also gives an AbortError, so test the signal.
+                if (abortController.signal.aborted) return
+                check.failed(e, seq === state.checkSeq)
                 // The bridge is unreachable, rejected the URL, or the stream
-                // errored after the preview. Clear any preview underlines so
-                // no un-actionable highlights linger, then surface nothing
-                // intrusive (matches the previous behaviour).
-                if (ctx.isValid && seq === state.checkSeq && state.items.some((i) => i.preview)) {
-                    state.items = []
-                    state.phase = 'done'
-                    renderField(el, overlay.root, state)
-                    updateFocusedCounts(runtime, el)
+                // errored after the preview. The marks can be for older text.
+                if (ctx.isValid && seq === state.checkSeq) {
+                    state.recheckOnRecovery = !isTextRefused(e)
+                    showNoResult(
+                        el,
+                        state,
+                        isTextRefused(e) ? 'Text not checked' : 'Bridge unavailable',
+                    )
                 }
-                debugWarn('check', 'correct() failed', e)
+                // One line for each outage, not for each check.
+                if (!failureLogged) debugWarn('check', 'correct() failed', e)
+                failureLogged = true
             } finally {
                 if (state.abortController === abortController) state.abortController = null
             }
@@ -987,10 +1078,20 @@ function wireRuntime(
         (el: HTMLElement) =>
         (inputType: string): boolean => {
             const s = getSettings()
-            if (s.checkMode !== 'realtime') return false
-            if (!shouldCheckInput(inputType, { checkPastedText: s.checkPastedText })) return false
             const state = runtime.fields.get(el)
             if (!state) return false
+            if (s.checkMode !== 'realtime') {
+                // Keep the marks: an accepted one also causes this event.
+                if (state.statusHandle && state.items.length === 0 && !state.notice) {
+                    showNoResult(el, state, 'Text not checked')
+                }
+                return false
+            }
+            if (!shouldCheckInput(inputType, { checkPastedText: s.checkPastedText })) {
+                leaveUnchecked(el, state)
+                return false
+            }
+            state.pasted = isPasteInput(inputType)
             // Popover stale anchor: the popover points at a highlight we
             // may be about to clear by the scoped-clear below. Close it
             // first so it doesn't ghost-anchor over a dropped item. Done
@@ -1192,6 +1293,9 @@ function wireRuntime(
             scanlineMountedAt: null,
             scanlineRemoveTimer: null,
             abortController: null,
+            notice: '',
+            recheckOnRecovery: false,
+            pasted: false,
         }
         runtime.fields.set(el, state)
         runtime.fieldCount += 1
@@ -1268,9 +1372,13 @@ function wireRuntime(
         const onFieldPaste = (): void => {
             const s = getSettings()
             if (s.checkMode !== 'realtime') return
-            if (!s.checkPastedText) return
             const st = runtime.fields.get(el)
             if (!st) return
+            if (!s.checkPastedText) {
+                leaveUnchecked(el, st)
+                return
+            }
+            st.pasted = true
             armPasteGrace(el, st)
         }
         el.addEventListener('paste', onFieldPaste, { capture: true })
@@ -2320,6 +2428,7 @@ function wireRuntime(
             // surfaces never disagree. Orb-power state and
             // panel-disabled state always agree.
             disabled: isPaused(),
+            notice: st.notice,
             onAcceptAll: () => {
                 void applyAllFor(el).then((count) => {
                     if (count > 0) showMutationToast(el, `Accepted ${String(count)}`, count)
@@ -2459,6 +2568,7 @@ function wireRuntime(
                     st.goals,
                     st.phase ?? 'done',
                     true, // onRephrase is always wired in the browser client
+                    st.notice,
                 )
                 if (!restored) {
                     // Panel was destroyed — fall back to full rebuild.
@@ -2601,6 +2711,7 @@ function wireRuntime(
             score,
             band,
             phase: state.phase,
+            notice: state.notice,
             // W3-1: orb click → open the review panel anchored at the
             // orb's live rect. The panel is a single shared instance
             // (orchestrator-scoped handle, NOT a per-field one) — a new
@@ -2811,6 +2922,7 @@ function wireRuntime(
                 state.goals,
                 state.phase ?? 'done',
                 true, // onRephrase is always wired in the browser client
+                state.notice,
             )
         }
     }

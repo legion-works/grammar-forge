@@ -1,5 +1,6 @@
 import { isLocalBridgeUrl } from '@/api/url'
 import { parseSSEStream } from '@/api/sse'
+import { BridgeStatusError } from '@/api/status-error'
 import type {
     CompleteRequest,
     CompleteResponse,
@@ -15,6 +16,9 @@ import type {
 // Rephrase round-trips a (possibly remote, possibly reasoning) LLM; the
 // bridge's own backend timeout is 30s, so mirror it client-side.
 const REPHRASE_TIMEOUT_MS = 30_000
+
+/** Status codes of a bridge that has no /correct/stream route. */
+const MISSING_STREAM_STATUSES = [404, 405, 501]
 
 export type BridgeFetch = (input: string, init?: RequestInit) => Promise<Response>
 
@@ -81,7 +85,7 @@ export class BridgeClient {
                 body: JSON.stringify(body),
                 signal: ctrl.signal,
             })
-            if (!r.ok) throw new Error(`bridge ${path} ${r.status}`)
+            if (!r.ok) throw new BridgeStatusError(path, r.status)
             // Some endpoints (e.g. /signal) reply 204 No Content with an empty
             // body. Calling r.json() on an empty body throws "Unexpected end of
             // JSON input", so treat 204 / empty as a no-value success.
@@ -148,9 +152,10 @@ export class BridgeClient {
      * invoked with the fast-path preview frame (suggestions without ids —
      * preview-only, never signalable); the returned promise resolves with
      * the final frame, which is exactly the /correct response shape.
-     * Transport/format failures (missing route, wrong content type, parse
-     * errors) fall back to plain correct() and are remembered for the
-     * session. An in-band `error` event is a REAL pipeline failure and
+     * A missing route falls back to plain correct() and is remembered for the
+     * session. A wrong content type or a broken stream also falls back, but
+     * only for this call: a restart of the bridge causes the same failure.
+     * An in-band `error` event is a REAL pipeline failure and
      * rejects without marking the stream unsupported.
      *
      * P1-9: `signal` (optional) lets the caller cancel a still-in-flight
@@ -187,8 +192,12 @@ export class BridgeClient {
                 // the caller's seq guard will have already moved on.)
                 throw e instanceof Error ? e : new Error(String(e))
             }
-            if (!r.ok || !r.headers.get('content-type')?.includes('text/event-stream') || !r.body) {
+            if (MISSING_STREAM_STATUSES.includes(r.status)) {
                 this.streamUnsupported = true
+                return await this.correctAfterStreamFallback(req, signal)
+            }
+            if (!r.ok) throw new BridgeStatusError('/correct/stream', r.status)
+            if (!r.headers.get('content-type')?.includes('text/event-stream') || !r.body) {
                 return await this.correctAfterStreamFallback(req, signal)
             }
             let final: CorrectResponse | undefined
@@ -202,6 +211,8 @@ export class BridgeClient {
                         }
                     } else if (ev.event === 'final') {
                         final = JSON.parse(ev.data) as CorrectResponse
+                        // Do not wait for the close: a proxy can keep the stream open.
+                        break
                     } else if (ev.event === 'error') {
                         let message = 'bridge stream error'
                         try {
@@ -220,12 +231,9 @@ export class BridgeClient {
                     // correct() call for a request nobody wants anymore.
                     throw e instanceof Error ? e : new Error(String(e))
                 }
-                // Malformed stream: fall back and remember.
-                this.streamUnsupported = true
                 return await this.correctAfterStreamFallback(req, signal)
             }
             if (!final) {
-                this.streamUnsupported = true
                 return await this.correctAfterStreamFallback(req, signal)
             }
             return final
@@ -251,9 +259,18 @@ export class BridgeClient {
         const attributable = events.filter(
             (e): e is SignalEvent & { id: number } => typeof e.id === 'number' && e.id > 0,
         )
-        await Promise.all(
-            attributable.map((e) => this.post('/signal', signalBody(e))),
-        )
+        // One at a time: the queue can hold many events after an outage, and
+        // parallel requests would take all connections from the checks.
+        for (const e of attributable) {
+            try {
+                await this.post('/signal', signalBody(e))
+            } catch (error) {
+                // The bridge refuses this event. A retry gives the same result.
+                const refused =
+                    error instanceof BridgeStatusError && error.status >= 400 && error.status < 500
+                if (!refused) throw error
+            }
+        }
         return undefined
     }
 

@@ -24,6 +24,8 @@ export interface SignalQueueOptions {
 export interface SignalQueue {
     enqueue(event: SignalEvent): void
     flush(): Promise<void>
+    /** Flush only if the last send failed. */
+    retryFailed(): void
     /** Synchronous, best-effort final flush for pagehide/visibilitychange —
      *  drains the buffer through `sendFinal` (or `send` if absent) without
      *  awaiting or requeuing on failure. */
@@ -47,6 +49,9 @@ export function createSignalQueue(opts: SignalQueueOptions): SignalQueue {
 
     let buffer: SignalEvent[] = []
     let timer: unknown = null
+    let failing = false
+    let sending: SignalEvent | null = null
+    let drain: Promise<void> | null = null
 
     const clearTimer = (): void => {
         if (timer !== null) {
@@ -62,24 +67,39 @@ export function createSignalQueue(opts: SignalQueueOptions): SignalQueue {
         }
     }
 
-    /** Put a failed batch back at the FRONT of the buffer (oldest-first),
-     *  ahead of anything enqueued during the failed send, then re-cap. */
-    const requeue = (events: SignalEvent[]): void => {
-        buffer = [...events, ...buffer]
-        capBuffer()
+    // One drain at a time and one event at a time: the bridge keeps only the
+    // latest signal of an edit, so the order must stay and a sent event must
+    // not go out again.
+    const sendAll = async (): Promise<void> => {
+        while (buffer.length > 0) {
+            const event = buffer[0]!
+            sending = event
+            try {
+                await send([event])
+                failing = false
+            } catch (e) {
+                // A failed send must never break the UX, but telemetry loss on a
+                // transient bridge outage is also a real cost — keep the event
+                // and the rest for the next flush.
+                if (!failing) {
+                    // oxlint-disable-next-line no-console
+                    console.warn('signal queue: send failed, requeuing', e)
+                }
+                failing = true
+                return
+            } finally {
+                sending = null
+            }
+            buffer = buffer.filter((kept) => kept !== event)
+        }
     }
 
-    const dispatch = async (events: SignalEvent[]): Promise<void> => {
-        try {
-            await send(events)
-        } catch (e) {
-            // A failed send must never break the UX, but telemetry loss on a
-            // transient bridge outage is also a real cost — requeue for the
-            // next debounce/flush instead of dropping the batch.
-            // oxlint-disable-next-line no-console
-            console.warn('signal queue: send failed, requeuing', e)
-            requeue(events)
-        }
+    const flush = (): Promise<void> => {
+        clearTimer()
+        drain ??= sendAll().finally(() => {
+            drain = null
+        })
+        return drain
     }
 
     return {
@@ -89,23 +109,19 @@ export function createSignalQueue(opts: SignalQueueOptions): SignalQueue {
             clearTimer()
             timer = schedule(() => {
                 timer = null
-                const batch = buffer
-                buffer = []
-                void dispatch(batch)
+                void flush()
             }, debounceMs)
         },
-        async flush(): Promise<void> {
-            clearTimer()
-            if (buffer.length === 0) return
-            const batch = buffer
-            buffer = []
-            await dispatch(batch)
+        flush,
+        retryFailed(): void {
+            if (failing) void flush()
         },
         flushFinal(): void {
             clearTimer()
-            if (buffer.length === 0) return
-            const batch = buffer
-            buffer = []
+            // The drain already sends its event.
+            const batch = buffer.filter((event) => event !== sending)
+            buffer = buffer.filter((event) => event === sending)
+            if (batch.length === 0) return
             const finalSend = sendFinal ?? ((events: SignalEvent[]) => void send(events).catch(() => {}))
             try {
                 finalSend(batch)

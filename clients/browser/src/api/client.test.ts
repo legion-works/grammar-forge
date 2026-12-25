@@ -209,9 +209,10 @@ describe('BridgeClient.signal', () => {
         const finished = vi.fn<() => void>()
         const flush = queue.flush().then(finished)
         try {
-            expect(transport).toHaveBeenCalledTimes(2)
+            expect(transport).toHaveBeenCalledTimes(1)
             resolveFirst(new Response(null, { status: 204 }))
             await new Promise<void>((resolve) => setTimeout(resolve, 0))
+            expect(transport).toHaveBeenCalledTimes(2)
             expect(finished).not.toHaveBeenCalled()
         } finally {
             resolveFirst(new Response(null, { status: 204 }))
@@ -245,6 +246,26 @@ describe('BridgeClient.signal', () => {
         const c = new BridgeClient('http://localhost:8000', true)
         await c.signal([{ action: 'accepted', source: 'browser' }])
         expect(fetchMock).not.toHaveBeenCalled()
+    })
+})
+
+describe('BridgeClient.signal after an outage', () => {
+    const events = [1, 2, 3].map((id) => ({ id, action: 'accepted' as const, source: 'browser' }))
+
+    it('stops at the first failure of the connection', async () => {
+        const transport = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Failed to fetch'))
+        const client = new BridgeClient('http://localhost', false, transport)
+        await expect(client.signal(events)).rejects.toThrow('Failed to fetch')
+        expect(transport).toHaveBeenCalledOnce()
+    })
+    it('drops an event that the bridge refuses and sends the rest', async () => {
+        const transport = vi
+            .fn<typeof fetch>()
+            .mockResolvedValueOnce(new Response('{}', { status: 400 }))
+            .mockImplementation(async () => new Response(null, { status: 204 }))
+        const client = new BridgeClient('http://localhost', false, transport)
+        await expect(client.signal(events)).resolves.toBeUndefined()
+        expect(transport).toHaveBeenCalledTimes(3)
     })
 })
 
@@ -829,6 +850,52 @@ describe('BridgeClient.correctStream', () => {
         const client = new BridgeClient('http://localhost:8000', false)
         const final = await client.correctStream({ text: 'a b c', source: 'browser' }, () => {})
         expect(final).toEqual(FINAL)
+    })
+
+    it.each<[string, () => Response]>([
+        ['HTTP 502', () => new Response('bad gateway', { status: 502 })],
+        [
+            'an HTML page',
+            () => new Response('<html>', { headers: { 'content-type': 'text/html' } }),
+        ],
+        ['a stream without a final frame', () => sseResponse(`event: fast\ndata: {}\n\n`)],
+    ])('uses the stream again after %s', async (_name, broken) => {
+        const transport = vi
+            .fn<typeof fetch>()
+            .mockImplementationOnce(async () => broken())
+            .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+        const client = new BridgeClient('http://localhost', false, transport)
+        const req = { text: 'I has a cat', source: 'browser' }
+        await expect(client.correctStream(req, () => {})).rejects.toThrow(/502|fetch/)
+
+        transport.mockReset()
+        transport.mockImplementation(async () =>
+            sseResponse(`event: final\ndata: ${JSON.stringify(FINAL)}\n\n`),
+        )
+        await expect(client.correctStream(req, () => {})).resolves.toEqual(FINAL)
+        expect(transport.mock.calls.map(([url]) => url)).toEqual(['http://localhost/correct/stream'])
+    })
+
+    it('returns the final frame when the stream stays open, and releases the stream', async () => {
+        const cancel = vi.fn<() => void>()
+        const body = new ReadableStream<Uint8Array>({
+            start(stream) {
+                stream.enqueue(
+                    new TextEncoder().encode(`event: final\ndata: ${JSON.stringify(FINAL)}\n\n`),
+                )
+            },
+            cancel,
+        })
+        const transport = vi
+            .fn<typeof fetch>()
+            .mockResolvedValue(
+                new Response(body, { headers: { 'content-type': 'text/event-stream' } }),
+            )
+        const client = new BridgeClient('http://localhost', false, transport)
+        await expect(
+            client.correctStream({ text: 'I has a cat', source: 'browser' }, () => {}),
+        ).resolves.toEqual(FINAL)
+        expect(cancel).toHaveBeenCalledOnce()
     })
 
     it('throws on an in-band bridge error event without falling back', async () => {

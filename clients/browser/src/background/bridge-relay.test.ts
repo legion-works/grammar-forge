@@ -26,7 +26,7 @@ describe('relayBridgeRequest', () => {
             headers: undefined,
             body: undefined,
             redirect: 'error',
-            signal: undefined,
+            signal: expect.any(AbortSignal),
         })
         expect(result).toEqual({
             status: 200,
@@ -34,6 +34,22 @@ describe('relayBridgeRequest', () => {
             contentType: 'application/json',
             bodyText: '{"status":"ok"}',
         })
+    })
+
+    it('ends a request that nobody cancels', async () => {
+        const limit = new AbortController()
+        vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal)
+        const request = relayBridgeRequest(
+            { type: 'BRIDGE_REQUEST', requestId: 'request-hang', path: '/health', method: 'GET' },
+            LOCAL_SETTINGS,
+            (_url, init) =>
+                new Promise((_resolve, reject) => {
+                    init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+                }),
+        )
+        limit.abort(new Error('time limit'))
+        await expect(request).rejects.toThrow('time limit')
+        vi.restoreAllMocks()
     })
 
     it.each([

@@ -92,6 +92,8 @@ export interface PanelOptions {
      *  pausing is symmetric, so re-enabling uses the same flip callback
      *  the footer uses to disable. */
     disabled?: boolean
+    /** Why the text has no result, for example "Bridge unavailable". */
+    notice?: string
     /** "×" close in the head — the orchestrator tears down the panel. */
     onClose: () => void
 }
@@ -126,6 +128,7 @@ export interface PanelHandle {
         goals: Goals,
         phase: Phase,
         hasRephrase: boolean,
+        notice?: string,
     ) => boolean
     /**
      * Placement audit: re-anchor the panel to a fresh rect (the shared
@@ -193,6 +196,7 @@ export function showPanel(root: ShadowRoot, options: PanelOptions): PanelHandle 
         text: options.text,
         goals: options.goals,
         phase: options.phase,
+        notice: options.notice,
     })
     let liveItems = options.items
     const goalsLabel = formatFormality(options.goals.formality)
@@ -345,6 +349,7 @@ export function showPanel(root: ShadowRoot, options: PanelOptions): PanelHandle 
             goals: Goals,
             phase: Phase,
             hasRephrase: boolean,
+            notice?: string,
         ): boolean => {
             if (!bodyRef || !bodyRef.isConnected) return false
             liveItems = items
@@ -357,7 +362,7 @@ export function showPanel(root: ShadowRoot, options: PanelOptions): PanelHandle 
             // then swap it in with ONE atomic replaceChildren() call.
             // This avoids the intermediate empty-body flash that occurs
             // when clearing first and rebuilding second.
-            const freshModel = buildPanelModel({ items, text, goals, phase })
+            const freshModel = buildPanelModel({ items, text, goals, phase, notice })
             const frag = doc.createDocumentFragment()
             // Render into a temporary container, then move children to frag.
             const tmp = doc.createElement('div')
@@ -572,6 +577,14 @@ function renderReviewBodyContent(
     hasRephrase: boolean,
     _goalsLabel: string,
 ): void {
+    if (m.notice) {
+        const wrap = el(body, 'div', 'gf-panel__paused')
+        el(wrap, 'p', 'gf-panel__paused-title').textContent =
+            m.notice.charAt(0).toUpperCase() + m.notice.slice(1)
+        el(wrap, 'p', 'gf-panel__paused-sub').textContent = 'There is no result for this text.'
+        return
+    }
+
     // Streaming banner
     if (m.showStreamingBanner) {
         const banner = el(body, 'div', 'gf-banner')

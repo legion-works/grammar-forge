@@ -104,6 +104,8 @@ export interface PanelModel {
     showMutedNote: boolean
     /** `true` when the streaming banner should render (= phase === 'fast'). */
     showStreamingBanner: boolean
+    /** Why the text has no result. Replaces the score and the list. */
+    notice: string
 }
 
 /** Group `items` by category, preserving the canonical category order.
@@ -158,8 +160,9 @@ export function buildPanelModel(input: {
     text: string
     goals: Goals
     phase: Phase
+    notice?: string
 }): PanelModel {
-    const { items, text, goals, phase } = input
+    const { items, text, goals, phase, notice = '' } = input
     const visible = visibleItems(items, phase, goals)
     const score = computeScore(visible)
     const band = scoreBand(score)
@@ -190,6 +193,7 @@ export function buildPanelModel(input: {
         mutedStyleCount: muted,
         showMutedNote: muted > 0,
         showStreamingBanner: phase === 'fast',
+        notice,
     }
 }
 

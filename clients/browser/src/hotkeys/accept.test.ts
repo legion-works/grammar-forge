@@ -124,6 +124,32 @@ describe('matchesHotkey', () => {
         )
     })
 
+    it.each<[string, Partial<HotkeyEvent>]>([
+        // Shift changes the character on each system.
+        ['ctrl+shift+/', { ctrlKey: true, shiftKey: true, key: '?', code: 'Slash' }],
+        // Option changes the character on macOS.
+        ['Alt+Period', { altKey: true, key: '≥', code: 'Period' }],
+        ['alt+.', { altKey: true, key: '≥', code: 'Period' }],
+        ['Alt+/', { altKey: true, key: '÷', code: 'Slash' }],
+        ['alt+x', { altKey: true, key: '≈', code: 'KeyX' }],
+        // Control and Command do not change it.
+        ['Ctrl+/', { ctrlKey: true, key: '/', code: 'Slash' }],
+        ['Ctrl+/', { metaKey: true, key: '/', code: 'Slash' }],
+        ['ctrl+.', { ctrlKey: true, key: '.', code: 'Period' }],
+    ])('matches %s when the system changes the character', (hotkey, event) => {
+        expect(matchesHotkey(keyEvent(event), parseHotkey(hotkey))).toBe(true)
+    })
+
+    it('does not use the physical key when the character is not changed', () => {
+        // On a German keyboard, the Slash key gives "-", and Ctrl+- is the zoom.
+        expect(
+            matchesHotkey(
+                keyEvent({ ctrlKey: true, key: '-', code: 'Slash' }),
+                parseHotkey('Ctrl+/'),
+            ),
+        ).toBe(false)
+    })
+
     it('rejects a code mismatch', () => {
         const parsed = parseHotkey('Ctrl+Shift+Period')
         expect(

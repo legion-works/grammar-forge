@@ -116,6 +116,21 @@ function normalizeCode(code: string): string {
     return lower
 }
 
+/** Physical keys of the punctuation that a hotkey can name. */
+const PUNCTUATION_CODES: Readonly<Record<string, string>> = {
+    '.': 'period',
+    ',': 'comma',
+    '/': 'slash',
+    ';': 'semicolon',
+    "'": 'quote',
+    '[': 'bracketleft',
+    ']': 'bracketright',
+    '\\': 'backslash',
+    '-': 'minus',
+    '=': 'equal',
+    '`': 'backquote',
+}
+
 /**
  * Return true iff `event` matches the parsed chord. `Ctrl` on Windows/Linux and
  * `Cmd` (metaKey) on macOS both satisfy a parsed `ctrl` flag, so the same config
@@ -134,10 +149,15 @@ export function matchesHotkey(event: HotkeyEvent, parsed: ParsedHotkey): boolean
     if (parsed.alt && !event.altKey) return false
     if (parsed.meta && !event.metaKey) return false
     const want = parsed.key.toLowerCase()
+    // Shift, and Option on macOS, change the character of the key. Without
+    // them the character is correct, and the physical key can have a different
+    // character on a different layout.
+    const wantCode = parsed.shift || parsed.alt ? PUNCTUATION_CODES[want] : undefined
     return (
         event.key.toLowerCase() === want ||
         event.code.toLowerCase() === want ||
-        normalizeCode(event.code) === want
+        normalizeCode(event.code) === want ||
+        (wantCode !== undefined && event.code.toLowerCase() === wantCode)
     )
 }
 

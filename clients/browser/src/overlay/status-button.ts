@@ -97,6 +97,9 @@ export interface StatusButtonOptions {
     /** Fires on orb click. The W2b review-panel entry point — the
      *  orchestrator wires this to `showPanel` from `@/overlay/panel`. */
     onOpen?: () => void
+    /** Why the current text has no result, for example "Bridge unavailable".
+     *  Replaces the count and the clean state. */
+    notice?: string
 }
 
 export interface StatusButtonHandle {
@@ -211,12 +214,15 @@ export function renderStatusButton(
             openCount: current.count,
             phase: current.phase ?? 'done',
             disabled: current.disabled,
+            unchecked: Boolean(current.notice),
         })
         body.setAttribute(
             'aria-label',
-            current.count === 0 ? 'No grammar issues' : formatIssueCounts(current.count, undefined, { issueLabel: 'grammar issue' }),
+            current.notice ? current.notice : current.count === 0 ? 'No grammar issues' : formatIssueCounts(current.count, undefined, { issueLabel: 'grammar issue' }),
         )
-        if (hasFewerFixes(current.count, current.fixCount)) {
+        if (current.notice) {
+            body.title = current.notice
+        } else if (hasFewerFixes(current.count, current.fixCount)) {
             body.title = formatIssueCounts(current.count, current.fixCount)
         } else {
             body.removeAttribute('title')
@@ -468,6 +474,9 @@ function buildCenterHTML(s: ReturnType<typeof orbState>): string {
         // (keyframes in styles.ts). The orchestrator-driven phase transition
         // fast → done swaps this span out for the count number.
         return `<span class="gf-orb__glyph gf-pip" aria-hidden="true">✨</span>`
+    }
+    if (s.center === 'unchecked') {
+        return `<span class="gf-orb__glyph" aria-hidden="true">–</span>`
     }
     if (s.center === 'clean') {
         return `<span class="gf-orb__glyph gf-orb__glyph--clean" aria-hidden="true">✓</span>`

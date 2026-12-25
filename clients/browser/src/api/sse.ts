@@ -33,6 +33,8 @@ export async function* parseSSEStream(body: ReadableStream<Uint8Array>): AsyncGe
         const tail = parseEventBlock(buffer)
         if (tail) yield tail
     } finally {
+        // The caller can stop before the end. An open body keeps its connection.
+        void reader.cancel().catch(() => {})
         reader.releaseLock()
     }
 }

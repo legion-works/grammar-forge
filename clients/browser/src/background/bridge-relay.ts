@@ -19,6 +19,10 @@ const BRIDGE_ROUTE_METHODS: Readonly<Record<string, readonly BridgeRequestMethod
     '/dictionary': ['GET', 'POST'],
 }
 
+/** Longer than each limit in the page. A page that closes during a request
+ *  cannot cancel it. */
+const RELAY_TIMEOUT_MS = 35_000
+
 const RELATIVE_PATH_BASE = 'https://grammarforge.invalid'
 
 export async function relayBridgeRequest(
@@ -38,7 +42,10 @@ export async function relayBridgeRequest(
         headers: request.body === undefined ? undefined : { 'content-type': 'application/json' },
         body: request.body,
         redirect: 'error',
-        signal,
+        signal: AbortSignal.any([
+            AbortSignal.timeout(RELAY_TIMEOUT_MS),
+            ...(signal ? [signal] : []),
+        ]),
     })
     return {
         status: response.status,
