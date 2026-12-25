@@ -6,6 +6,8 @@ import pytest
 import yaml
 
 
+# ci-complete does not wait for the jobs of these filters.
+ADVISORY_FILTERS = {"macos"}
 FILTERED_JOBS = ("go", "harper-cgo", "proto", "docker", "clients", "gate-regressions")
 
 
@@ -23,7 +25,7 @@ def test_ci_complete_references_declared_changes_filters(jobs):
         )
     )
     changes = jobs["changes"]
-    assert referenced == set(changes["outputs"])
+    assert referenced == set(changes["outputs"]) - ADVISORY_FILTERS
 
     filter_step = next(step for step in changes["steps"] if step.get("id") == "filter")
     filters = filter_step["with"]["filters"]

@@ -21,6 +21,7 @@ jobs:
       docker: ${{ steps.filter.outputs.docker }}
       clients: ${{ steps.filter.outputs.clients }}
       gate-regressions: ${{ steps.filter.outputs.gate-regressions }}
+      macos: ${{ steps.filter.outputs.macos }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -58,6 +59,13 @@ jobs:
               - 'scripts/**'
               - '.github/workflows/ci.yml'
               - '.github/test_ci_complete.py'
+            macos:
+              - 'bridge/**'
+              - 'config/macos-settings.env'
+              - 'scripts/*macos*'
+              - 'scripts/fetch-models.sh'
+              - 'scripts/gector-ci.sha256'
+              - '.github/workflows/ci.yml'
 
   secrets:
     runs-on: ubuntu-latest
@@ -169,6 +177,67 @@ jobs:
           GF_ORT_LIB_DIR: ${{ github.workspace }}/bridge/native
           LD_LIBRARY_PATH: ${{ github.workspace }}/bridge/native
         run: go test -race -count=1 -tags ORT ./internal/gector/... ./cmd/grammarforge/...
+
+  # ci-complete does not wait for this job: the queue for a Mac runner and the
+  # build take much longer than all other jobs. Read its result before a release.
+  macos-bridge:
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The build script gets the version from the release tags.
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.12"
+          cache-dependency-path: bridge/go.sum
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: stable
+          rustflags: ''
+          cache-workspaces: bridge/native/harper-c
+      - name: Build the native macOS bridge
+        run: scripts/build-macos-bridge.sh
+      - name: Read GECToR revision
+        id: gector
+        run: |
+          revision=$(bash scripts/fetch-models.sh --gector-revision)
+          printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: .cache/grammarforge/gector
+          key: gector-int8-${{ runner.os }}-${{ steps.gector.outputs.revision }}-${{ hashFiles('scripts/fetch-models.sh', 'scripts/gector-ci.sha256') }}
+      - name: Fetch and verify the model
+        run: bash scripts/fetch-models.sh --gector-ci
+      - name: Vet
+        working-directory: bridge
+        env:
+          CGO_LDFLAGS: -L${{ github.workspace }}/bridge/native
+        run: go vet -tags ORT ./...
+      - name: Test
+        working-directory: bridge
+        env:
+          CGO_LDFLAGS: -L${{ github.workspace }}/bridge/native
+          GF_GECTOR_MODEL_DIR: ${{ github.workspace }}/.cache/grammarforge/gector
+          GF_ORT_LIB_DIR: ${{ github.workspace }}/bridge/native
+        run: go test -count=1 -tags ORT ./...
+      - name: Test Harper native library
+        working-directory: bridge/native/harper-c
+        run: cargo test --locked
+      - name: Test the archive through its installer
+        run: |
+          archive=$(echo dist/macos/grammarforge-bridge-*.tar.gz)
+          scripts/test-macos-bridge.sh "$archive" .cache/grammarforge/gector
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grammarforge-bridge-macos-arm64
+          path: dist/macos/grammarforge-bridge-*.tar.gz
+          retention-days: 7
 
   proto:
     needs: changes
