@@ -37,8 +37,9 @@ func buildFastPath(cfg config.Config) ([]correction.Corrector, func()) {
 		// [1,3] by config.Load, so this is just wiring the validated value
 		// through. Default 1 makes SetPasses a no-op (New already sets 1).
 		g.SetPasses(cfg.GECToRPasses)
+		g.SetSplitContractions(cfg.GECToRSplitContractions)
 		fast = append(fast, g)
-		slog.Info("fast path: gector loaded", "model_dir", cfg.GECToRModelDir, "passes", cfg.GECToRPasses, "low_memory", cfg.GECToRLowMemory)
+		slog.Info("fast path: gector loaded", "model_dir", cfg.GECToRModelDir, "passes", cfg.GECToRPasses, "low_memory", cfg.GECToRLowMemory, "split_contractions", cfg.GECToRSplitContractions)
 	}
 
 	cleanup := func() {

@@ -196,3 +196,28 @@ func TestGECToRLowMemoryGivesTheSameSuggestions(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(dir, mappedDataFile)))
 	require.Equal(t, want, suggest(Options{LowMemory: true}), "without the data file, the usual model file is necessary")
 }
+
+func TestGECToRSplitContractions(t *testing.T) {
+	if os.Getenv("GF_ORT_LIB_DIR") == "" {
+		t.Setenv("GF_ORT_LIB_DIR", "../../native")
+	}
+	g, err := New(modelDir(t))
+	require.NoError(t, err)
+	defer func() { _ = g.Close() }()
+	g.SetSplitContractions(true)
+
+	for _, tc := range []struct{ in, want string }{
+		{"We didn't buy it.", "We didn't buy it."},
+		{"But I think I'll go, and I'm happy.", "But I think I'll go, and I'm happy."},
+		{"The server don't respond.", "The server doesn't respond."},
+		{"She weren't at home.", "She wasn't at home."},
+		{"She weren’t at home.", "She wasn’t at home."},
+		{"We didn’t found the bug, and it’s bad.", "We didn’t find the bug, and it’s bad."},
+		{"I don't knows him, but he don't seem nice.", "I don't know him, but he doesn't seem nice."},
+		{"They wasn't at home, but we weren't", "They weren't at home, but we weren't"},
+	} {
+		sugs, err := g.Correct(context.Background(), correction.Request{Text: tc.in})
+		require.NoError(t, err)
+		require.Equal(t, tc.want, applyInReverse(tc.in, sugs))
+	}
+}

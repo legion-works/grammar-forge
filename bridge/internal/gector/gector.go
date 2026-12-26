@@ -31,6 +31,9 @@ type GECToR struct {
 	// passes is how many inference passes Correct runs (Task 7,
 	// GF_GECTOR_PASSES). Set via SetPasses; New leaves it at the default 1.
 	passes int
+	// splitContractions gives the model "did n't" for "didn't"
+	// (GF_GECTOR_SPLIT_CONTRACTIONS). Set via SetSplitContractions.
+	splitContractions bool
 }
 
 // Options configures the ONNX session.
@@ -172,6 +175,15 @@ func (g *GECToR) SetPasses(n int) {
 	g.passes = n
 }
 
+// SetSplitContractions controls how the model sees a contraction. Its training
+// text has "did n't" and "I 'm" as two words. With "didn't" as one word, it
+// frequently removes the negation or adds a second pronoun.
+func (g *GECToR) SetSplitContractions(split bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.splitContractions = split
+}
+
 // identityBack is the starting translator for Correct's pass loop: before
 // any extra pass has run, currentText IS req.Text, so a span translates to
 // itself.
@@ -227,16 +239,9 @@ func (g *GECToR) Correct(ctx context.Context, req correction.Request) ([]correct
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	out, err := g.pipeline.RunPipeline(ctx, []string{req.Text})
+	firstPass, err := g.runPass(ctx, req.Text)
 	if err != nil {
 		return nil, fmt.Errorf("gector inference: %w", err)
-	}
-	if len(out.Entities) == 0 {
-		return nil, nil
-	}
-	firstPass, err := decodeToSuggestions(req.Text, out.Entities[0], g.vocab)
-	if err != nil {
-		return nil, err
 	}
 	if g.passes <= 1 || len(firstPass) == 0 {
 		return firstPass, nil
@@ -271,16 +276,9 @@ func (g *GECToR) Correct(ctx context.Context, req correction.Request) ([]correct
 		currentText = nextText
 
 		// Step 1: run the pipeline + decode against currentText.
-		passOut, err := g.pipeline.RunPipeline(ctx, []string{currentText})
+		sugs, err := g.runPass(ctx, currentText)
 		if err != nil {
 			return nil, fmt.Errorf("gector inference (pass %d): %w", pass, err)
-		}
-		if len(passOut.Entities) == 0 {
-			break
-		}
-		sugs, err := decodeToSuggestions(currentText, passOut.Entities[0], g.vocab)
-		if err != nil {
-			return nil, err
 		}
 		if len(sugs) == 0 {
 			break
@@ -308,4 +306,29 @@ func (g *GECToR) Correct(ctx context.Context, req correction.Request) ([]correct
 	}
 
 	return mergePasses(passesOut), nil
+}
+
+// runPass runs the model one time. The spans are byte offsets in text, also
+// when the model gets the text with split contractions.
+func (g *GECToR) runPass(ctx context.Context, text string) ([]correction.Suggestion, error) {
+	var found []contraction
+	if g.splitContractions {
+		found = findContractions(text)
+	}
+	modelText, back := text, identityBack
+	if len(found) > 0 {
+		modelText, back = splitContractions(text, found)
+	}
+	out, err := g.pipeline.RunPipeline(ctx, []string{modelText})
+	if err != nil {
+		return nil, err
+	}
+	if len(out.Entities) == 0 {
+		return nil, nil
+	}
+	sugs, err := decodeToSuggestions(modelText, out.Entities[0], g.vocab)
+	if err != nil || len(found) == 0 {
+		return sugs, err
+	}
+	return joinContractions(modelText, found, sugs, back), nil
 }

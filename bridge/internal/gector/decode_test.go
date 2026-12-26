@@ -3,6 +3,7 @@
 package gector
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/grammarforge/bridge/internal/correction"
@@ -289,4 +290,39 @@ func TestDecodeAgreementIrregularAndUncountable(t *testing.T) {
 	}, VerbVocab{})
 	require.NoError(t, err)
 	require.Empty(t, sugs2, "uncountable noun pluralised is unchanged -> no suggestion")
+}
+
+// The model tags each word of the split text. The spans must fit the input text
+// after characters with more than one byte and after a line end with two.
+func TestDecodeSplitContractionsKeepsSpans(t *testing.T) {
+	const text = "🙂 He don’t know.\r\nWe didn’t went 🙂 home."
+	found := findContractions(text)
+	split, back := splitContractions(text, found)
+	require.Equal(t, "🙂 He do n't know.\r\nWe did n't went 🙂 home.", split)
+
+	tags := map[string]string{"do": "$REPLACE_does", "went": "$REPLACE_go", "home": "$APPEND_again"}
+	var ents []pipelines.Entity
+	end := 0
+	for _, word := range []string{"🙂", "He", "do", "n't", "know", ".", "We", "did", "n't", "went", "🙂", "home", "."} {
+		start := end + strings.Index(split[end:], word)
+		end = start + len(word)
+		tag, leader := tags[word], ""
+		if tag == "" {
+			tag = "$KEEP"
+		}
+		if start > 0 && split[start-1] == ' ' {
+			start, leader = start-1, "\u0120"
+		}
+		ents = append(ents, ent(leader+word, tag, uint(start), uint(end), 0.9))
+	}
+	sugs, err := decodeToSuggestions(split, ents, VerbVocab{})
+	require.NoError(t, err)
+	got := joinContractions(split, found, sugs, back)
+
+	var originals []string
+	for _, s := range got {
+		originals = append(originals, text[s.Span.Start:s.Span.End])
+	}
+	require.Equal(t, []string{"don’t", "went", "home"}, originals)
+	require.Equal(t, "🙂 He doesn’t know.\r\nWe didn’t go 🙂 home again.", applyInReverse(text, got))
 }

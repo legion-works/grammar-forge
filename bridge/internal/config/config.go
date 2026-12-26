@@ -108,7 +108,10 @@ type Config struct {
 	// GECToRLowMemory (GF_GECTOR_LOW_MEMORY, default false) uses less memory
 	// and more time for each check (see gector.Options).
 	GECToRLowMemory bool
-	HarperEnabled   bool
+	// GECToRSplitContractions (GF_GECTOR_SPLIT_CONTRACTIONS, default true)
+	// gives the model "did n't" for "didn't" (see gector.SetSplitContractions).
+	GECToRSplitContractions bool
+	HarperEnabled           bool
 	// HarperMarkdown parses Harper input as Markdown so code spans, fenced code
 	// blocks, math, and HTML are masked unlintable (default true). Set
 	// GF_HARPER_MARKDOWN=false for plain-English parsing. HarperIgnoreLinkTitle
@@ -508,6 +511,7 @@ func Load(getenv Getenv) Config {
 		GECToRModelDir:                            get("GF_GECTOR_MODEL_DIR", "/models/gector"),
 		GECToRPasses:                              clampGECToRPasses(getInt("GF_GECTOR_PASSES", 1)),
 		GECToRLowMemory:                           getBool("GF_GECTOR_LOW_MEMORY", false),
+		GECToRSplitContractions:                   getBool("GF_GECTOR_SPLIT_CONTRACTIONS", true),
 		HarperEnabled:                             getBool("GF_HARPER_ENABLED", true),
 		HarperMarkdown:                            getBool("GF_HARPER_MARKDOWN", true),
 		HarperIgnoreLinkTitle:                     getBool("GF_HARPER_IGNORE_LINK_TITLE", false),

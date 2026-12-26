@@ -18,6 +18,7 @@ func TestFastPathTerseChatFilter(t *testing.T) {
 	}{
 		{"article", "grab notebook", "notebook", "a notebook", "GECTOR_APPEND", ModelGECToR, true},
 		{"article suffix", "grab notebook", "grab", "grab the", "GECTOR_APPEND", ModelGECToR, true},
+		{"article after a contraction", "haven’t clue", "haven’t", "haven’t a", "GECTOR_APPEND", ModelGECToR, true},
 		{"article insertion", "grab notebook", "", "an ", "GECTOR_APPEND", ModelGECToR, true},
 		{"function word", "going home", "going", "going to", "GECTOR_APPEND", ModelGECToR, true},
 		{"punctuation", "fine, see you", ",", ".", "GECTOR_REPLACE", ModelGECToR, true},

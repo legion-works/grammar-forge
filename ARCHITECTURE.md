@@ -125,6 +125,10 @@ A rollback to a bridge version from before this migration keeps the two columns.
 
 Harper's `LintGroup::organized_lints` groups lints by the same keys that the rule settings use. The C interface keeps the rule key with each lint. A 6,006-request parity run showed that suggestion order did not change. The rule-key getter does not use the lint type.
 
+GECToR's training text has a contraction as two words, for example `did n't`. The code in `contractions.go` divides the contractions for the model and maps the spans back to the input text. The edits of the two parts become one edit of the full word (`don't` → `doesn't`). That edit has the lower confidence of the two.
+
+The bridge drops an edit that removes `n't` or makes an incorrect word. It also drops a change from a different ending to `'d`. A word with more than one apostrophe does not change. `GF_GECTOR_SPLIT_CONTRACTIONS=false` stops this step.
+
 GECToR uses the winning tag of the first subword. The decoder uses `GECTOR_REPLACE`, `GECTOR_APPEND`, and `GECTOR_DELETE` without a token in the ID. For transforms, it removes the initial `$` and adds `GECTOR_` to the full tag, for example `GECTOR_TRANSFORM_VERB_VB_VBZ`. The model's vocabulary of tags limits the set of IDs.
 
 Paired capitalization and irregular plural repair set their own IDs because the bridge changes the edit. The dialect spelling revert has the internal ID `dialect_spelling_revert`. It puts back input text before the LLM diff and does not make a suggestion. LLM diff suggestions have no rule ID.
