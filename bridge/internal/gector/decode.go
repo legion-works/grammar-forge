@@ -134,10 +134,17 @@ func decodeToSuggestions(text string, entities []pipelines.Entity, vocab VerbVoc
 		end := int(w.spanEnd)
 		// Normalise a leading-space byte out of the span for replacing edits so
 		// span == the literal word bytes and the replacement carries no leading
-		// space. Deletions (empty replacement) keep the space inside the span so
+		// space. Deletions (empty replacement) take one space into the span so
 		// the surrounding text does not end up with a double space.
 		if repl != "" && start < end && start < textLen && text[start] == ' ' {
 			start++
+		}
+		if repl == "" {
+			previousEnd := 0
+			if len(out) > 0 {
+				previousEnd = out[len(out)-1].Span.End
+			}
+			start, end = includeDeletedSpace(text, start, end, previousEnd)
 		}
 		span := correction.Span{Start: start, End: end}
 		if err := span.Validate(textLen); err != nil {
@@ -155,6 +162,31 @@ func decodeToSuggestions(text string, entities []pipelines.Entity, vocab VerbVoc
 		slog.Default().Debug("gector: verb-form transforms skipped (unmapped)", "count", skippedTransforms)
 	}
 	return out, nil
+}
+
+// includeDeletedSpace widens the span of a deleted word by the space before it,
+// or by the space after it at the start of the text or of a line. The tokenizer
+// of the current model usually does not include a space in its spans. previousEnd
+// is the end of the edit before this one: two edits must not contain one space.
+func includeDeletedSpace(text string, start, end, previousEnd int) (int, int) {
+	if start < 0 || start >= end || end > len(text) {
+		return start, end
+	}
+	if text[start] == ' ' {
+		if start >= previousEnd || start+1 == end {
+			return start, end
+		}
+		start++
+	}
+	if start > previousEnd && text[start-1] == ' ' {
+		return start - 1, end
+	}
+	// A space before start is here the space that the edit before this one deleted.
+	atStart := start == 0 || text[start-1] == '\n' || text[start-1] == ' '
+	if atStart && end < len(text) && text[end] == ' ' {
+		return start, end + 1
+	}
+	return start, end
 }
 
 func gectorRuleID(tag string) string {

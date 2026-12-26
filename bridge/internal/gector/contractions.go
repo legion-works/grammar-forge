@@ -160,14 +160,16 @@ func joinContractions(split string, found []contraction, sugs []correction.Sugge
 			}
 			continue
 		}
-		c, start := found[i], s.Span.Start
+		c, start, end := found[i], s.Span.Start, s.Span.End
 		if split[start] == ' ' { // a deletion includes the space before the word
 			start++
+		} else if split[end-1] == ' ' { // or the space after it
+			end--
 		}
 		switch {
-		case start == c.splitStart && s.Span.End == c.splitHostEnd():
+		case start == c.splitStart && end == c.splitHostEnd():
 			parts[i][0] = &s
-		case start == c.splitHostEnd()+1 && s.Span.End == c.splitEnd():
+		case start == c.splitHostEnd()+1 && end == c.splitEnd():
 			parts[i][1] = &s
 		}
 	}

@@ -1937,7 +1937,8 @@ func (s *Service) dropAllowlisted(text string, sugs []Suggestion) []Suggestion {
 	out := make([]Suggestion, 0, len(sugs))
 	for _, sg := range sugs {
 		if sg.Span.Validate(len(text)) == nil && sg.Span.End > sg.Span.Start {
-			wordStart, wordEnd := ExpandToWordBoundaries(text, sg.Span.Start, sg.Span.End)
+			word := withoutDeletedSpace(text, sg.Span, sg.Replacement)
+			wordStart, wordEnd := ExpandToWordBoundaries(text, word.Start, word.End)
 			if allTokensAllowlisted(text[wordStart:wordEnd], s.allowlist) {
 				continue
 			}
@@ -1962,10 +1963,31 @@ func (s *Service) suggestionRejected(ctx context.Context, text string, sg Sugges
 	if sg.Span.Validate(len(text)) != nil {
 		return false
 	}
-	wordStart, wordEnd := ExpandToWordBoundaries(text, sg.Span.Start, sg.Span.End)
-	pairOriginal := text[wordStart:wordEnd]
-	pairSuggestion := text[wordStart:sg.Span.Start] + sg.Replacement + text[sg.Span.End:wordEnd]
+	pairOriginal, pairSuggestion := WordPair(text, sg.Span, sg.Replacement)
 	return s.rejectSuppressor.Suppressed(ctx, pairOriginal, pairSuggestion)
+}
+
+// WordPair gives the full words before and after an edit. The store and the
+// rejection filter use this pair as a key, so it must not contain the word next
+// to a deleted word.
+func WordPair(text string, span Span, replacement string) (string, string) {
+	span = withoutDeletedSpace(text, span, replacement)
+	start, end := ExpandToWordBoundaries(text, span.Start, span.End)
+	return text[start:end], text[start:span.Start] + replacement + text[span.End:end]
+}
+
+// withoutDeletedSpace removes the space that the span of a deleted word includes.
+// It is before the word, or after it at the start of the text or of a line.
+func withoutDeletedSpace(text string, span Span, replacement string) Span {
+	if replacement != "" || span.End-span.Start < 2 {
+		return span
+	}
+	if text[span.Start] == ' ' {
+		span.Start++
+	} else if text[span.End-1] == ' ' {
+		span.End--
+	}
+	return span
 }
 
 // ExpandToWordBoundaries widens a byte span to the surrounding whitespace-

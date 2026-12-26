@@ -3,6 +3,8 @@
 package gector
 
 import (
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -325,4 +327,65 @@ func TestDecodeSplitContractionsKeepsSpans(t *testing.T) {
 	}
 	require.Equal(t, []string{"don’t", "went", "home"}, originals)
 	require.Equal(t, "🙂 He doesn’t know.\r\nWe didn’t go 🙂 home again.", applyInReverse(text, got))
+}
+
+// The spans are from the tokenizer of the current model. They do not include the
+// space before the word.
+func TestDecodeDeleteRemovesOneSpace(t *testing.T) {
+	for _, tc := range []struct {
+		name, text string
+		deleted    []string
+		want       string
+	}{
+		{"before the word", "Put the tea really on the stove.", []string{"really"}, "Put the tea on the stove."},
+		{"before a full stop", "Use the car park.", []string{"park"}, "Use the car."},
+		{"start of the text", "The both of you.", []string{"The"}, "both of you."},
+		{"start of a line", "Hello.\nThe both of you.", []string{"The"}, "Hello.\nboth of you."},
+		{"punctuation", "The viewers, are here.", []string{","}, "The viewers are here."},
+		{"adjacent words", "It is of all good.", []string{"of", "all"}, "It is good."},
+		{"adjacent words at the start", "Of all good things.", []string{"Of", "all"}, "good things."},
+		{"characters with more bytes", "Café 🙂 is the good.", []string{"the"}, "Café 🙂 is good."},
+		{"before a contraction", "I think so it’s good.", []string{"so"}, "I think it’s good."},
+		{"start before a contraction", "So it’s good.", []string{"So"}, "it’s good."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			found := findContractions(tc.text)
+			split, back := splitContractions(tc.text, found)
+			var ents []pipelines.Entity
+			end := 0
+			for _, word := range regexp.MustCompile(`n't|'\w+|[\pL]+|[^\pL\s]`).FindAllString(split, -1) {
+				start := end + strings.Index(split[end:], word)
+				leader := ""
+				if start > end {
+					leader = "\u0120"
+				}
+				end = start + len(word)
+				tag := "$KEEP"
+				if slices.Contains(tc.deleted, word) {
+					tag = "$DELETE"
+				}
+				ents = append(ents, ent(leader+word, tag, uint(start), uint(end), 0.9))
+			}
+			sugs, err := decodeToSuggestions(split, ents, VerbVocab{})
+			require.NoError(t, err)
+			require.Len(t, sugs, len(tc.deleted))
+			require.Equal(t, tc.want, applyInReverse(tc.text, joinContractions(split, found, sugs, back)))
+		})
+	}
+}
+
+// Some tokenizers include the space before the word. Two edits must not contain one space.
+func TestDecodeAdjacentDeletionsWithSpacesInTheSpansDoNotOverlap(t *testing.T) {
+	const text = "Of all good things."
+	sugs, err := decodeToSuggestions(text, []pipelines.Entity{
+		ent("Of", "$DELETE", 0, 2, 0.9),
+		ent("\u0120all", "$DELETE", 2, 6, 0.9),
+		ent("\u0120good", "$KEEP", 6, 11, 0.9),
+		ent("\u0120things", "$KEEP", 11, 18, 0.9),
+		ent(".", "$KEEP", 18, 19, 0.9),
+	}, VerbVocab{})
+	require.NoError(t, err)
+	require.Len(t, sugs, 2)
+	require.LessOrEqual(t, sugs[0].Span.End, sugs[1].Span.Start)
+	require.Equal(t, "good things.", applyInReverse(text, sugs))
 }

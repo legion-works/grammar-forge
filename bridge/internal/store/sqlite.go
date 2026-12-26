@@ -492,9 +492,7 @@ func (s *SQLite) PersonalizationExamples(ctx context.Context) (correction.Person
 		}
 		// Widen to the surrounding word and splice the replacement in.
 		// The widened bounds are always inside [0, len(parent)].
-		wordStart, wordEnd := correction.ExpandToWordBoundaries(parent, spanStart, spanEnd)
-		pairOriginal := parent[wordStart:wordEnd]
-		pairSuggestion := parent[wordStart:spanStart] + replacement + parent[spanEnd:wordEnd]
+		pairOriginal, pairSuggestion := correction.WordPair(parent, span, replacement)
 		// No-op edit: the widening turned the diff into a tautology.
 		// Most commonly an allowlisted word whose replacement happened
 		// to match the original at the wider boundary.
