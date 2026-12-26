@@ -16,6 +16,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.19.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.18.1...grammar-forge-v0.19.0) (2026-12-26)
+
+
+### Features
+
+* **bridge:** do not check sentences in Afrikaans ([dc979ad](https://github.com/legion-works/grammar-forge/commit/dc979ad31c1eab7db3ce2730083907441ea9b3ed))
+* **bridge:** hide spelling marks on unknown names ([bbdb9df](https://github.com/legion-works/grammar-forge/commit/bbdb9df137e8e8427d0848de1f40f6b1426df593))
+
+
+### Bug Fixes
+
+* **bridge:** accept a lower-case start in chat with a name or a question ([cd27a5b](https://github.com/legion-works/grammar-forge/commit/cd27a5b9bf9157f5f075b80beae1910cc3bf3b47))
+* **bridge:** delete one space together with a word in GECToR edits ([2bbe300](https://github.com/legion-works/grammar-forge/commit/2bbe300dcd1c409a0abf2e3db63086f27ef5059c))
+* **bridge:** drop three types of incorrect Harper suggestions ([4b53493](https://github.com/legion-works/grammar-forge/commit/4b53493d46904a1cb528bfb6c3ead1edc52313fb))
+* **bridge:** keep "could have" when the same modal ends another clause ([9fa2e97](https://github.com/legion-works/grammar-forge/commit/9fa2e9753f10942b9ab16912c612545f3cdb44e5))
+* **bridge:** keep the space before a last dash, slash or ellipsis ([1fb71a4](https://github.com/legion-works/grammar-forge/commit/1fb71a41dc77bc2cbc17f2aed829d2373f80f730))
+* **bridge:** turn off seven Harper rules for style and regional words ([ff2f01d](https://github.com/legion-works/grammar-forge/commit/ff2f01df1959d26162545577f4875ae27a4ff93e))
+* **eval:** keep an insertion before a replaced word in the M2 reference ([4a6ff2d](https://github.com/legion-works/grammar-forge/commit/4a6ff2d2efa528a8543190f8501e1a4493446296))
+
 ## [0.18.1](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.18.0...grammar-forge-v0.18.1) (2026-12-26)
 
 
