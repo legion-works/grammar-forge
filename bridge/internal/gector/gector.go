@@ -132,6 +132,7 @@ func load(modelDir, name string, opts Options) (*GECToR, error) {
 		_ = sess.Destroy()
 		return nil, fmt.Errorf("gector pipeline: %w", err)
 	}
+	releaseFreeMemory()
 	vocabPath := filepath.Join(modelDir, "verb-form-vocab.txt")
 	vocab, err := loadVerbVocab(vocabPath)
 	if err != nil {
