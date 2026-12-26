@@ -48,10 +48,11 @@ The bridge does not log hidden suggestions, thus they do not add flags for auto 
 - `Gonna`, `Gotta`, and `Wanna`. These rules flag casual contractions.
 - `AvoidAndAlso`, `CondenseAllThe`, `EllipsisLength`, `HaveTakeALook`, `NumericRangeEnDash`, `Regionalisms`, and `UseEllipsisCharacter`. These rules flag the style or a regional word in correct text. For example, they change `3-5` to `3–5`, `...` to `…`, `take a look` to `have a look`, and `soccer` to `football`.
 
-The bridge also removes three types of incorrect suggestions from rules that stay on. The conditions are in `false_lint_filter.go`:
+The bridge also removes four types of incorrect suggestions from rules that stay on. The conditions are in `false_lint_filter.go`:
 
 - `DisjointPrefixes`: the text has a hyphen, as in `co-worker`. The rule continues to correct `fore front`.
 - `PronounVerbAgreement`: the word is `guys`, as in `are you guys ready`.
+- `Spaces`: the rule removes the space before a last dash, slash, ellipsis, or opening quotation mark. The rule continues to correct `Is it ready ?`.
 - `ThereToTheir`: the word before `there` is `be`, `is`, `was`, or a related verb, as in `is there water`.
 
 These four conditions have no setting, and `GF_HARPER_ENABLED_RULES` does not stop them. To see capital-letter edits on chat messages again, set `GF_FASTPATH_CHAT_FILTERS=false`. This stops all chat filters.

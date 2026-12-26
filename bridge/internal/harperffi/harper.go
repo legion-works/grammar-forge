@@ -424,7 +424,7 @@ func (h *Harper) correct(req correction.Request) ([]correction.Suggestion, error
 		if ruleID == "" {
 			ruleID = "HARPER_UNKNOWN"
 		}
-		if isKnownFalseLint(ruleID, req.Text, span) {
+		if isKnownFalseLint(ruleID, req.Text, span, primary.payload) {
 			continue
 		}
 
