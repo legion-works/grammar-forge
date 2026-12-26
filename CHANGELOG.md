@@ -16,6 +16,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.18.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.17.0...grammar-forge-v0.18.0) (2026-12-26)
+
+
+### Features
+
+* **bridge:** add a low-memory mode for GECToR ([e121c63](https://github.com/legion-works/grammar-forge/commit/e121c63b4e950af6e9b8ab8b1c1f903cc25c3fa5))
+* **bridge:** build and install the bridge natively on macOS ([fd02672](https://github.com/legion-works/grammar-forge/commit/fd02672cf6038e678fb7fed5f708f619d1f25632))
+
+
+### Bug Fixes
+
+* **bridge:** limit the memory of Harper ([896d6d2](https://github.com/legion-works/grammar-forge/commit/896d6d207f784b079537652fd575fd4feaf8b846))
+* **browser:** stay quiet without a bridge and recover alone ([3ab497f](https://github.com/legion-works/grammar-forge/commit/3ab497f1a80faf371929a913b83de433b05f2e01))
+* **opencode:** remove old marks without a bridge and recover alone ([1640cb3](https://github.com/legion-works/grammar-forge/commit/1640cb394735124c59b692fddf441b558d36b1ad))
+* **vencord:** stay quiet without a bridge and recover alone ([ea87bfc](https://github.com/legion-works/grammar-forge/commit/ea87bfcd37e15da737c4df770b08290e1d8c520d))
+
 ## [0.17.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.16.0...grammar-forge-v0.17.0) (2026-12-25)
 
 
