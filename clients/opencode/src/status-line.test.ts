@@ -12,6 +12,14 @@ describe("buildStatusLine", () => {
     });
 
     test.each([
+        [1, 1, "▍ alt+. goes · alt+; fix all 1  "],
+        [2, 2, "▍ alt+. goes · alt+; fix all 2  "],
+        [3, 2, "▍ 3 issues · alt+. goes · alt+; fix all 2  "],
+    ])("formats the flagged line with a target (%i issues, %i fixes)", (issueCount, fixCount, expected) => {
+        expect(buildStatusLine({ state: "flagged", issueCount, fixCount, target: "goes" })).toBe(expected);
+    });
+
+    test.each([
         [1, 1, "‹ 1/1 › · alt+n alt+p cycle"],
         [3, 3, "‹ 1/3 › · alt+n alt+p cycle"],
         [3, 1, "3 issues · 1 fix · ‹ 1/3 › · alt+n alt+p cycle"],

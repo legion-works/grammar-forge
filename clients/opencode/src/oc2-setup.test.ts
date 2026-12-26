@@ -172,7 +172,7 @@ describe("OpenCode 2 setup", () => {
         const layers = context.keymap.layer.mock.calls.map(([read]) => read());
         const commands = layers.flatMap(({ commands }) => commands);
         expect(commands.map(({ bind }) => bind).sort()).toEqual([
-            "alt+.", "alt+;", "alt+j", "alt+k", "alt+n", "alt+p", "alt+shift+d", "alt+x",
+            "alt+.", "alt+.", "alt+;", "alt+j", "alt+k", "alt+n", "alt+p", "alt+shift+d", "alt+x",
         ]);
         expect(commands.every((command) => !("id" in command))).toBe(true);
         expect(renderer.listenerCount("focused_editor")).toBe(1);

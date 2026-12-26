@@ -70,7 +70,12 @@ export interface PromptRef {
      */
     readonly displaySpanFromCodeUnits?: (span: { start: number; end: number }) => { start: number; end: number } | undefined;
     getTextRange(startOffset: number, endOffset: number): string;
-    replaceRange(startOffset: number, endOffset: number, replacement: string, expected?: string): void | boolean;
+    /**
+     * Puts the cursor after the replacement. With `keepCursor`, the cursor stays at its words, also after an undo.
+     */
+    replaceRange(
+        startOffset: number, endOffset: number, replacement: string, expected?: string, keepCursor?: boolean,
+    ): void | boolean;
     readonly extmarks: PromptExtmarks;
     focus(): void;
 }

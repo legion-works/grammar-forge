@@ -36,11 +36,12 @@ import {
     displaySpansForItems,
     makeDisplayWidth,
     bunSegmentWidth,
+    wrapLines,
 } from "./display-width";
 import { collectPartRanges, overlapsAnyRange, type DisplaySpan } from "./part-filter";
 import { maskPasteRanges } from "./paste-mask";
 import { maskSecretShapes, scanPrivateKeyBlocks } from "./secret-mask";
-import { hitTestEndInclusive } from "./hit-test";
+import { hitTestEndInclusive, nearestSpanIndex } from "./hit-test";
 import { createDetailsState, type DetailsState } from "./details-state";
 import { detectPromptPinSupport } from "./feature-detect";
 import { logDebug } from "./debug";
@@ -63,6 +64,8 @@ const {
     nextIssueHotkey: DEFAULT_NEXT_ISSUE_HOTKEY,
     prevIssueHotkey: DEFAULT_PREV_ISSUE_HOTKEY,
 } = composerHotkeyDefaults;
+// Terminal cells. The footer row also shows the model of the host.
+const MAX_TARGET_WIDTH = 16;
 const DEFAULT_REPHRASE_HOTKEY = "ctrl+/";
 const DEFAULT_COMPLETION_ENABLED = false;
 const DEFAULT_COMPLETION_DEBOUNCE_MS = 600;
@@ -217,6 +220,10 @@ interface RefState {
     debounceTimer: ReturnType<typeof setTimeout> | null;
     extmarkTypeId: number | null;
     activeExtmarkIds: number[];
+    /** The items with an underline and their extmark. A paste mark can hide the underline of an item. */
+    markedItems: Map<RenderableItem, number>;
+    /** True if `items` does not have all results for `checkedText`. The next check must then not be skipped. */
+    itemsIncomplete: boolean;
     /** Non-null while a rephrase is in-flight or showing a result card. */
     rephrase: RephraseState | null;
     /** Non-null while a completion ghost is visible. */
@@ -290,6 +297,8 @@ function emptyRefState(): RefState {
         debounceTimer: null,
         extmarkTypeId: null,
         activeExtmarkIds: [],
+        markedItems: new Map(),
+        itemsIncomplete: false,
         rephrase: null,
         completion: null,
         completionTimer: null,
@@ -465,6 +474,7 @@ export function startOrchestrator(
         // Use precomputed display spans (state.displaySpans, parallel to items).
         // These were computed once at check-complete; no re-scan needed here.
         const decorations = suggestionsToDecorations(state.displaySpans, items, partRanges);
+        state.markedItems.clear();
         const typeId = state.extmarkTypeId;
         for (const d of decorations) {
             const item = items[d.itemIndex];
@@ -479,6 +489,7 @@ export function startOrchestrator(
                 typeId,
             });
             state.activeExtmarkIds.push(id);
+            if (item) state.markedItems.set(item, id);
         }
         // Log every rendered decoration so the next live run can
         // diff: (a) "do underlines actually appear at all?" and
@@ -529,7 +540,7 @@ export function startOrchestrator(
         // re-hit /correct redundantly. Safe because EVERY path that clears the
         // decorations also resets checkedText to "" (ref-swap, empty buffer,
         // apply), so a non-empty checkedText === text guarantees live state.
-        if (text === state.checkedText) {
+        if (text === state.checkedText && !state.itemsIncomplete) {
             logDebug("check skipped (text unchanged since last check)", {});
             return;
         }
@@ -614,6 +625,7 @@ export function startOrchestrator(
                 : res.suggestions;
             const builtItems = buildRenderableItems(text, suggestions === res.suggestions ? res : { ...res, suggestions }).items;
             state.checkedText = text;
+            state.itemsIncomplete = false;
             // Calculate display spans ONCE here so onCursorMove can hit-test
             // from the cache without re-scanning.
             if (ref.displaySpanFromCodeUnits) {
@@ -814,6 +826,35 @@ export function startOrchestrator(
         if (ref && ref === trackedRef && ref.text === state.checkedText) return ref;
         if (ref) onChange();
         return undefined;
+    };
+
+    /**
+     * The user types on after a check. A mark stays correct if the text to its end is the same, and if the next
+     * character does not make its word longer. Its display span is then also the same.
+     */
+    const isMarkCurrent = (text: string, item: RenderableItem): boolean => {
+        const end = Math.max(item.cuEnd, item.hlEnd);
+        if (!text.startsWith(state.checkedText.slice(0, end)) || !isSpanStillValid(text, item)) return false;
+        const next = text.slice(end, end + 1);
+        return end < state.checkedText.length ? next === state.checkedText[end] : !/[\p{L}\p{N}\p{M}'’\u200d]/u.test(next);
+    };
+
+    /** The item that the apply key uses without a pin, or `undefined` if the key goes to the host. */
+    const nearestFix = (): RenderableItem | undefined => {
+        if (state.items.length === 0 || state.rephrase !== null) return undefined;
+        const ref = api.prompt?.ref();
+        if (!ref || ref !== trackedRef || ref.cursorOffset === undefined) return undefined;
+        const text = ref.text;
+        const index = nearestSpanIndex(ref.cursorOffset, state.items.map((item, i) =>
+            state.markedItems.has(item) && correctionReplacement(item) !== undefined && isMarkCurrent(text, item)
+                ? state.displaySpans[i] : undefined));
+        return index === null ? undefined : state.items[index];
+    };
+
+    const targetLabel = (item: RenderableItem): string => {
+        const label = item.diffIsDeletion ? `delete ${item.diffOriginal.trim() || "space"}` : item.diffCorrected;
+        const [first = "", ...rest] = wrapLines(label.replace(/\s+/g, " ").trim(), MAX_TARGET_WIDTH, displayWidthOf);
+        return rest.length > 0 ? `${first}…` : first;
     };
 
     const applyAll = (): void | false => {
@@ -1410,6 +1451,7 @@ export function startOrchestrator(
     // return/x/cycleNext/cyclePrev/escape stay free for the host's own
     // behavior. When a pin exists, the bindings become active.
     let disposeDetailsLayer: (() => void) | null = null;
+    let disposeNearestLayer: (() => void) | null = null;
     let disposeAdvisoryLayer: (() => void) | null = null;
     // Holder references for the detail handler functions — defined inside
     // the cursorPinSupported gate below, wired into the panel controller
@@ -1430,6 +1472,47 @@ export function startOrchestrator(
             bindings: [settings.applyPinnedHotkey, settings.ignorePinnedHotkey, settings.cycleNextHotkey, settings.cyclePrevHotkey],
             enabled: () => detailsState.pinnedIndex() !== null,
         });
+        /** Gives false if the text does not change. */
+        const applyItem = (ref: PromptRef, item: RenderableItem, replacement: string, ...keepCursor: [true?]): boolean => {
+            if (!isSpanStillValid(ref.text, item)) {
+                scheduleCheck(ref);
+                return false;
+            }
+            const displaySpan = composerSpan(ref, { start: item.cuStart, end: item.cuEnd });
+            if (!displaySpan ||
+                ref.replaceRange(displaySpan.start, displaySpan.end, replacement, item.original, ...keepCursor) === false) return false;
+            if (typeof item.id === "number") {
+                const ev: SignalEvent = {
+                    id: item.id,
+                    action: "accepted",
+                    replacement: isAdvisory(item) ? replacement : undefined,
+                    category: item.category,
+                    source: SIGNAL_SOURCE,
+                };
+                signalQueue.enqueue(ev);
+            }
+            api.ui.toast({
+                message: `Applied: ${replacement || item.original}`,
+                variant: "success",
+            });
+            return true;
+        };
+        const applyNearest = (): void | false => {
+            const ref = api.prompt?.ref();
+            const item = nearestFix();
+            const replacement = item && correctionReplacement(item);
+            logDebug("keymap: applyNearest invoked", { hasTarget: item !== undefined });
+            if (!ref || !item || replacement === undefined || !applyItem(ref, item, replacement, true)) return false;
+            // Keep the marks before the edit, so the next press does not wait for the new check.
+            const index = state.items.indexOf(item);
+            const extmarkId = state.markedItems.get(item);
+            if (extmarkId !== undefined) ref.extmarks.delete(extmarkId);
+            state.items = state.items.filter((_, i) => i !== index);
+            state.displaySpans = state.displaySpans.filter((_, i) => i !== index);
+            if (state.items.length === 0) state.checkedText = "";
+            state.itemsIncomplete = true;
+            onChange();
+        };
         applyPinned = (): void | false => {
             logDebug("keymap: applyPinned invoked", {
                 pinnedIndex: detailsState.pinnedIndex(),
@@ -1452,26 +1535,7 @@ export function startOrchestrator(
                 });
                 return;
             }
-            if (!isSpanStillValid(ref.text, item)) {
-                scheduleCheck(ref);
-                return;
-            }
-            const displaySpan = composerSpan(ref, { start: item.cuStart, end: item.cuEnd });
-            if (!displaySpan || ref.replaceRange(displaySpan.start, displaySpan.end, replacement, item.original) === false) return;
-            if (typeof item.id === "number") {
-                const ev: SignalEvent = {
-                    id: item.id,
-                    action: "accepted",
-                    replacement: isAdvisory(item) ? replacement : undefined,
-                    category: item.category,
-                    source: SIGNAL_SOURCE,
-                };
-                signalQueue.enqueue(ev);
-            }
-            api.ui.toast({
-                message: `Applied: ${replacement || item.original}`,
-                variant: "success",
-            });
+            if (!applyItem(ref, item, replacement)) return;
             // Clear stale underlines + state so the details card dismisses
             // immediately and the next onChange-scheduled re-check rebuilds
             // on the edited text. Do NOT call renderDecorations here —
@@ -1561,6 +1625,16 @@ export function startOrchestrator(
         unpin = (): void => {
             detailsState.unpin();
         };
+        disposeNearestLayer = api.keymap.registerLayer({
+            priority: 500,
+            enabled: () => detailsState.pinnedIndex() === null && nearestFix() !== undefined,
+            commands: [{
+                name: "grammarforge.applyNearest",
+                title: "GrammarForge: apply nearest correction",
+                run: applyNearest,
+            }],
+            bindings: [{ key: settings.applyPinnedHotkey, cmd: "grammarforge.applyNearest" }],
+        });
         disposeDetailsLayer = api.keymap.registerLayer({
             priority: 500,
             enabled: () => detailsState.pinnedIndex() !== null,
@@ -1652,6 +1726,7 @@ export function startOrchestrator(
             // hit-testing cached spans against new text is wrong, so skip.
             if (ref.text !== state.checkedText) {
                 logDebug("onCursorChange: text drifted from checkedText", {});
+                pushStatusLine();
                 return;
             }
             // Build the candidate span list from the CACHED display spans
@@ -1704,6 +1779,8 @@ export function startOrchestrator(
             } else {
                 logDebug("cursor off all suggestions — unpin", { offset });
                 detailsState.unpin();
+                // The target of the apply key follows the cursor.
+                pushStatusLine();
             }
         };
         unsubscribeCursorChange = api.prompt.onCursorChange!(onCursorMove);
@@ -1777,8 +1854,11 @@ export function startOrchestrator(
                     }),
                 );
             } else if (itemCount > 0) {
+                const target = nearestFix();
                 controller.setStatusText(
                     buildStatusLine({
+                        target: target && targetLabel(target),
+                        applyKey: settings.applyPinnedHotkey,
                         state: "flagged",
                         issueCount: itemCount,
                         fixCount,
@@ -1879,6 +1959,7 @@ export function startOrchestrator(
         disposeCompletionLayer();
         disposeReviewLayer();
         if (disposeDetailsLayer) disposeDetailsLayer();
+        if (disposeNearestLayer) disposeNearestLayer();
         if (disposeAdvisoryLayer) disposeAdvisoryLayer();
         onDispose();
         clearActiveExtmarks();

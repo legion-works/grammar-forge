@@ -35,3 +35,23 @@ export function hitTestEndInclusive(
     }
     return null;
 }
+
+/**
+ * Finds the span that the apply key uses without a pin: the nearest span that ends before the offset or at it.
+ * If there is none, the first span after the offset. An `undefined` span cannot be applied.
+ */
+export function nearestSpanIndex(
+    offset: number,
+    spans: ReadonlyArray<HitTestSpan | undefined>,
+): number | null {
+    let best: number | null = null;
+    for (const [index, span] of spans.entries()) {
+        if (!span) continue;
+        const current = best === null ? undefined : spans[best];
+        const isBefore = span.end <= offset;
+        if (!current || (isBefore
+            ? current.end > offset || span.end > current.end
+            : current.end > offset && span.start < current.start)) best = index;
+    }
+    return best;
+}

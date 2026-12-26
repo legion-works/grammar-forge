@@ -39,7 +39,7 @@ Set these fields in `options`:
 | `realtimeDelayMs` | `500` | Sets the interval after a text change, in milliseconds. |
 | `advisorySuggestions` | `false` | Requests advisory suggestions from the bridge. |
 | `applyAllHotkey` | `alt+;` | Applies all corrections and skips advisories. |
-| `applyPinnedHotkey` | `alt+.` | Applies the correction or the selected advisory candidate at the cursor. |
+| `applyPinnedHotkey` | `alt+.` | Applies the correction or the selected advisory candidate at the cursor. If the cursor is not on an underline, applies the nearest correction. |
 | `ignorePinnedHotkey` | `alt+x` | Ignores the suggestion at the cursor. |
 | `nextIssueHotkey` | `alt+j` | Moves the cursor to the next issue. |
 | `prevIssueHotkey` | `alt+k` | Moves the cursor to the previous issue. |
@@ -56,6 +56,8 @@ If a hotkey uses an OpenCode default key, GrammarForge uses its own default key.
 - Move the cursor to an underline to open the `suggestion card`. It opens at the bottom of the home screen or above the session composer.
 - The `suggestion card` shows the initial text and the rule message if available. It lists advisory candidates and puts brackets around the selected candidate.
 - Use `Alt+.` to apply a correction or `Alt+X` to ignore a suggestion. Use `Alt+J` and `Alt+K` to move between issues.
+- You can continue to type and use `Alt+.` without a cursor movement. It applies the nearest correction before the cursor. If there is none, it applies the first correction after the cursor. The cursor stays at its words.
+- The footer shows the correction that `Alt+.` applies, for example `alt+. goes · alt+; fix all 2`. Use `Alt+.` again to apply the next correction.
 - Use the OpenCode `undo` key (default `Ctrl+-`) one time to remove a correction. Use the `redo` key (default `Ctrl+.`) one time to apply it again.
 - For an advisory, select a candidate with `Alt+N` or `Alt+P` before you use `Alt+.`. If you use `Alt+.` first, the plugin shows `Pick a candidate first: Alt+N / Alt+P`.
 - If an advisory has no candidate, `Alt+.` shows `No replacement candidates` and does not change the text.

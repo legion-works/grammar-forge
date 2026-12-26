@@ -144,8 +144,9 @@ function pairReplacementSteps(editor: Editor, release: (operation: string, actio
     const buffer = editor.editBuffer;
     const { undo, redo, clear } = buffer;
     const steps = new Map<number, string>();
+    const cursors = new Map<string, { text: string; cursor: number }>();
     if (typeof undo !== "function" || typeof redo !== "function" || typeof clear !== "function") {
-        return { replace: () => false, dispose: () => undefined };
+        return { replace: () => false, saveCursor: () => undefined, dispose: () => undefined };
     }
     const typeId = editor.extmarks.registerType(betweenStepsType);
     const moveOverPair = (move: () => unknown) => (): unknown => {
@@ -162,12 +163,21 @@ function pairReplacementSteps(editor: Editor, release: (operation: string, actio
         });
         return result;
     };
+    const undoPair = moveOverPair(undo);
     const patched = {
-        undo: moveOverPair(undo),
+        undo(): unknown {
+            const saved = cursors.get(editor.plainText);
+            const result = undoPair();
+            release("restore composer cursor", () => {
+                if (saved?.text === editor.plainText) editor.cursorOffset = saved.cursor;
+            });
+            return result;
+        },
         redo: moveOverPair(redo),
         // A clear removes the text but keeps the history, so the marks of the old prompt can come back.
         clear() {
             steps.clear();
+            cursors.clear();
             clear.call(buffer);
         },
     };
@@ -207,8 +217,13 @@ function pairReplacementSteps(editor: Editor, release: (operation: string, actio
             });
             return true;
         },
+        /** For an insertion, the host saves the position of the insertion, not the position of the user. */
+        saveCursor(text: string, cursor: number): void {
+            cursors.set(editor.plainText, { text, cursor });
+        },
         dispose(): void {
             steps.clear();
+            cursors.clear();
             if (buffer.undo === patched.undo) buffer.undo = undo;
             if (buffer.redo === patched.redo) buffer.redo = redo;
             if (buffer.clear === patched.clear) buffer.clear = clear;
@@ -405,7 +420,7 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
                 })),
             getTextRange: (start, end) => guarded("read composer range", "", () =>
                 alive() ? editor.getTextRange(start, end) : ""),
-            replaceRange: (start, end, replacement, expected) => guarded("edit composer range", false, () => {
+            replaceRange: (start, end, replacement, expected, keepCursor) => guarded("edit composer range", false, () => {
                 if (!focused() || expected === undefined || !Number.isSafeInteger(start) ||
                     !Number.isSafeInteger(end) || start < 0 || end < start ||
                     editor.getTextRange(start, end) !== expected) return false;
@@ -415,6 +430,8 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
                     editor.editBuffer.cellOffsetToStringIndex(start) !== before.length) return false;
                 const beforeMarks = editor.extmarks.getAllForTypeId(partTypeId);
                 if (beforeMarks.some((mark) => mark.start < end && mark.end > start)) return false;
+                const text = editor.plainText;
+                const cursor = editor.cursorOffset;
                 // Moving the cursor does not clear an active host selection.
                 editor.clearSelection();
                 logDebug("OC2 cleared host selection", { start, end });
@@ -425,6 +442,12 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
                     if (replacement) editor.insertText(replacement);
                     else if (start !== end) editor.deleteSelection();
                 }
+                if (keepCursor) release("keep composer cursor", () => {
+                    // The cursor is now at the end of the replacement.
+                    if (cursor >= end) editor.cursorOffset += cursor - end;
+                    else if (cursor <= start) editor.cursorOffset = cursor;
+                    history.saveCursor(text, cursor);
+                });
                 release("log composer edit", () => logDebug("OC2 range edit", {
                     before: beforeMarks.map(({ id, start, end, styleId }) => ({ id, start, end, styleId })),
                     after: editor.extmarks.getAllForTypeId(partTypeId)

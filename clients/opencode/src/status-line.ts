@@ -13,6 +13,9 @@ export interface StatusLineInput {
     issueCount?: number;
     fixCount?: number;
     categories?: string[];
+    /** The text that the apply key puts in without a pin. */
+    target?: string;
+    applyKey?: string;
     pinnedIndex?: number;
     nextIssueKey?: string;
     prevIssueKey?: string;
@@ -53,6 +56,13 @@ export function buildStatusLine(input: StatusLineInput): string {
                 .map((c) => CATEGORY_TICK[c] ?? CATEGORY_TICK.unknown)
                 .join("");
             const n = input.issueCount ?? 0;
+            if (input.target) {
+                // The number of fixes is in "fix all", so show the issue count only if it is different.
+                const issues = hasFewerFixes(n, input.fixCount) ? `${formatIssueCounts(n)} · ` : "";
+                const applyKey = input.applyKey ?? composerHotkeyDefaults.applyPinnedHotkey;
+                const applyAllKey = input.applyAllKey ?? composerHotkeyDefaults.applyAllHotkey;
+                return `▍ ${issues}${applyKey} ${input.target} · ${applyAllKey} fix all ${input.fixCount ?? n}  ${ticks}`;
+            }
             const applyAll = input.fixCount === 0 ? "" : ` · ${input.applyAllKey ?? composerHotkeyDefaults.applyAllHotkey} fix all`;
             return `▍ ${formatIssueCounts(n, input.fixCount, { short: true })}${applyAll}  ${ticks}`;
         }
