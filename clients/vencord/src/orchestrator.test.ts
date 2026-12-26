@@ -2414,13 +2414,12 @@ describe('vencord orchestrator — accept key', () => {
             events.filter((event) => event.action === 'accepted').map((event) => event.id),
         )
     }
+    const overlayRoot = () => document.querySelector('[data-grammarforge-overlay]')?.shadowRoot
     /** The left edges of the marks with the sign for the key. */
     const signs = () =>
-        [
-            ...(document
-                .querySelector('[data-grammarforge-overlay]')
-                ?.shadowRoot?.querySelectorAll<HTMLElement>('.gf-u.is-on') ?? []),
-        ].map((node) => node.style.left)
+        [...(overlayRoot()?.querySelectorAll<HTMLElement>('.gf-u.is-on') ?? [])].map(
+            (node) => node.style.left,
+        )
 
     async function mount(
         suggestions: CorrectResponse['suggestions'],
@@ -2511,6 +2510,61 @@ describe('vencord orchestrator — accept key', () => {
         await tick(50)
         expect(composer.textContent).toBe('teh quick foxx!')
         expect(await accepted()).toEqual([13])
+    })
+
+    it('does not apply a mark at a place that the last edit moved', async () => {
+        const composer = await mount(
+            [suggestion(17, 0, 4, ''), suggestion(18, 4, 7, 'the')],
+            'foo teh teh',
+        )
+        select(composer, 2)
+        press(composer)
+        await vi.waitFor(() => expect(composer.textContent).toBe('teh teh'))
+        await tick(50)
+        select(composer, 'teh teh'.length)
+        press(composer)
+        await tick(50)
+        expect(composer.textContent).toBe('teh teh')
+        expect(await accepted()).toEqual([17])
+    })
+
+    it('keeps the mark on the character that a deletion includes', async () => {
+        const composer = await mount([suggestion(19, 0, 1, 'I'), suggestion(20, 1, 3, '')], 'i i')
+        select(composer, 3)
+        press(composer)
+        await vi.waitFor(() => expect(composer.textContent).toBe('i'))
+        await tick(50)
+        press(composer)
+        await vi.waitFor(() => expect(composer.textContent).toBe('I'))
+        await tick(50)
+        expect(await accepted()).toEqual([20, 19])
+    })
+
+    it('removes the underline of the applied mark before the new check answers', async () => {
+        const composer = await mount([suggestion(13, 14, 14, '!')])
+        const underlines = () => overlayRoot()!.querySelectorAll('.gf-u').length
+        expect(underlines()).toBeGreaterThan(0)
+        select(composer, TEXT.length)
+        press(composer)
+        await tick(50)
+        expect(composer.textContent).toBe('teh quick foxx!')
+        expect(underlines()).toBe(0)
+    })
+
+    it('puts a deleted word back and does not change the mention before it', async () => {
+        const composer = await mount(
+            [suggestion(16, 5, 10, '')],
+            '@userwords go',
+            '<span contenteditable="false">@user</span>words go',
+        )
+        select(composer, 'words go'.length)
+        press(composer)
+        await vi.waitFor(() => expect(composer.textContent).toBe('@user go'))
+        await tick(50)
+        overlayRoot()!.querySelector<HTMLElement>('.gf-toast .gf-btn-soft')!.click()
+        await tick(50)
+        expect(composer.textContent).toBe('@userwords go')
+        expect(composer.querySelector('span')?.textContent).toBe('@user')
     })
 
     it('takes the mark at the caret when there are marks on the two sides', async () => {

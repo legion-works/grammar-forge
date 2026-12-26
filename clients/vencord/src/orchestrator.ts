@@ -737,8 +737,9 @@ export function startOrchestrator(
         if (!st) return false
         const replacement = correctionReplacement(item)
         if (replacement === undefined) return false
-        if (!isSpanStillValid(getText(el), item)) {
-            void rerunFor(el)(getText(el))
+        const text = getText(el)
+        if (!isSpanStillValid(text, item)) {
+            void rerunFor(el)(text)
             return false
         }
         const span = { start: item.cuStart, end: item.cuEnd }
@@ -757,12 +758,20 @@ export function startOrchestrator(
         }
         // Record the inverse edit (single-level slot: a new apply overwrites
         // the prior).
+        const { start, end } = edit.span
         st.lastApplied = appendInverseEdit([], {
-            start: item.cuStart,
-            end: item.cuEnd,
-            replacement,
-            original: item.original,
+            start,
+            end,
+            replacement: edit.replacement,
+            original: text.slice(start, end),
         })
+        if (keepCaret) {
+            // The user can press the key again before the new check answers.
+            // The marks before the edit stay; the applied one goes away.
+            st.items = st.items.filter((it) => it.cuStart < item.cuStart)
+            closePopoverFor(el)
+            renderField(el, st)
+        }
         signalQueue.enqueue({
             id: item.id,
             action: 'accepted',
@@ -2428,7 +2437,7 @@ export function startOrchestrator(
     // of the focused composer (see markForAccept); with a text selection, the
     // first mark. Only acts when the chord matches AND there is a mark to
     // apply — so Tab, normal typing, and other key combos pass through.
-    let accepting = false
+    const accepting = new WeakSet<HTMLElement>()
     const onKeydown = (e: KeyboardEvent): void => {
         const field = focusedTrackedField()
         if (!field) return
@@ -2454,8 +2463,7 @@ export function startOrchestrator(
             debugLog('rephrase hotkey parse failed', getConfig().rephraseHotkey, err)
         }
         const st = fields.get(field)
-        const mark = st && (hasSelection(field) ? st.items[0] : caretMark(field, st))
-        if (!st || !mark || isAdvisory(mark)) return
+        if (!st || st.items.length === 0) return
         // Only log chorded keys (a modifier held) so plain typing stays quiet.
         if (e.ctrlKey || e.altKey || e.metaKey) {
             debugLog('keydown', {
@@ -2482,26 +2490,16 @@ export function startOrchestrator(
             return
         }
         if (!matched) return
+        const mark = hasSelection(field) ? st.items[0] : caretMark(field, st)
+        if (!mark || isAdvisory(mark)) return
         e.preventDefault()
         e.stopPropagation()
         // The mark stays in the list until Slate commits the edit. A press
         // before that would apply it again.
-        if (accepting) return
+        if (accepting.has(field)) return
         debugLog('hotkey matched — applying the mark at the caret')
-        accepting = true
-        void applyItem(field, mark, true)
-            .then((applied) => {
-                // An insertion stays valid after its edit, so a press before
-                // the new check answers would apply it again.
-                if (!applied) return
-                st.items = st.items.filter(
-                    (it) => it.cuStart !== mark.cuStart || it.cuEnd !== mark.cuEnd,
-                )
-                showCaretMark()
-            })
-            .finally(() => {
-                accepting = false
-            })
+        accepting.add(field)
+        void applyItem(field, mark, true).finally(() => accepting.delete(field))
     }
     document.addEventListener('keydown', onKeydown, { capture: true })
     cleanups.push(() => document.removeEventListener('keydown', onKeydown, { capture: true }))
