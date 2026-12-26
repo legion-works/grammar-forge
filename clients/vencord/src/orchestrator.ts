@@ -28,6 +28,7 @@ import {
     type PreviewAdvisory,
 } from '@/lib/preview-advisory'
 import { appendInverseEdit, planUndo, type InverseEdit } from '@/lib/undo'
+import { markForAccept } from '@/lib/mark-for-accept'
 import { applyScopedOverlayClear } from '@/lib/scoped-clear'
 import { createBridgeGate } from '@/api/bridge-gate'
 import { BridgeClient } from '@/api/client'
@@ -73,6 +74,7 @@ import { dismissRephraseCardsIn } from '@/overlay/rephrase-card'
 import { shouldAcceptHotkey } from '@/hotkeys/accept'
 import { shouldRephraseHotkey } from '@/hotkeys/rephrase-target'
 import { isDiscordComposer } from './composer'
+import { widenDeletion } from './widen-deletion'
 import type { GrammarForgeConfig } from './settings'
 
 // Fixed paste-grace window for v1. After a paste/drop, the immediate check is
@@ -496,6 +498,7 @@ export function startOrchestrator(
         }
         if (st.items.length === 0) {
             st.highlightLayer?.reconcile([])
+            showCaretMark()
             // A cleared field is no longer "last-active" unless the user is
             // still on it (zero items just means no suggestions).
             if (lastActiveField === el && document.activeElement !== el) {
@@ -571,6 +574,7 @@ export function startOrchestrator(
                 hoverItemIndex: null,
             })
         }
+        showCaretMark()
         // Refresh the pill if mounted. The W2b review panel keeps its
         // OWN snapshot of items/goals/phase at open time (panel.ts uses
         // buildPanelModel once and never re-reads live state), so a
@@ -722,7 +726,13 @@ export function startOrchestrator(
     // W3-3: every mutation surfaces an Undo toast. The single-item path
     // shows "Fixed {original} → {replacement}" + Undo; the batch path
     // shows "Fixed N suggestions" + Undo (one click restores them all).
-    const applyItem = async (el: HTMLElement, item: RenderableItem): Promise<boolean> => {
+    // `keepCaret`: the user is typing, so the edit must not go through the DOM
+    // selection.
+    const applyItem = async (
+        el: HTMLElement,
+        item: RenderableItem,
+        keepCaret = false,
+    ): Promise<boolean> => {
         const st = fields.get(el)
         if (!st) return false
         const replacement = correctionReplacement(item)
@@ -731,10 +741,14 @@ export function startOrchestrator(
             void rerunFor(el)(getText(el))
             return false
         }
+        const span = { start: item.cuStart, end: item.cuEnd }
+        const edit = keepCaret
+            ? widenDeletion(el, span, replacement)
+            : { span, replacement }
         const applied = await applySlateFix(
             el,
-            { start: item.cuStart, end: item.cuEnd },
-            replacement,
+            edit.span,
+            edit.replacement,
             debugLog as unknown as ApplyTraceLogger,
         )
         if (!applied) {
@@ -1158,6 +1172,31 @@ export function startOrchestrator(
         }
         return null
     }
+
+    const hasSelection = (el: HTMLElement): boolean => {
+        const sel = el.ownerDocument.getSelection()
+        return sel != null && !sel.isCollapsed && el.contains(sel.anchorNode)
+    }
+    const caretMark = (el: HTMLElement, st: FieldState): RenderableItem | undefined =>
+        markForAccept(st.items, getCaretOffset(el))
+
+    // The mark that the accept key takes has the tint of a hovered mark. The
+    // layer is separate, so the pointer does not change it.
+    const caretMarkLayer = createHighlightLayer(overlay.root)
+    caretMarkLayer.setState({ focused: true, hoverItemIndex: 0 })
+    cleanups.push(() => caretMarkLayer.destroy())
+    const showCaretMark = (): void => {
+        const el = focusedTrackedField()
+        const st = el ? fields.get(el) : undefined
+        const mark =
+            el && st && st.items.length > 0 && !hasSelection(el) ? caretMark(el, st) : undefined
+        const rects = st?.itemRects.find((entry) => entry.item === mark)?.rects ?? []
+        caretMarkLayer.reconcile(
+            mark ? rects.map((rect) => ({ rect, category: mark.category, itemIndex: 0 })) : [],
+        )
+    }
+    document.addEventListener('selectionchange', showCaretMark)
+    cleanups.push(() => document.removeEventListener('selectionchange', showCaretMark))
 
     // Rephrase the focused field. Shared by the pill's onRephrase button
     // and the capture-phase rephrase hotkey. Selection-in-el → use it;
@@ -1874,6 +1913,7 @@ export function startOrchestrator(
             focused: document.activeElement === el,
             hoverItemIndex: null,
         })
+        showCaretMark()
     }
     document.addEventListener('scroll', scheduleRemeasureAll, { capture: true, passive: true })
     window.addEventListener('resize', scheduleRemeasureAll, { passive: true })
@@ -2242,6 +2282,7 @@ export function startOrchestrator(
             s.itemRects = []
             s.hoverItemIndex = null
             s.highlightLayer?.reconcile([])
+            showCaretMark()
             // W3-3 follow-up: a blur during phase='fast' would otherwise
             // leave the streaming scan-line wrapper anchored to a stale
             // field rect (the user is no longer looking at the field).
@@ -2345,6 +2386,7 @@ export function startOrchestrator(
         st.attachment.detach()
         trackedFields.delete(el)
         fields.delete(el)
+        showCaretMark()
         // Instrument: log element uid at detach so churn is visible in logs.
         debugLog(
             `composer detach uid=${getElUid(el)} panelForUid=${panelFor ? getElUid(panelFor) : 'none'} panelOpen=${String(panelOpen)} wasPanelFor=${String(panelFor === el)}`,
@@ -2382,10 +2424,11 @@ export function startOrchestrator(
     })
     cleanups.push(stopObserver)
 
-    // Accept hotkey (capture phase on document). Applies the FIRST
-    // suggestion of the focused composer; only acts when the chord
-    // matches AND the field has suggestions — so Tab, normal typing, and
-    // other key combos pass through.
+    // Accept hotkey (capture phase on document). Applies the mark at the caret
+    // of the focused composer (see markForAccept); with a text selection, the
+    // first mark. Only acts when the chord matches AND there is a mark to
+    // apply — so Tab, normal typing, and other key combos pass through.
+    let accepting = false
     const onKeydown = (e: KeyboardEvent): void => {
         const field = focusedTrackedField()
         if (!field) return
@@ -2411,8 +2454,8 @@ export function startOrchestrator(
             debugLog('rephrase hotkey parse failed', getConfig().rephraseHotkey, err)
         }
         const st = fields.get(field)
-        const first = st?.items[0]
-        if (!st || !first || isAdvisory(first)) return
+        const mark = st && (hasSelection(field) ? st.items[0] : caretMark(field, st))
+        if (!st || !mark || isAdvisory(mark)) return
         // Only log chorded keys (a modifier held) so plain typing stays quiet.
         if (e.ctrlKey || e.altKey || e.metaKey) {
             debugLog('keydown', {
@@ -2439,10 +2482,26 @@ export function startOrchestrator(
             return
         }
         if (!matched) return
-        debugLog('hotkey matched — applying first suggestion')
         e.preventDefault()
         e.stopPropagation()
-        void applyItem(field, first)
+        // The mark stays in the list until Slate commits the edit. A press
+        // before that would apply it again.
+        if (accepting) return
+        debugLog('hotkey matched — applying the mark at the caret')
+        accepting = true
+        void applyItem(field, mark, true)
+            .then((applied) => {
+                // An insertion stays valid after its edit, so a press before
+                // the new check answers would apply it again.
+                if (!applied) return
+                st.items = st.items.filter(
+                    (it) => it.cuStart !== mark.cuStart || it.cuEnd !== mark.cuEnd,
+                )
+                showCaretMark()
+            })
+            .finally(() => {
+                accepting = false
+            })
     }
     document.addEventListener('keydown', onKeydown, { capture: true })
     cleanups.push(() => document.removeEventListener('keydown', onKeydown, { capture: true }))

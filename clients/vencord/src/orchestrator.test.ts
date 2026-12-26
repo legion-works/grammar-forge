@@ -1477,7 +1477,7 @@ describe('vencord orchestrator — applyAllForHighConf end-to-end (P1-6d)', () =
         ['accept-all', 'correct word good'],
         ['accept-high', 'correct word bad'],
         ['accept-category', 'correct word bad'],
-        ['hotkey', 'teh word bad'],
+        ['hotkey', 'correct word bad'],
     ] as const)('%s leaves an advisory untouched', async (action, expected) => {
         const result = await applyBatchFromPanel(action, true)
         expect(result.text).toBe(expected)
@@ -2340,5 +2340,259 @@ describe('vencord orchestrator — ignored signals for a sent message', () => {
         expect(await allSignals()).toEqual([ignored(11)])
         await tick()
         expect(warn).toHaveBeenCalledOnce()
+    })
+})
+
+describe('vencord orchestrator — accept key', () => {
+    let api: OrchestratorApi
+    const execCommand = vi.fn<() => boolean>(() => false)
+    const cfg: GrammarForgeConfig = {
+        bridgeUrl: 'http://localhost',
+        realtimeDelayMs: 0,
+        acceptHotkey: 'ctrl+.',
+        rephraseHotkey: 'ctrl+/',
+        checkPastedText: false,
+        allowRemoteBridge: false,
+        debugLogging: false,
+        advisorySuggestions: true,
+        goals: { audience: 'general', formality: 'neutral' },
+    }
+    const TEXT = 'teh quick foxx'
+    const suggestion = (id: number, start: number, end: number, replacement: string) => ({
+        id,
+        span: { start, end },
+        replacement,
+        model: 'harper' as const,
+        category: 'spelling' as const,
+    })
+    const TEH = suggestion(11, 0, 3, 'the')
+    const FOXX = suggestion(12, 10, 14, 'fox')
+    const originalGetClientRects = Range.prototype.getClientRects
+    const tick = (ms = 0) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+    beforeEach(() => {
+        correctStreamMock.mockReset()
+        signalMock.mockClear()
+        execCommand.mockClear()
+        Object.defineProperty(document, 'execCommand', { value: execCommand, configurable: true })
+        // The left edge of each rectangle is the start of its mark.
+        Range.prototype.getClientRects = function (this: Range) {
+            return [new DOMRect(this.startOffset, 0, 10, 10)] as unknown as DOMRectList
+        }
+    })
+    afterEach(() => {
+        api.stop()
+        vi.restoreAllMocks()
+        Reflect.deleteProperty(document, 'execCommand')
+        Range.prototype.getClientRects = originalGetClientRects
+        document.querySelectorAll('[data-grammarforge-overlay]').forEach((el) => el.remove())
+        document.querySelectorAll('.channelTextArea_inner').forEach((el) => el.remove())
+    })
+
+    /** The caret is a position in the last text node of the composer. */
+    const select = (el: HTMLElement, start: number, end = start) => {
+        const node = el.lastChild!
+        document.getSelection()!.setBaseAndExtent(node, start, node, end)
+        document.dispatchEvent(new Event('selectionchange'))
+    }
+    const caretFromEnd = (el: HTMLElement) => el.textContent!.length - getCaretOffset(el)!
+    const press = (el: HTMLElement) => {
+        const event = new KeyboardEvent('keydown', {
+            key: '.',
+            code: 'Period',
+            ctrlKey: true,
+            bubbles: true,
+            cancelable: true,
+        })
+        el.dispatchEvent(event)
+        return event
+    }
+    const accepted = async () => {
+        api.stop()
+        await tick()
+        return signalMock.mock.calls.flatMap(([events]) =>
+            events.filter((event) => event.action === 'accepted').map((event) => event.id),
+        )
+    }
+    /** The left edges of the marks with the sign for the key. */
+    const signs = () =>
+        [
+            ...(document
+                .querySelector('[data-grammarforge-overlay]')
+                ?.shadowRoot?.querySelectorAll<HTMLElement>('.gf-u.is-on') ?? []),
+        ].map((node) => node.style.left)
+
+    async function mount(
+        suggestions: CorrectResponse['suggestions'],
+        text = TEXT,
+        html = text,
+    ): Promise<HTMLElement> {
+        correctStreamMock.mockResolvedValueOnce({ original: text, suggestions, score: 60 })
+        correctStreamMock.mockReturnValue(neverResolving)
+        api = startOrchestrator(
+            () => cfg,
+            () => {},
+        )
+        const composer = document.createElement('div')
+        composer.setAttribute('role', 'textbox')
+        composer.setAttribute('contenteditable', 'true')
+        composer.tabIndex = 0
+        composer.innerHTML = html
+        const wrapper = document.createElement('div')
+        wrapper.className = 'channelTextArea_inner'
+        wrapper.appendChild(composer)
+        document.body.appendChild(wrapper)
+        await tick(50)
+        composer.focus()
+        composer.dispatchEvent(
+            new InputEvent('beforeinput', { inputType: 'insertText', bubbles: true, data: 'x' }),
+        )
+        await vi.waitFor(() => expect(api.getSummary().count).toBe(suggestions.length))
+        // Like Slate: an edit without text does nothing, and the editor keeps
+        // the caret of the user.
+        composer.addEventListener('beforeinput', (event) => {
+            if (event.inputType !== 'insertReplacementText' || !event.data) return
+            const { data } = event
+            const range = event.getTargetRanges()[0]!
+            const node = range.startContainer as Text
+            const end = range.endOffset
+            const caret = document.getSelection()!
+            const moved = caret.anchorNode === node ? data.length - (end - range.startOffset) : 0
+            const { anchorNode, anchorOffset, focusOffset } = caret
+            // The commit comes later than the event.
+            void Promise.resolve().then(() => {
+                node.data = node.data.slice(0, range.startOffset) + data + node.data.slice(end)
+                const shift = (offset: number) => (offset >= end ? offset + moved : offset)
+                caret.setBaseAndExtent(anchorNode!, shift(anchorOffset), anchorNode!, shift(focusOffset))
+            })
+        })
+        return composer
+    }
+
+    it('applies the mark before the caret, not the first mark of the message', async () => {
+        const composer = await mount([TEH, FOXX])
+        select(composer, TEXT.length)
+        expect(press(composer).defaultPrevented).toBe(true)
+        await vi.waitFor(() => expect(composer.textContent).toBe('teh quick fox'))
+        expect(caretFromEnd(composer)).toBe(0)
+        await tick(50)
+        expect(await accepted()).toEqual([12])
+    })
+
+    it('is not blocked by an advisory at the start of the message', async () => {
+        const composer = await mount([{ ...TEH, applyable: false }, FOXX])
+        select(composer, TEXT.length)
+        press(composer)
+        await vi.waitFor(() => expect(composer.textContent).toBe('teh quick fox'))
+        await tick(50)
+        expect(press(composer).defaultPrevented).toBe(false)
+        expect(await accepted()).toEqual([12])
+    })
+
+    it('takes the next mark on a second press, also before the new check answers', async () => {
+        const composer = await mount([TEH, FOXX])
+        select(composer, TEXT.length)
+        press(composer)
+        await tick(50)
+        press(composer)
+        await vi.waitFor(() => expect(composer.textContent).toBe('the quick fox'))
+        expect(caretFromEnd(composer)).toBe(0)
+        await tick(50)
+        expect(await accepted()).toEqual([12, 11])
+    })
+
+    it('applies an insertion one time when the user presses the key many times', async () => {
+        const composer = await mount([suggestion(13, 14, 14, '!')])
+        select(composer, TEXT.length)
+        press(composer)
+        expect(press(composer).defaultPrevented).toBe(true)
+        await tick(50)
+        press(composer)
+        await tick(50)
+        expect(composer.textContent).toBe('teh quick foxx!')
+        expect(await accepted()).toEqual([13])
+    })
+
+    it('takes the mark at the caret when there are marks on the two sides', async () => {
+        const composer = await mount([TEH, suggestion(14, 4, 9, 'slow'), FOXX])
+        select(composer, 9)
+        press(composer)
+        await vi.waitFor(() => expect(composer.textContent).toBe('teh slow foxx'))
+        expect(caretFromEnd(composer)).toBe(5)
+        await tick(50)
+        expect(await accepted()).toEqual([14])
+    })
+
+    it('deletes a word after an emoji and a mention and does not move the caret', async () => {
+        const text = '😀 @user the the cat'
+        const composer = await mount(
+            // Bytes: the emoji has 4.
+            [suggestion(15, 14, 18, '')],
+            text,
+            '😀 <span contenteditable="false">@user</span> the the cat',
+        )
+        select(composer, ' the the cat'.length)
+        press(composer)
+        await vi.waitFor(() => expect(composer.textContent).toBe('😀 @user the cat'))
+        await tick(50)
+        expect(composer.querySelector('span')?.textContent).toBe('@user')
+        expect(execCommand).not.toHaveBeenCalled()
+        expect(caretFromEnd(composer)).toBe(0)
+        expect(await accepted()).toEqual([15])
+    })
+
+    it('does not include a mention in the edit of a deletion', async () => {
+        const composer = await mount(
+            [suggestion(16, 5, 10, '')],
+            '@userwords go',
+            '<span contenteditable="false">@user</span>words go',
+        )
+        const targets: string[] = []
+        composer.addEventListener('beforeinput', (event) => {
+            const range = event.getTargetRanges()[0]!
+            targets.push(`${range.startContainer.textContent}:${range.startOffset}-${range.endOffset}`)
+        })
+        select(composer, 'words go'.length)
+        press(composer)
+        await vi.waitFor(() => expect(composer.textContent).toBe('@user go'))
+        expect(targets).toEqual(['words go:0-6'])
+    })
+
+    it('does not apply a mark that is not valid for the text', async () => {
+        const composer = await mount([TEH, FOXX])
+        composer.textContent = 'teh quick dogs'
+        select(composer, TEXT.length)
+        press(composer)
+        await tick(50)
+        expect(composer.textContent).toBe('teh quick dogs')
+        expect(await accepted()).toEqual([])
+    })
+
+    it.each([
+        ['applies the first mark', TEH, 'the quick foxx', [11]],
+        ['does nothing if the first mark is an advisory', { ...TEH, applyable: false }, TEXT, []],
+    ])('with a text selection: %s', async (_name, firstMark, expected, ids) => {
+        const composer = await mount([firstMark, FOXX])
+        select(composer, 4, TEXT.length)
+        press(composer)
+        await tick(50)
+        expect(composer.textContent).toBe(expected)
+        expect(await accepted()).toEqual(ids)
+    })
+
+    it('shows which mark the key takes while the composer has the focus', async () => {
+        const composer = await mount([TEH, FOXX])
+        select(composer, TEXT.length)
+        expect(signs()).toEqual(['10px'])
+        select(composer, 2)
+        expect(signs()).toEqual(['0px'])
+        select(composer, 4, 9)
+        expect(signs()).toEqual([])
+        select(composer, TEXT.length)
+        press(composer)
+        await tick(50)
+        expect(signs()).toEqual(['0px'])
+        composer.blur()
+        expect(signs()).toEqual([])
     })
 })

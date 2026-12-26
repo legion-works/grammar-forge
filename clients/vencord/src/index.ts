@@ -67,7 +67,7 @@ const settings = definePluginSettings({
     },
     acceptHotkey: {
         type: OptionType.STRING,
-        description: 'Hotkey that applies the first suggestion (e.g. ctrl+.)',
+        description: 'Hotkey that applies the suggestion at the caret, or the nearest one before it (e.g. ctrl+.)',
         default: 'ctrl+.',
     },
     rephraseHotkey: {

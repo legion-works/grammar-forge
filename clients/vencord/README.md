@@ -26,7 +26,7 @@ For a release ZIP, unzip it into `Vencord/src/userplugins/` as an alternative to
 | Bridge URL          | `http://localhost:8000` | localhost/127.0.0.1 work out of the box (Vencord CSP allow-list). LAN/HTTPS hosts additionally need "Allow remote bridge" AND a Vencord CSP override + Discord restart. |
 | Allow remote bridge | off                     | Privacy guard — your message drafts are sent to the bridge URL.                                                                                                         |
 | Idle delay          | 500 ms                  | Debounce before checking.                                                                                                                                               |
-| Accept hotkey       | `ctrl+.`                | Applies the first suggestion if it is not an advisory. |
+| Accept hotkey       | `ctrl+.`                | Applies the suggestion at the caret. If there is none, applies the nearest one before the caret, then the first one after it. Skips advisories. With a text selection, applies the first suggestion if it is not an advisory. |
 | Rephrase hotkey     | `Ctrl+Shift+Slash`      | Rephrases the selection or, if there is no selection, the full composer text. |
 | `Check pasted text` | off                     | When off, a paste does not start a check. The next edit or manual check can check the current composer text. |
 | Advisory suggestions | off | Shows warnings without a default edit. |
@@ -60,7 +60,7 @@ shows an Undo toast that re-enables them.
 
 1. Type `I has a apple` → wait ~1 s → underlines appear.
 2. Click an underline → popover with word-diff; **Apply** fixes in place.
-3. Press `ctrl+.` with an error present → first suggestion applies.
+3. Type `teh cat foxx` and press `ctrl+.` → only `foxx` changes, and the caret stays at the end. Press the key again → `teh` changes. The mark that the key takes has a background tint.
 4. **Ignore once** → underline disappears, text unchanged.
 5. With `Check pasted text` off, paste a paragraph with errors. Make sure the paste does not start a check.
 6. Discord search box stays underline-free (composer gate).
