@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -75,7 +76,16 @@ func TestFastPathChatFilterRules(t *testing.T) {
 		{"CJK terminator function word", "👍\nwe can take this。", "we", "We", ModelGECToR, CategoryGrammar, false},
 		{"Unicode sentence terminal property", "we can go।", "we", "We", ModelGECToR, CategoryGrammar, false},
 		{"quoted terminator function word", "we said “no.”", "we", "We", ModelGECToR, CategoryGrammar, false},
-		{"mixed case message", "we can meet Mia", "we", "We", ModelGECToR, CategoryGrammar, false},
+		{"mixed case message", "we can meet Mia", "we", "We", ModelGECToR, CategoryGrammar, true},
+		{"mixed case message from Harper", "the API returns an error", "the", "The", ModelHarper, CategoryGrammar, true},
+		{"mixed case question", "is the API up?", "is", "Is", ModelGECToR, CategoryGrammar, true},
+		{"mixed case list item", "- the API is up", "the", "The", ModelHarper, CategoryGrammar, true},
+		{"mixed case full sentence", "the API is up.", "the", "The", ModelHarper, CategoryGrammar, false},
+		{"name in mixed case message", "ask mia about the API", "mia", "Mia", ModelGECToR, CategoryGrammar, false},
+		{"other sentence has a capital", "the API is up. We can start", "the", "The", ModelHarper, CategoryGrammar, false},
+		{"other line has a capital", "the API is up\nWe can start", "the", "The", ModelHarper, CategoryGrammar, false},
+		{"first sentence has a capital", "The API is up. we can start", "we", "We", ModelHarper, CategoryGrammar, false},
+		{"all sentences in lower case", "the API is up. we can start", "we", "We", ModelHarper, CategoryGrammar, true},
 		{"terminal punctuation", "we can go now!", "we", "We", ModelGECToR, CategoryGrammar, false},
 		{"inside lowercase message", "first. we can go", "we", "We", ModelGECToR, CategoryGrammar, true},
 		{"deliberate lowercase Harper capitalization", "we can go now", "we", "We", ModelHarper, CategoryGrammar, true},
@@ -139,6 +149,21 @@ func TestFastPathChatFilterPreservesUnrelatedSuggestions(t *testing.T) {
 	input := []Suggestion{winner, keep}
 	require.Equal(t, []Suggestion{keep}, newFastPathChatContext(text).filter(input))
 	require.Equal(t, []Suggestion{winner, keep}, input)
+}
+
+func TestFastPathChatFilterScansLongLineOnce(t *testing.T) {
+	text := "a " + strings.Repeat("Api ", 50_000)
+	capital := Suggestion{Span: Span{0, 1}, Replacement: "A", Model: ModelHarper, Category: CategoryGrammar}
+	start := time.Now()
+	require.Empty(t, newFastPathChatContext(text).filter([]Suggestion{capital}))
+	require.Less(t, time.Since(start), 100*time.Millisecond)
+}
+
+func TestFastPathChatFilterScansSentenceStartsOnlyForCapitals(t *testing.T) {
+	t.Parallel()
+	chat := newFastPathChatContext("the API wrks well")
+	chat.filter([]Suggestion{{Span: Span{8, 12}, Replacement: "works", Model: ModelHarper, Category: CategorySpelling}})
+	require.False(t, chat.scannedStarts)
 }
 
 func TestFastPathChatFilterLeavesInvalidSpanAlone(t *testing.T) {

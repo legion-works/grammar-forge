@@ -69,6 +69,8 @@ func (s *Service) SetFastPathChatFilters(enabled bool) {
 type fastPathChatContext struct {
 	text             string
 	lowercaseChat    bool
+	lowercaseStart   bool
+	scannedStarts    bool
 	codeSpans        []Span
 	scannedCodeSpans bool
 	codeLines        map[int]bool
@@ -86,7 +88,7 @@ func (c *fastPathChatContext) suppress(suggestion Suggestion) bool {
 	if changesOnlyFormatCharacters(original, suggestion.Replacement) || changesChatMarkup(c.text, span, suggestion.Replacement) {
 		return true
 	}
-	if c.isChatCapitalization(original, suggestion.Replacement) {
+	if c.isChatCapitalization(span, original, suggestion.Replacement) {
 		return true
 	}
 	if c.insideBacktickCode(span) || c.isExplicitCodeLine(span) || c.isCommandFlag(span) || c.joinsLongFlag(suggestion, original) {
@@ -353,9 +355,56 @@ func (c *fastPathChatContext) joinsLongFlag(suggestion Suggestion, original stri
 	return strings.HasPrefix(flag, "--") && chatLongFlagPattern.MatchString(strings.TrimRight(chatTokenPattern.FindString(flag), "."))
 }
 
-// Some users do not use capital letters in chat messages without punctuation.
-func (c *fastPathChatContext) isChatCapitalization(original, replacement string) bool {
-	return c.lowercaseChat && strings.EqualFold(original, replacement) && strings.IndexFunc(replacement, chatUppercase) >= 0
+// Some users do not start sentences with a capital letter in chat messages.
+func (c *fastPathChatContext) isChatCapitalization(span Span, original, replacement string) bool {
+	if !strings.EqualFold(original, replacement) || strings.IndexFunc(replacement, chatUppercase) < 0 {
+		return false
+	}
+	return c.lowercaseChat || (startsChatSentence(c.text, span.Start) && c.startsSentencesInLowercase())
+}
+
+func (c *fastPathChatContext) startsSentencesInLowercase() bool {
+	if !c.scannedStarts {
+		c.lowercaseStart = startsSentencesInLowercase(c.text)
+		c.scannedStarts = true
+	}
+	return c.lowercaseStart
+}
+
+// startsSentencesInLowercase reports a chat message that has capital letters
+// only in names. A full stop at the end shows edited text, so it needs the
+// capital letter. A question mark does not show that.
+func startsSentencesInLowercase(text string) bool {
+	if tail := strings.TrimRightFunc(text, unicode.IsSpace); !strings.HasSuffix(tail, "?") && chatHasTerminalPunctuation(tail) {
+		return false
+	}
+	// This is startsChatSentence for all letters in one scan.
+	afterBoundary, letterInLine := true, false
+	for _, r := range text {
+		switch {
+		case unicode.IsLetter(r):
+			if chatUppercase(r) && (afterBoundary || !letterInLine) {
+				return false
+			}
+			afterBoundary, letterInLine = false, true
+		case r == '\n':
+			afterBoundary, letterInLine = true, false
+		case r == '\r' || r == '.' || r == '!' || r == '?':
+			afterBoundary = true
+		case r != ' ' && r != '\t':
+			afterBoundary = false
+		}
+	}
+	return true
+}
+
+// A list mark can be before the first word of a line.
+func startsChatSentence(text string, pos int) bool {
+	if isTrueSentenceStart(text, pos) {
+		return true
+	}
+	last := strings.LastIndexFunc(text[:pos], func(r rune) bool { return r == '\n' || unicode.IsLetter(r) })
+	return last < 0 || text[last] == '\n'
 }
 
 // A contraction suffix cannot replace a complete contraction.
