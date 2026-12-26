@@ -275,3 +275,108 @@ func TestPairedCapitalizationUsesEditedDelimiter(t *testing.T) {
 		})
 	}
 }
+
+type sentenceEdit struct {
+	original, replacement string
+	confidence            float64
+}
+
+// sentenceEditCorrector gives spans relative to the sentence that it gets.
+type sentenceEditCorrector []sentenceEdit
+
+func (sentenceEditCorrector) Name() Model { return ModelGECToR }
+
+func (c sentenceEditCorrector) Correct(_ context.Context, req Request) ([]Suggestion, error) {
+	var suggestions []Suggestion
+	for _, e := range c {
+		if start := strings.Index(req.Text, e.original); start >= 0 {
+			suggestions = append(suggestions, Suggestion{
+				Span: Span{start, start + len(e.original)}, Replacement: e.replacement,
+				Model: ModelGECToR, RuleID: "GECTOR_REPLACE", Confidence: e.confidence,
+			})
+		}
+	}
+	return suggestions, nil
+}
+
+func TestMidSentenceCapitalLetterNeedsTheFullStop(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, text    string
+		edits         sentenceEditCorrector
+		want, preview string
+	}{
+		{
+			"terse filter removes the full stop", "I found the bug, it's in the date parser",
+			sentenceEditCorrector{{",", ".", .89}, {"it's", "It's", .85}},
+			"I found the bug, it's in the date parser", "I found the bug, it's in the date parser",
+		},
+		{
+			"confidence filter removes the full stop", "They left, we’ll stay.",
+			sentenceEditCorrector{{",", ".", .6}, {"we’ll", "We’ll", .9}},
+			"They left, we’ll stay.", "They left, we’ll stay.",
+		},
+		{
+			"negative contraction", "They left, can't you see?",
+			sentenceEditCorrector{{",", ".", .6}, {"can't", "Can't", .9}},
+			"They left, can't you see?", "They left, can't you see?",
+		},
+		{
+			"usual first word", "The disk is full, now it stops.",
+			sentenceEditCorrector{{",", ".", .6}, {"now", "Now", .9}},
+			"The disk is full, now it stops.", "The disk is full, now it stops.",
+		},
+		{
+			"full stop stays", "The disk is full, that's bad.",
+			sentenceEditCorrector{{",", ".", .9}, {"that's", "That's", .9}},
+			"The disk is full. That's bad.", "The disk is full. that's bad.",
+		},
+		{
+			"pronoun I", "He called, i stayed.",
+			sentenceEditCorrector{{",", ".", .6}, {"i", "I", .9}},
+			"He called, I stayed.", "He called, I stayed.",
+		},
+		{
+			"contraction of I", "He called, i'm here.",
+			sentenceEditCorrector{{",", ".", .6}, {"i'm", "I'm", .9}},
+			"He called, I'm here.", "He called, I'm here.",
+		},
+		{
+			"name after the removed full stop", "I asked, anna answered.",
+			sentenceEditCorrector{{",", ".", .6}, {"anna", "Anna", .9}},
+			"I asked, Anna answered.", "I asked, Anna answered.",
+		},
+		{
+			"start with a quotation mark", "“it's ready,” she said.",
+			sentenceEditCorrector{{"it's", "It's", .9}},
+			"“It's ready,” she said.", "“It's ready,” she said.",
+		},
+		{
+			"quotation in a sentence", "They call “the disk” full.",
+			sentenceEditCorrector{{"the", "The", .9}},
+			"They call “the disk” full.", "They call “the disk” full.",
+		},
+		{
+			"start of the second sentence", "The disk is full. it's bad.",
+			sentenceEditCorrector{{"it's", "It's", .9}},
+			"The disk is full. It's bad.", "The disk is full. It's bad.",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			svc := NewService(fakePB{}, []Corrector{tc.edits}, nil, &fakeStore{}, "m", fastPolicy())
+			svc.SetSentenceCache(8)
+			svc.SetCapitalizationFix(true)
+			svc.SetFastPathPairedCapitalization(true, .85)
+			svc.SetFastPathTerseChatFilter(true)
+			svc.SetGECToRMinConfidence(.7)
+			for _, run := range []string{"first run", "cached sentences"} {
+				var preview Correction
+				got, err := svc.CorrectStaged(t.Context(), Request{Text: tc.text}, func(frame Correction) { preview = frame })
+				require.NoError(t, err)
+				require.Equal(t, tc.want, applyAll(tc.text, got.Suggestions), run)
+				require.Equal(t, tc.preview, applyAll(tc.text, preview.Suggestions), run)
+			}
+		})
+	}
+}

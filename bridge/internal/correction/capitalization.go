@@ -55,6 +55,10 @@ var midSentenceCapStoplist = func() map[string]struct{} {
 		"few", "more", "most", "other", "some", "such",
 		"what", "whatever", "whenever", "wherever", "whichever",
 		"how", "however",
+		// usual first words of a sentence
+		"now", "maybe", "please",
+		// contraction with a changed first part
+		"can't",
 	}
 	m := make(map[string]struct{}, len(words))
 	for _, w := range words {
@@ -129,16 +133,25 @@ func isMidSentenceCapMisfire(text string, s Suggestion) bool {
 	}
 
 	// 3. The lowercased original must be in the function-word stoplist.
-	if _, inStoplist := midSentenceCapStoplist[origLower]; !inStoplist {
+	if !isMidSentenceFunctionWord(origLower) {
 		return false
 	}
 
-	// 4. Must NOT be at a true sentence start.
-	if isTrueSentenceStart(text, s.Span.Start) {
-		return false
-	}
+	// 4. Must NOT be at a true sentence start. An opening quotation mark or
+	//    bracket can be between the start and the word.
+	start := len(strings.TrimRight(text[:s.Span.Start], "\"'“‘(["))
+	return !isTrueSentenceStart(text, start)
+}
 
-	return true
+// isMidSentenceFunctionWord also accepts a contraction of a word in the stoplist,
+// such as "it's". "i'm" is not one, because "i" is not in the stoplist.
+func isMidSentenceFunctionWord(word string) bool {
+	word = strings.ReplaceAll(word, "’", "'")
+	if _, inStoplist := midSentenceCapStoplist[word]; inStoplist {
+		return true
+	}
+	_, inStoplist := midSentenceCapStoplist[chatContractionEnding.ReplaceAllString(word, "")]
+	return inStoplist
 }
 
 func capitalizesFirstRune(original, replacement string) bool {
