@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.18.1](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.18.0...grammar-forge-v0.18.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **bridge:** keep the meaning of contractions in GECToR suggestions ([5d8bc11](https://github.com/legion-works/grammar-forge/commit/5d8bc11259da508f93a8e19b9d86f265ead16c95))
+
 ## [0.18.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.17.0...grammar-forge-v0.18.0) (2026-12-26)
 
 
