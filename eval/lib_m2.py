@@ -46,9 +46,11 @@ def apply_m2_edits(tokens: list[str], edits: list[dict]) -> str:
     tokenized source-sentence token list, returning the corrected sentence as a
     tokenized string (space-joined — matches the M2's own tokenization; caller
     detokenizes for natural text). Edits are applied right-to-left so earlier
-    offsets stay valid."""
+    offsets stay valid. At the same start, a replacement is applied before an
+    insertion, because it would replace the inserted token."""
     toks = list(tokens)
-    for e in sorted(edits, key=lambda e: e["start"], reverse=True):
+    order = sorted(enumerate(edits), key=lambda x: (x[1]["start"], x[1]["end"], x[0]))
+    for _, e in reversed(order):
         if e["type"] == "noop":
             continue
         repl_toks = [] if e["repl"] == "-NONE-" else e["repl"].split()

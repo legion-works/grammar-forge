@@ -67,6 +67,24 @@ def test_apply_m2_edits_multiple_edits_right_to_left():
     assert apply_m2_edits(toks, edits) == "She went to school ."
 
 
+def test_apply_m2_edits_insertion_and_replacement_at_the_same_token():
+    toks = "We bought gren car .".split()
+    edits = [
+        parse_m2_edit("A 2 2|||M:DET|||a|||REQUIRED|||-NONE-|||0"),
+        parse_m2_edit("A 2 3|||R:SPELL|||green|||REQUIRED|||-NONE-|||0"),
+    ]
+    assert apply_m2_edits(toks, edits) == "We bought a green car ."
+
+
+def test_apply_m2_edits_keeps_the_order_of_two_insertions():
+    toks = "He home .".split()
+    edits = [
+        parse_m2_edit("A 1 1|||M:VERB|||is|||REQUIRED|||-NONE-|||0"),
+        parse_m2_edit("A 1 1|||M:PREP|||at|||REQUIRED|||-NONE-|||0"),
+    ]
+    assert apply_m2_edits(toks, edits) == "He is at home ."
+
+
 def test_read_m2_annotated_reconstructs_gold_pairs(tmp_path):
     m2 = tmp_path / "x.m2"
     m2.write_text(
