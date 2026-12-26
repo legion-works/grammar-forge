@@ -16,6 +16,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.19.1](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.19.0...grammar-forge-v0.19.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **bridge:** give the memory of the model load back to the system ([d016a37](https://github.com/legion-works/grammar-forge/commit/d016a37756ab2fbc615091de42f48ef10440a565))
+* **bridge:** keep the backticks of code in GECToR suggestions ([70ab421](https://github.com/legion-works/grammar-forge/commit/70ab421fab4cc9a5de09a172076a3b1d68552530))
+* **bridge:** treat "it's" as a function word in capital letter repair ([c5e3866](https://github.com/legion-works/grammar-forge/commit/c5e3866d876a809d8e7f3e548e1a89ce5ae472dc))
+
 ## [0.19.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.18.1...grammar-forge-v0.19.0) (2026-12-26)
 
 
