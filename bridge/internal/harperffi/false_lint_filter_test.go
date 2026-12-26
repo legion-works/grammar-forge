@@ -16,6 +16,13 @@ func TestHarperKeepsCorrectText(t *testing.T) {
 		name, text, rule string
 		flagged          bool
 	}{
+		{"hyphenated prefix", "My co-workers took a non-stop flight.", "DisjointPrefixes", false},
+		{"separate prefix", "They work at the fore front of science.", "DisjointPrefixes", true},
+		{"you guys", "Why are you guys helping her?", "PronounVerbAgreement", false},
+		{"wrong verb form", "He have a really nice house.", "PronounVerbAgreement", true},
+		{"question with there", "Is there water in the fridge?", "ThereToTheir", false},
+		{"place after be", "I have to be there tomorrow morning.", "ThereToTheir", false},
+		{"wrong there", "The students forgot there backpacks.", "ThereToTheir", true},
 		{"look", "Take a look at the log, then have a look at the config.", "HaveTakeALook", false},
 		{"number range", "Wait 3-5 seconds before the retry.", "NumericRangeEnDash", false},
 		{"regional word", "I love our soccer team.", "Regionalisms", false},

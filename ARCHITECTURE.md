@@ -48,6 +48,14 @@ The bridge does not log hidden suggestions, thus they do not add flags for auto 
 - `Gonna`, `Gotta`, and `Wanna`. These rules flag casual contractions.
 - `AvoidAndAlso`, `CondenseAllThe`, `EllipsisLength`, `HaveTakeALook`, `NumericRangeEnDash`, `Regionalisms`, and `UseEllipsisCharacter`. These rules flag the style or a regional word in correct text. For example, they change `3-5` to `3–5`, `...` to `…`, `take a look` to `have a look`, and `soccer` to `football`.
 
+The bridge also removes three types of incorrect suggestions from rules that stay on. The conditions are in `false_lint_filter.go`:
+
+- `DisjointPrefixes`: the text has a hyphen, as in `co-worker`. The rule continues to correct `fore front`.
+- `PronounVerbAgreement`: the word is `guys`, as in `are you guys ready`.
+- `ThereToTheir`: the word before `there` is `be`, `is`, `was`, or a related verb, as in `is there water`.
+
+These four conditions have no setting, and `GF_HARPER_ENABLED_RULES` does not stop them. To see capital-letter edits on chat messages again, set `GF_FASTPATH_CHAT_FILTERS=false`. This stops all chat filters.
+
 `QuestionVerbAgreement` is on by default. In the rule study, the bridge corrected 22 of 30 Harper examples with the rule on and 14 with it off. It added no flags on 32 negative examples or 155 British clean sentences. To turn it off, set `GF_HARPER_DISABLED_RULES=QuestionVerbAgreement`.
 
 In that study, the rule used 17.58 µs of Harper CPU time for each CoNLL-14 sentence. This value is for Harper alone, not for a bridge request.
