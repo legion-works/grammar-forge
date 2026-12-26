@@ -100,7 +100,9 @@ func (c *fastPathChatContext) suppress(suggestion Suggestion) bool {
 	if suggestion.Model != ModelGECToR {
 		return false
 	}
-	return c.removesUnderscoreEmphasis(span, suggestion.Replacement) ||
+	// An edit that includes a backtick can change which text is code.
+	return strings.Contains(original+suggestion.Replacement, "`") ||
+		c.removesUnderscoreEmphasis(span, suggestion.Replacement) ||
 		losesContractionStem(original, suggestion.Replacement) ||
 		c.isOptionalChatOpenerComma(span, original, suggestion.Replacement)
 }
