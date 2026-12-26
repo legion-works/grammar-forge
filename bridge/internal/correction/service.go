@@ -180,6 +180,7 @@ type Service struct {
 	gectorMinConfidence    float64
 	longerWords            LongerWordFinder
 	skipNonProseSpelling   bool
+	skipAfrikaans          bool
 	// sf collapses concurrent identical-key correctOnce calls onto ONE
 	// execution (singleflight escalation quick-win). Debounce races (a
 	// client re-sending the same keystroke-triggered check before the first
@@ -555,6 +556,9 @@ func (s *Service) Correct(ctx context.Context, req Request) (Correction, error) 
 	// for the single-segment case (len(segs) < 2), where segmenting would
 	// not save any work and the legacy whole-text path is faster.
 	if len(segs) < 2 {
+		if s.skipsSentence(req.Text) {
+			return s.finalize(ctx, req, correctionCandidates{})
+		}
 		// Singleflight-dedup keyed the same way as the sentence cache (see
 		// the sf field doc): concurrent identical whole-text misses (e.g.
 		// two clients hammering /correct with the same unmodified field, or
@@ -592,6 +596,10 @@ func (s *Service) Correct(ctx context.Context, req Request) (Correction, error) 
 	var all correctionCandidates
 	failures := 0
 	var lastErr error
+	// Remove skipped sentences first, so that they are not context for the LLM or part of a cache key.
+	segs = slices.DeleteFunc(segs, func(seg SentenceSegment) bool {
+		return s.skipsSentence(req.Text[seg.Start:seg.End])
+	})
 	for i, seg := range segs {
 		sentence := req.Text[seg.Start:seg.End]
 		sreq := Request{Text: sentence, Source: req.Source, Picky: req.Picky, Advisory: req.Advisory}
@@ -1436,8 +1444,9 @@ func (s *Service) CorrectStaged(ctx context.Context, req Request, onFast func(Co
 // so clients can clear stale state. The allowlist is applied to the
 // accumulated set before each emission so dictionary words never flash.
 func (s *Service) runFastIncremental(ctx context.Context, req Request, onFast func(Correction)) {
-	if len(s.fast) == 0 {
-		// No fast correctors: emit one empty frame so clients clear stale state.
+	skipped, skipsAll := s.skippedSentences(req.Text)
+	if len(s.fast) == 0 || skipsAll {
+		// No engine runs: emit one empty frame so clients clear stale state.
 		onFast(Correction{Original: req.Text, Score: score(req.Text, nil)})
 		return
 	}
@@ -1453,7 +1462,7 @@ func (s *Service) runFastIncremental(ctx context.Context, req Request, onFast fu
 	repair := func(sugs []Suggestion) []Suggestion {
 		// Mirror runFast: repair irregular-plural possessive misfires before
 		// accumulating so the streaming first frame is also correct.
-		return repairIrregularPluralPossessive(s.irregularPluralFix, sugs)
+		return dropSuggestionsInSentences(repairIrregularPluralPossessive(s.irregularPluralFix, sugs), skipped)
 	}
 	results, done := s.runFastConcurrent(ctx, req, repair)
 	var accumulated []Suggestion

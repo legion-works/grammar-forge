@@ -234,6 +234,20 @@ The correction service writes the rule ID of each suggestion to `edits.rule_id`.
 
 `Store.SignalRates` counts accepted and rejected edits but not ignored edits.
 
+**Sentences in Afrikaans:**
+
+The engines know only English. In a sentence in Afrikaans, they put a mark on almost each word. With `GF_AFRIKAANS_SENTENCES=skip` (default), `Service.Correct` does not send a sentence in Afrikaans to an engine or to the LLM. It also does not send it as context for an adjacent sentence. The streaming preview uses the full text, thus it removes the suggestions in these sentences. If all sentences are in Afrikaans, no engine runs and the preview is one empty frame.
+
+`isAfrikaansSentence` in `afrikaans.go` counts words from `afrikaans_words.txt`. A sentence is in Afrikaans if it has more Afrikaans words than English grammar words. It must also have a maximum of three unknown words for each Afrikaans word, or one if the sentence has three words or less. These rules keep English sentences safe:
+
+- Weak words are Afrikaans words that are also English words, names, or typing errors of English words, such as `die`, `te`, and `beter`. One weak word alone is not sufficient. Two weak words are sufficient only if the sentence has no English grammar word.
+- South African English uses loan words such as `braai`, `lekker`, and `ja`. They count only if the sentence has no English grammar word and no unknown word.
+- A word with a capital letter that is not the first word can be a name. It counts only if it is an English grammar word.
+
+A short sentence without a known Afrikaans word stays English, and its marks stay. A sentence with parts in the two languages gets one decision. The list has many words that Dutch also uses, thus the bridge also skips most Dutch sentences. It checks German sentences as English.
+
+In a test with 1,700 sentences in Afrikaans, the rule found 1,613. It found 96% of the Tatoeba sentences with four or more words, and 82% of the shorter sentences. It did not select one of 17,790 English sentences.
+
 **Optional fast-path filters and repairs:**
 
 - `GF_FASTPATH_CHAT_FILTERS` drops a Harper edit if its full span is `lol`, `brb`, `tbh`, `omg`, `ok`, or `raincheck`. It ignores letter case for these terms.

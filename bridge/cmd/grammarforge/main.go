@@ -223,6 +223,7 @@ func main() {
 	// sentence-start capitalizations are always preserved. Default on;
 	// GF_CAPITALIZATION_FIX=false disables.
 	svc.SetCapitalizationFix(cfg.CapitalizationFixEnabled)
+	svc.SetSkipAfrikaansSentences(cfg.SkipAfrikaansSentences)
 	svc.SetFastPathChatFilters(cfg.FastPathChatFilters)
 	svc.SetFastPathTerseChatFilter(cfg.FastPathTerseChatFilter)
 	svc.SetFastPathPairedCapitalization(cfg.FastPathPairedCapitalization, cfg.FastPathPairedCapitalizationMinConfidence)

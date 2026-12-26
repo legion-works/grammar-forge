@@ -309,6 +309,7 @@ Start the stack with `docker compose -f docker-compose.yml -f docker-compose.ove
 | `GF_HARPER_USER_DICT` | `/data/user-dict.txt` | Sets the path to the user dictionary. |
 | `GF_HARPER_DISABLED_RULES` | Empty | Disables more Harper rules by key. Use a comma-separated list. |
 | `GF_HARPER_ENABLED_RULES` | Empty | Enables Harper rules by key. Use a comma-separated list. The bridge applies this setting last. |
+| `GF_AFRIKAANS_SENTENCES` | `skip` | With `skip`, a sentence in Afrikaans gets no suggestions. The English sentences in the same message keep their suggestions. With `check`, the bridge checks Afrikaans as if it is English. For other values, the bridge uses `skip` and logs a warning. |
 | `GF_FASTPATH_CHAT_FILTERS` | `false` | Removes selected chat and code edits before overlap resolution in responses and streaming previews. Keeps Discord markup and ignores edits that only change Unicode format characters. |
 | `GF_FASTPATH_TERSE_CHAT_FILTER` | `false` | Applies only to messages that do not end with a sentence terminator. Hides GECToR edits that add an article or a function word. Also hides GECToR edits that change a comma to a period. |
 | `GF_FASTPATH_PAIRED_CAPITALIZATION` | `false` | Pairs a GECToR capitalization that the repair removed with punctuation that adds a sentence boundary. The bridge offers the pair as one edit in the response, not in previews. `GF_CAPITALIZATION_FIX` must be `true`. |

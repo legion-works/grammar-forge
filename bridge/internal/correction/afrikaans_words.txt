@@ -1,0 +1,82 @@
+# Common Afrikaans words for the Afrikaans sentence check. Written for GrammarForge from general knowledge of the
+# language. Not a copy of a published list. One word is in one group only. A word in no group is an unknown word.
+
+# Not English words. One of these words is sufficient for a decision.
+[afrikaans]
+aan aanbod aandete aangenaam aankom aap aarde aflaai agtien alhoewel alle alleen allerlei almal altyd amper
+ander antwoord asof baba badkamer baie behoort beker bel belangrik belangrike besig beskikbaar besluit besoek
+bestaan bestuur bestuurder betaal beurtkrag bevolking beweeg bietjie binne binnekort blaar bladsy bloed blom
+blomme blou bokant bome boodskap boodskappe breek bril broer buite byna daar daarby daardie daarheen daarin
+daarmee daarna daarom daaroor daarop daarvan daarvoor dadelik dalk derde dertien dertig desember deur diegene
+dier diere dikwels dinge dinsdag dit dié dogter dokter donderdag dorpe dronk droog duidelik duisend duits dus
+duur eerlik eers eerste eeu eeue egter eier eiers eiland einde eindig eintlik ek eksamen elke elkeen enige
+enigiemand enigiets erger ernstig ervaring februarie fiets foto frans gaan gebel gebeur gebeure gebly geboorte
+gebore gebou gebreek gebring gebruik gedink gedoen gedra gegaan gegee gegooi gehad gehelp gehoor gekom gekoop
+gekry gekyk gelaat geleer gelees geloof geloop geluk gelukkig gelyk gelê gemaak geneem genoeg gepraat gereed
+gereeld gery gesien gesig gesin gesit geskenk geskiedenis geskryf geslaap gesluit gesond gespeel gestaan
+gesteel gestuur gesê getrou gevaar gevaarlik geval gevat gevind gevlieg gevoel gevra gewag gewees geweet gewen
+gewerk gewoonlik geword geëet geëindig gister gisteraand goedkoop gooi gordyn gordyne gou gou-gou groei groen
+groente grootste groter grys haar haarself haat hande hardloop hartseer heeltemal helemaal helfte hemel herfs
+herlaai het hier hierdie hiermee hierna hiernatoe hierop hiervan hiervoor hoef hoekie hoekom hoender hoeveel
+hoeveelheid hoewel homself hond honde honderd hoofpyn hoog hoor horlosie hoë huil huistoe hul hulle hulself hy
+hê idee iemand iets iewers immers indien instellings interessant intussen jaag jaar jaloers januarie jare jong
+jonk jou joune jouself juffrou juis julle julleself junie jy kaartjie kantoor katte keer kennis kerk kerke
+kinders klaar kleiner kleinste kleur koei koeie koerant koffie kombuis koop koud koue krag kry kwaad kyk laag
+laaste lae langs leef leeftyd lees leeu lelik lepel lewe liefde liggaam lughawe luister lyk lê lêer lêers maak
+maand maandag maande maar maart maklik medisyne meeste meisie meisies melk mense mev middag middagete miljoen
+minste minuut misdaad miskien mits mnr moeg moeilik moenie moes moet mooi mooiste moontlik muis musiek muur
+myne môre môreoggend naam naby nadat nat natuur natuurlik naweek neem nege negentien negentig netnou neus
+niemand niks nodig noem nooit nou nou-nou nuut nuutste nuwe nêrens oggend oktober olifant omdat onderkant
+onderwyser ongeluk ongelukkig ongeveer onmiddellik onmoontlik ons onsself ontbyt onthou ontmoet ontvang oog
+oopgemaak oopmaak oorlog oproep oud ouderdom ouderwets ouers oë partytjie perd perde pienk plaas plek polisie
+politiek praat prentjie presies probeer probleme pyn raak rede regering regtig rekenaar reën rigting rivier
+rondom rooi ruik rustig ryk saak saam samelewing saterdag sedert seker sekere selfde selfoon sestien sestig
+seun seuns sewentien sewentig siek skaam skaap skaars skakel skerm skielik skiet skoen skoene skole skool
+skoon skoonmaak skree skryf slaap slaapkamer sleg slegte sleutel sleutelbord sleutels sluit smaak snaaks sneeu
+sodat soek somer sommige soms sondag soontoe soos sout spaar speler spelers speletjie staan stadig stasie
+stede stelsel sterf sterk sterre straat stukkend stuur suiker swaar swart syne sê sê's taal tafel tagtig tensy
+terug terwyl tevrede toegemaak toekoms toemaak toets tog totdat trein trou tuin tussen twaalf tweede twintig
+tyd tydens uit uitgevind ure uur vakansie vanaand vandag vang vanmiddag vanoggend vark veertien veertig veilig
+venster veral verander verantwoordelik verantwoordelikheid verby verder verdien verduidelik verdwyn
+vergadering vergeet vergewe vergewis verjaarsdag verkeer verkeerd verkoop verkoue verloor verskeie verskil
+verskillende verskoning verskyn verstaan verstaanbaar vertel vertrek verwag verwyder vinnig vinniger vleis
+vlieg vliegtuig vloer voel voete volg volgende volgens voor voordat vooruit vorige voël voëls vra vraag vrae
+vrede vreemd vrees vriend vriende vriendelik vriendin vroeg vroegste vroeër vrou vrugte vrydag vuil vurk vuur
+vyf vyftien vyftig waag waarheen waarheid waarin waarmee waarna waarom waaroor waarop waarvan waarvoor wanneer
+webwerf wedstryd weergawe weet weier werklik werp wetenskap woensdag woon woorde wou wyn wêreld yskas êrens
+
+# Afrikaans words that are also English words, names, product names, or typing errors of usual English words
+# ("te" for "the", "beter" for "better"). One of these words alone is not sufficient.
+[weak]
+'n aand agt agter alles appel bak beter boek boeke bord broek brug dae dak dan dat deel die dis doen dood dorp
+dors drie eet eie en engels ewe familie foon fout foute geel geen glo goed goeie gras groot hele hom hospitaal
+hou huis hulp jas kamer kan klas klim klop kom kon kop kort kos laat lande leeg lig maan meer mens nie nog om
+onder ook oor op ouer papier pret probleem regs rok rus sal se sewe sien sny sonder soort sou speel stad stap
+steek stel ster stoel storie stuk sulke suster swem sy tas te tien tipe tot vier vind vir vis voet waar wat
+watter weer wees weg weke werk wie wil winkel woord wys
+
+# South African English uses these words. They do not show the language of a sentence.
+[loan]
+ag asseblief babbelas bakkie boer boet braai dankie eish ja kak koppie kraal lekker nee oom ouma oupa rooibos
+tannie totsiens veld welkom
+
+# Usual in the two languages, or a name.
+[shared]
+a af afrikaans al arm as at augustus ball bang bank bed bees begin berg best beste bier blind bly bo boom boot
+brief bring brood bruin by dag dank dans ding dink dom drink een elf even fabriek film gas gat gee geld glad
+golf had hallo hand hang hard hare hart heel help hoe honger hoop hotel in internet is jammer julie kant kat
+kind klein koala kook lag lamp land lang lank later leer lente links lip list long loop lug ma mag man me mei
+met min minder minute mond more motor my na nag name net no note o of oh ok okay oop ou pa paar pad park pas
+pen per plan pot president problem program radio reeds reg restaurant ring rook rug rugby rust ry school self
+ses sing sit skip slap sleep slim so son sorry sport spring steeds stem stop storm stout swak tee teen tel
+tennis test tip toe tonnel trek twee type u val van vat veg ver vet video vol wag want warm was water week wen
+wet wild wind winter wit wonder word
+
+# English grammar words that are not Afrikaans words.
+[english]
+about after all also an and any are aren't be because been before being but can can't could couldn't did
+didn't do does doesn't don't for from get go good has hasn't have haven't he he's her here his how i i'd i'll
+i'm i've if into isn't it it's its just know let's like make many much need new not now on one only or other
+our out over please really see she she's should shouldn't some than thanks that that's the their them then
+there there's these they they're they've think this those to too up us very wasn't we we're we've were what
+what's when where which who why will with won't would wouldn't you you're you've your yours

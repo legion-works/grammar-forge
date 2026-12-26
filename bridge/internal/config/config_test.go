@@ -144,6 +144,16 @@ func TestGECToRMinConfidence(t *testing.T) {
 	}
 }
 
+func TestAfrikaansSentences(t *testing.T) {
+	t.Parallel()
+	for value, skip := range map[string]bool{"": true, "skip": true, "SKIP": true, "check": false, "Check": false, "off": true} {
+		cfg := Load(func(key string) (string, bool) {
+			return value, key == "GF_AFRIKAANS_SENTENCES" && value != ""
+		})
+		require.Equal(t, skip, cfg.SkipAfrikaansSentences, value)
+	}
+}
+
 func TestFastPathSpellingFilterOptIn(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

@@ -234,6 +234,7 @@ type Config struct {
 	// sentence-start capitalizations are always preserved. Default true;
 	// opt out with GF_CAPITALIZATION_FIX=false.
 	CapitalizationFixEnabled                  bool
+	SkipAfrikaansSentences                    bool
 	FastPathChatFilters                       bool
 	FastPathTerseChatFilter                   bool
 	FastPathPairedCapitalization              bool
@@ -530,6 +531,7 @@ func Load(getenv Getenv) Config {
 		ArticleFixEnabled:                         getBool("GF_ARTICLE_FIX", true),
 		IrregularPluralFixEnabled:                 getBool("GF_IRREGULAR_PLURAL_FIX", true),
 		CapitalizationFixEnabled:                  getBool("GF_CAPITALIZATION_FIX", true),
+		SkipAfrikaansSentences:                    skipAfrikaansSentences(get("GF_AFRIKAANS_SENTENCES", "skip")),
 		FastPathChatFilters:                       getBool("GF_FASTPATH_CHAT_FILTERS", false),
 		FastPathTerseChatFilter:                   getBool("GF_FASTPATH_TERSE_CHAT_FILTER", false),
 		FastPathPairedCapitalization:              getBool("GF_FASTPATH_PAIRED_CAPITALIZATION", false),
@@ -589,6 +591,18 @@ func validatePairedCapitalizationConfidence(confidence float64) float64 {
 	}
 	slog.Warn("GF_FASTPATH_PAIRED_CAPITALIZATION_MIN_CONFIDENCE must be between 0 and 1; using default", "requested", confidence, "default", pairedCapitalizationDefaultConfidence)
 	return pairedCapitalizationDefaultConfidence
+}
+
+func skipAfrikaansSentences(mode string) bool {
+	switch strings.ToLower(mode) {
+	case "skip":
+		return true
+	case "check":
+		return false
+	default:
+		slog.Warn("GF_AFRIKAANS_SENTENCES must be skip or check; using default", "requested", mode, "default", "skip")
+		return true
+	}
 }
 
 func validateGECToRMinConfidence(confidence float64) float64 {
