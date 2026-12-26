@@ -16,7 +16,8 @@ type spellingNoiseCorrector struct {
 	rule        string
 	model       Model
 	noCandidate bool
-	confidence  float64 // 0 gives .95
+	confidence  float64  // 0 gives .95
+	fixes       []string // empty gives "fixed"
 }
 
 func (c spellingNoiseCorrector) Name() Model { return c.model }
@@ -35,6 +36,9 @@ func (c spellingNoiseCorrector) Correct(_ context.Context, request Request) ([]S
 	}
 	if !c.noCandidate {
 		suggestion.Replacement = "fixed"
+	}
+	if len(c.fixes) > 0 {
+		suggestion.Replacement, suggestion.Replacements = c.fixes[0], c.fixes
 	}
 	if c.confidence != 0 {
 		suggestion.Confidence = c.confidence
@@ -526,5 +530,55 @@ func TestHiddenGECToREditDoesNotWinWhenTheFastPathStays(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestFastPathSkipNameSpelling(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, text, word, rule string
+		fixes                  []string
+		drop                   bool
+	}{
+		{"inside a sentence", "We drove to Knysna today.", "Knysna", "SpellCheck", []string{"Known", "Kenya", "Kansas"}, true},
+		{"start of a sentence", "Llandudno has a bus.", "Llandudno", "SpellCheck", []string{"Landed", "Laundry"}, true},
+		{"possessive", "This is Llandudno's bus.", "Llandudno's", "SpellCheck", []string{"Laundry's"}, true},
+		{"typographic possessive", "This is Llandudno’s bus.", "Llandudno’s", "SpellCheck", []string{"Laundry's"}, true},
+		{"no list of fixes", "We drove to Knysna today.", "Knysna", "SpellCheck", nil, true},
+
+		{"one edit", "We drove to Lodnon today.", "Lodnon", "SpellCheck", []string{"London", "Loudon"}, false},
+		{"one edit in a short word", "Thi bus is late.", "Thi", "SpellCheck", []string{"The", "This"}, false},
+		{"one near fix in the list", "We met Ewan today.", "Ewan", "SpellCheck", []string{"Edwin", "Evan"}, false},
+		{"two edits in a long word", "Accomodatoin is free.", "Accomodatoin", "SpellCheck", []string{"Accommodation"}, false},
+		{"two edits in eight letters", "Nolonger is one word here.", "Nolonger", "SpellCheck", []string{"Longer"}, false},
+		{"lower case", "We drove to knysna today.", "knysna", "SpellCheck", []string{"known"}, false},
+		{"all capitals", "We drove to KNYSNA today.", "KNYSNA", "SpellCheck", []string{"KNOWN"}, false},
+		{"fix that is not one word", "We use Knysna today.", "Knysna", "SpellCheck", []string{"Known as"}, false},
+		{"fix with an accent", "We use Knysna today.", "Knysna", "SpellCheck", []string{"Kéks"}, false},
+		{"different rule", "We drove to Knysna today.", "Knysna", "OrthographicConsistency", []string{"Known"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			for _, enabled := range []bool{false, true} {
+				corrector := spellingNoiseCorrector{word: tc.word, rule: tc.rule, model: ModelHarper, fixes: tc.fixes}
+				svc := NewService(fakePB{}, []Corrector{corrector}, nil, &fakeStore{}, "m", fastPolicy())
+				svc.SetFastPathSkipNameSpelling(enabled)
+				want := 1
+				if enabled && tc.drop {
+					want = 0
+				}
+				requireStagedSuggestions(t, svc, Request{Text: tc.text}, want)
+			}
+		})
+	}
+}
+
+func TestFastPathSkipNameSpellingHidesAdvisoryWithoutFix(t *testing.T) {
+	t.Parallel()
+	for word, visible := range map[string]int{"Qwzxkvbn": 0, "qwzxkvbn": 1} {
+		corrector := spellingNoiseCorrector{word: word, rule: "SpellCheck", model: ModelHarper, noCandidate: true}
+		svc := NewService(fakePB{}, []Corrector{corrector}, nil, &fakeStore{}, "m", fastPolicy())
+		svc.SetFastPathSkipNameSpelling(true)
+		requireStagedSuggestions(t, svc, Request{Text: "We use " + word + " daily.", Advisory: true}, visible)
 	}
 }

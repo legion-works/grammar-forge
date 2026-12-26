@@ -20,11 +20,23 @@ Auto vocabulary is off by default. When it is on, the bridge reads the spelling 
 
 `GF_AUTO_VOCABULARY_MIN_FLAGS` counts all recorded flags. `GF_AUTO_VOCABULARY_MIN_IGNORED` counts the corrections in which a `SpellCheck` edit of the word has the signal `ignored`. A correction counts one time, also if it has the word more than one time. The typo guard does not apply to this second rule. The bridge hides a word if one of the two rules selects it, but not if the user accepted an edit of the word. A hidden word gives no new suggestions, thus the user has no new suggestion to accept. `GF_RETENTION_DAYS` does not remove corrections that have a signal. Thus, the second rule hides the word until the bridge records an accept for an earlier `SpellCheck` edit of the word.
 
-Two more settings hide suggestions at the same point. They are off by default, and they do not change other Harper rules:
+Three more settings hide suggestions at the same point. They do not change other Harper rules. The first two are off by default, and `GF_FASTPATH_SKIP_NAME_SPELLING` is on by default:
 
 - `GF_FASTPATH_SKIP_UNFINISHED_WORD` hides a `SpellCheck` suggestion for the last word of the request text if no character follows it. The word must be the start of a longer dictionary word. The bridge makes a sorted word list at startup and after each change to the user dictionary. Harper's own prefix search reads all words for each call and does not ignore case.
 - The same setting hides a GECToR suggestion that ends at this unfinished word, also if the suggestion covers more words. GECToR suggestions for earlier words stay. If the unfinished word has a saved capitalization, the bridge does not make a pair. The punctuation edit stays without the capital letter. The setting also hides a correct grammar suggestion if the message ends there without punctuation. The bridge removes these suggestions before it resolves overlaps, so that a Harper suggestion can stay. A last word in closed quotation marks is a finished word.
 - `GF_FASTPATH_SKIP_NON_PROSE_SPELLING` hides a `SpellCheck` suggestion if the word has a digit, an underscore, or a lowercase letter before an uppercase letter. Characters adjacent to the word can also show that it is part of a path, a flag, a name, or code. The rules are in `spelling_noise_filter.go`.
+- `GF_FASTPATH_SKIP_NAME_SPELLING` hides a `SpellCheck` suggestion for an unknown name. The word must have one capital letter, at its start. Each suggested word must be two or more edits away, and more than a quarter of the length of the word. For example, the nearest dictionary word to `Knysna` is `Known`. The filter ignores a possessive `'s`. It also hides an advisory suggestion without a candidate for such a word. A name with a near dictionary word keeps its mark, for example `Skoda` and `Soda`. The filter also hides some typos with a capital letter that are far from the correct word.
+
+The name filter had these results in a fast-path test with `GF_GECTOR_MIN_CONFIDENCE=0.7`. The sentences with names had no errors:
+
+| Measurement | Off | On |
+|---|---:|---:|
+| `SpellCheck` suggestions on 238 correct sentences with names | 128 | 59 |
+| BEA dev F0.5 | 48.47 | 49.60 |
+| CoNLL-14 F0.5 | 60.70 | 60.80 |
+| Synthetic typos corrected | 143/155 | 143/155 |
+
+In BEA dev and CoNLL-14, `SpellCheck` gave the correct word as its first candidate for 289 errors. The filter hid none of them. But only 37 errors with a suggestion start with a capital letter. This number is too small to show how many such typos the filter hides.
 
 The bridge does not log hidden suggestions, thus they do not add flags for auto vocabulary. A GECToR edit that loses to a Harper suggestion in the merge does not come back when the bridge hides that suggestion. Auto vocabulary has the same effect.
 

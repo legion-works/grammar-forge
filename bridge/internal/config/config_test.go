@@ -191,6 +191,16 @@ func TestSpellingNoiseSettingsOptIn(t *testing.T) {
 	}
 }
 
+func TestSkipNameSpellingIsOnByDefault(t *testing.T) {
+	t.Parallel()
+	for value, want := range map[string]bool{"": true, "true": true, "false": false} {
+		cfg := Load(func(key string) (string, bool) {
+			return value, key == "GF_FASTPATH_SKIP_NAME_SPELLING" && value != ""
+		})
+		require.Equal(t, want, cfg.FastPathSkipNameSpelling, "value %q", value)
+	}
+}
+
 func TestLoad_LLMDefaultsAreLlamaCppGemma(t *testing.T) {
 	cfg := Load(func(string) (string, bool) { return "", false })
 	require.Equal(t, "http://llamacpp:8000/v1", cfg.LLMBaseURL)

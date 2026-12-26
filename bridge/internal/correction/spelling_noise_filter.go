@@ -28,6 +28,12 @@ func (s *Service) SetFastPathSkipNonProseSpelling(enabled bool) {
 	s.skipNonProseSpelling = enabled
 }
 
+// SetFastPathSkipNameSpelling hides SpellCheck suggestions for a capitalized word that is not near a dictionary word.
+// Call this method before the service accepts requests.
+func (s *Service) SetFastPathSkipNameSpelling(enabled bool) {
+	s.skipNameSpelling = enabled
+}
+
 // spellingNoiseFilter keeps its decisions for one request. A user-dictionary reload can change the
 // dictionary answer during the request, but the score, the stored text, and the stored edits must agree.
 //
@@ -46,7 +52,7 @@ func (s *Service) newSpellingNoiseFilter(text string) *spellingNoiseFilter {
 }
 
 func (f *spellingNoiseFilter) filter(suggestions []Suggestion) []Suggestion {
-	if f.service.longerWords == nil && !f.service.skipNonProseSpelling {
+	if f.service.longerWords == nil && !f.service.skipNonProseSpelling && !f.service.skipNameSpelling {
 		return suggestions
 	}
 	return filterSuggestions(suggestions, f.hides)
@@ -70,7 +76,7 @@ func (f *spellingNoiseFilter) hides(suggestion Suggestion) bool {
 	}
 	hidden, decided := f.hiddenSpelling[suggestion.Span]
 	if !decided {
-		hidden = f.service.isSpellingNoise(f.text, suggestion.Span)
+		hidden = f.service.isSpellingNoise(f.text, suggestion)
 		f.hiddenSpelling[suggestion.Span] = hidden
 	}
 	return hidden
@@ -122,14 +128,52 @@ func endsInsideQuotation(text string) bool {
 	return open
 }
 
-func (s *Service) isSpellingNoise(text string, span Span) bool {
+func (s *Service) isSpellingNoise(text string, suggestion Suggestion) bool {
+	span := suggestion.Span
 	if span.ValidateText(text) != nil {
 		return false
 	}
 	if s.longerWords != nil && span.End == len(text) && s.longerWords.HasLongerWord(text[span.Start:]) {
 		return true
 	}
-	return s.skipNonProseSpelling && isNonProseWord(text, span)
+	if s.skipNonProseSpelling && isNonProseWord(text, span) {
+		return true
+	}
+	return s.skipNameSpelling && isUnknownName(text[span.Start:span.End], suggestion)
+}
+
+// isUnknownName finds a capitalized word for which each fix changes two or more letters and more than
+// a quarter of the word. A typo usually stays nearer to the correct word, but the nearest
+// dictionary word to a name is a different word, such as "Known" for "Knysna".
+// A word without a fix has no near dictionary word, thus it is also a name.
+func isUnknownName(word string, suggestion Suggestion) bool {
+	word = withoutPossessive(word)
+	if !isCapitalizedWord(word) {
+		return false
+	}
+	fixes := suggestion.Replacements
+	if len(fixes) == 0 && !suggestion.NoCandidate {
+		fixes = []string{suggestion.Replacement}
+	}
+	for _, fix := range fixes {
+		fix = withoutPossessive(fix)
+		if !isShortASCIISpellingWord(fix) {
+			return false
+		}
+		if distance := spellingEditDistance(word, fix); distance < 2 || 4*distance <= len(word) {
+			return false
+		}
+	}
+	return true
+}
+
+func withoutPossessive(word string) string {
+	return strings.TrimSuffix(strings.TrimSuffix(word, "'s"), "’s")
+}
+
+// A word with more than one capital letter is an abbreviation or an identifier, not a usual name.
+func isCapitalizedWord(word string) bool {
+	return isShortASCIISpellingWord(word) && unicode.IsUpper(rune(word[0])) && strings.ToLower(word[1:]) == word[1:]
 }
 
 func isNonProseWord(text string, span Span) bool {

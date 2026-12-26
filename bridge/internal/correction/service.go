@@ -181,6 +181,7 @@ type Service struct {
 	longerWords            LongerWordFinder
 	skipNonProseSpelling   bool
 	skipAfrikaans          bool
+	skipNameSpelling       bool
 	// sf collapses concurrent identical-key correctOnce calls onto ONE
 	// execution (singleflight escalation quick-win). Debounce races (a
 	// client re-sending the same keystroke-triggered check before the first

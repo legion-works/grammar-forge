@@ -243,6 +243,7 @@ type Config struct {
 	GECToRMinConfidence                       float64
 	FastPathSkipUnfinishedWord                bool
 	FastPathSkipNonProseSpelling              bool
+	FastPathSkipNameSpelling                  bool
 
 	// Phase-2 P4 prompt-cache personalisation. On by default. The cache is
 	// TTL-bounded (no background goroutine) and the snapshot is read
@@ -540,6 +541,7 @@ func Load(getenv Getenv) Config {
 		GECToRMinConfidence:                       validateGECToRMinConfidence(getFloat("GF_GECTOR_MIN_CONFIDENCE", 0)),
 		FastPathSkipUnfinishedWord:                getBool("GF_FASTPATH_SKIP_UNFINISHED_WORD", false),
 		FastPathSkipNonProseSpelling:              getBool("GF_FASTPATH_SKIP_NON_PROSE_SPELLING", false),
+		FastPathSkipNameSpelling:                  getBool("GF_FASTPATH_SKIP_NAME_SPELLING", true),
 		FastHintsEnabled:                          getBool("GF_FAST_HINTS", false),
 		LLMSentenceContext:                        getBool("GF_LLM_SENTENCE_CONTEXT", false),
 
