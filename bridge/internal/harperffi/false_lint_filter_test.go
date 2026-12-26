@@ -1,0 +1,37 @@
+//go:build cgo
+
+package harperffi
+
+import (
+	"testing"
+
+	"github.com/grammarforge/bridge/internal/correction"
+	"github.com/stretchr/testify/require"
+)
+
+func TestHarperKeepsCorrectText(t *testing.T) {
+	h := NewWithOptions(Options{Markdown: true, Dialect: dialectBritish})
+	t.Cleanup(h.Close)
+	for _, tc := range []struct {
+		name, text, rule string
+		flagged          bool
+	}{
+		{"look", "Take a look at the log, then have a look at the config.", "HaveTakeALook", false},
+		{"number range", "Wait 3-5 seconds before the retry.", "NumericRangeEnDash", false},
+		{"regional word", "I love our soccer team.", "Regionalisms", false},
+		{"and also", "It is cheap and also safe.", "AvoidAndAlso", false},
+		{"all of the", "Run all of the tests.", "CondenseAllThe", false},
+		{"three dots", "I think... we should go.", "UseEllipsisCharacter", false},
+		{"two dots", "Well.. I do not know.", "EllipsisLength", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := h.Correct(t.Context(), correction.Request{Text: tc.text})
+			require.NoError(t, err)
+			flagged := false
+			for _, suggestion := range got {
+				flagged = flagged || suggestion.RuleID == tc.rule
+			}
+			require.Equal(t, tc.flagged, flagged, "%+v", got)
+		})
+	}
+}

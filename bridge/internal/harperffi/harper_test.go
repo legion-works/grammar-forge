@@ -18,6 +18,8 @@ func TestHarperDefaultDisabledRules(t *testing.T) {
 	require.ElementsMatch(t, []string{
 		"NotTo", "PassedPast", "PreferenceAsVerb", "USUniversities",
 		"Gonna", "Gotta", "Wanna",
+		"AvoidAndAlso", "CondenseAllThe", "EllipsisLength", "HaveTakeALook",
+		"NumericRangeEnDash", "Regionalisms", "UseEllipsisCharacter",
 	}, defaultDisabledRules[:])
 	for _, rule := range defaultDisabledRules {
 		require.Zero(t, h.ruleState(rule), "%s must be a registered, disabled rule", rule)

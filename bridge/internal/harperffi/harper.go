@@ -68,7 +68,8 @@ func DialectCode(name string) int {
 }
 
 // The first four rules used CPU time but did not give better benchmark scores.
-// The other three flag casual contractions. QuestionVerbAgreement stays on:
+// The next three flag casual contractions. The last group flags a choice of
+// style or of regional word, not an error. QuestionVerbAgreement stays on:
 // it corrected 8 more of 30 Harper examples without adding flags on the
 // negative examples or British clean corpus. See ARCHITECTURE.md.
 var defaultDisabledRules = [...]string{
@@ -79,6 +80,13 @@ var defaultDisabledRules = [...]string{
 	"Gonna",
 	"Gotta",
 	"Wanna",
+	"AvoidAndAlso",
+	"CondenseAllThe",
+	"EllipsisLength",
+	"HaveTakeALook",
+	"NumericRangeEnDash",
+	"Regionalisms",
+	"UseEllipsisCharacter",
 }
 
 // checksPerCache is the number of checks between two clears of the lint cache.

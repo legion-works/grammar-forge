@@ -42,10 +42,11 @@ The bridge does not log hidden suggestions, thus they do not add flags for auto 
 
 ## Harper fast path
 
-`bridge/native/harper-c/Cargo.toml` pins the Git revision of `harper-core` 3.4.0. The bridge keeps `SpellCheck` on and disables seven rules by default:
+`bridge/native/harper-c/Cargo.toml` pins the Git revision of `harper-core` 3.4.0. The bridge keeps `SpellCheck` on and disables fourteen rules by default:
 
 - `NotTo`, `PassedPast`, `PreferenceAsVerb`, and `USUniversities`. These rules used CPU time, and disabling them did not change the CoNLL-14, BEA-2019 or clean-text results.
 - `Gonna`, `Gotta`, and `Wanna`. These rules flag casual contractions.
+- `AvoidAndAlso`, `CondenseAllThe`, `EllipsisLength`, `HaveTakeALook`, `NumericRangeEnDash`, `Regionalisms`, and `UseEllipsisCharacter`. These rules flag the style or a regional word in correct text. For example, they change `3-5` to `3–5`, `...` to `…`, `take a look` to `have a look`, and `soccer` to `football`.
 
 `QuestionVerbAgreement` is on by default. In the rule study, the bridge corrected 22 of 30 Harper examples with the rule on and 14 with it off. It added no flags on 32 negative examples or 155 British clean sentences. To turn it off, set `GF_HARPER_DISABLED_RULES=QuestionVerbAgreement`.
 
