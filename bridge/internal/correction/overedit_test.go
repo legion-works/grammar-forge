@@ -543,6 +543,60 @@ func TestRepairModalPerfectAdditionNoOpWhenPatternAbsent(t *testing.T) {
 	require.Equal(t, corrected, RepairModalPerfectAddition(original, corrected))
 }
 
+func TestRepairModalPerfectAdditionWhenSameModalEndsAnotherClause(t *testing.T) {
+	for name, tc := range map[string]struct{ original, corrected, want string }{
+		"participle follows": {
+			"She could sing well. She said she could.",
+			"She could have sung well. She said she could have.",
+			"She could have sung well. She said she could.",
+		},
+		"line end before participle": {
+			"She could\nsing well. She said she could.",
+			"She could have\nsung well. She said she could.",
+			"She could have\nsung well. She said she could.",
+		},
+		"parenthesis in commas": {
+			"She could, I think, sung well.",
+			"She could have, I think, sung well.",
+			"She could, I think, sung well.",
+		},
+		"another edit in the sentence": {
+			"I did what I could, but he dont mind.",
+			"I did what I could have, but he doesn't mind.",
+			"I did what I could, but he doesn't mind.",
+		},
+		"have in the original": {
+			"SHe could have, I think, sung well; she said she could.",
+			"She could have, I think, sung well; she said she could.",
+			"She could have, I think, sung well; she said she could.",
+		},
+		"different number of modals": {
+			"I did what I could.",
+			"I could try, and I did what I could have.",
+			"I could try, and I did what I could have.",
+		},
+		"parenthesis in brackets": {
+			"She could (I think) sing well. She said she could.",
+			"She could have (I think) sung well. She said she could.",
+			"She could have (I think) sung well. She said she could.",
+		},
+		"quote at clause end": {
+			"\"I did what I could\", she said.",
+			"\"I did what I could have\", she said.",
+			"\"I did what I could\", she said.",
+		},
+		"bracket at clause end": {
+			"We helped (as we could). It were fine.",
+			"We helped (as we could have). It was fine.",
+			"We helped (as we could). It was fine.",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Equal(t, tc.want, RepairModalPerfectAddition(tc.original, tc.corrected))
+		})
+	}
+}
+
 func TestRepairModalPerfectAdditionIdempotent(t *testing.T) {
 	original := "if I could"
 	corrected := "if I could have"

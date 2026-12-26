@@ -819,10 +819,10 @@ var bareModals = map[string]bool{
 // by any other word (e.g. "would done", "should go") is NOT clause-final, so
 // the LLM's "have" insertion is a genuine perfect-aspect fix and is kept.
 //
-// Mechanism: scan corrected tokens for "have" immediately after a bare modal.
-// For each such pair, check whether the modal is clause-final in the original
-// (using the original's token list). If so, drop the "have" token from
-// corrected (splice it out). Preserve casing and punctuation exactly.
+// The same modal can end one clause and start a verb phrase in a different
+// one. Thus the rule compares each modal in the corrected text with the same
+// occurrence in the original. If the number of occurrences is different, the
+// pairs are not known and the rule changes nothing.
 func RepairModalPerfectAddition(original, corrected string) string {
 	if original == corrected {
 		return corrected
@@ -830,35 +830,17 @@ func RepairModalPerfectAddition(original, corrected string) string {
 	origTokens := tokenizeWords(original)
 	corrTokens := tokenizeWords(corrected)
 
-	// Build a set of clause-final modal positions in the original.
-	// A modal at origTokens[i] is clause-final when the byte immediately
-	// after the token (skipping whitespace) is a clause terminator or
-	// end-of-string.
-	clauseFinalModals := make(map[string]bool) // lower-case modal cores that are clause-final
+	clauseFinal := make(map[string][]bool) // one value for each occurrence of the modal in the original
 	for _, t := range origTokens {
 		core, tail := splitTrailingPunctuation(t.text)
-		lc := strings.ToLower(core)
-		if !bareModals[lc] {
-			continue
-		}
-		// If the token itself carries trailing punctuation, the modal is
-		// clause-final (e.g. "could." or "could,").
-		if tail != "" {
-			clauseFinalModals[lc] = true
-			continue
-		}
-		// Otherwise check what follows in the original string.
-		afterModal := original[t.start+len(t.text):]
-		// Skip whitespace.
-		rest := strings.TrimLeftFunc(afterModal, unicode.IsSpace)
-		// Clause-final: end-of-string or a clause terminator byte.
-		if len(rest) == 0 || clauseTerminators[rest[0]] {
-			clauseFinalModals[lc] = true
+		if lc := strings.ToLower(core); bareModals[lc] {
+			clauseFinal[lc] = append(clauseFinal[lc], tail != "" || endsClause(original[t.start+len(t.text):]))
 		}
 	}
-
-	if len(clauseFinalModals) == 0 {
-		return corrected
+	corrCount := make(map[string]int)
+	for _, t := range corrTokens {
+		core, _ := splitTrailingPunctuation(t.text)
+		corrCount[strings.ToLower(core)]++
 	}
 
 	// Scan corrected for "have" immediately after a clause-final bare modal.
@@ -868,21 +850,29 @@ func RepairModalPerfectAddition(original, corrected string) string {
 		replacement string
 	}
 	var splices []splice
+	seen := make(map[string]int)
 
 	for i := 0; i+1 < len(corrTokens); i++ {
 		modalTok := corrTokens[i]
 		haveTok := corrTokens[i+1]
 
 		modalCore, modalTail := splitTrailingPunctuation(modalTok.text)
+		modal := strings.ToLower(modalCore)
+		occurrence := seen[modal]
+		seen[modal]++
 		if modalTail != "" {
 			continue // modal carries punctuation — not a clean insertion site
 		}
-		if !clauseFinalModals[strings.ToLower(modalCore)] {
+		if len(clauseFinal[modal]) != corrCount[modal] || !clauseFinal[modal][occurrence] {
 			continue
 		}
 
 		haveCore, haveTail := splitTrailingPunctuation(haveTok.text)
 		if strings.ToLower(haveCore) != "have" {
+			continue
+		}
+
+		if haveTail == "" && !endsClause(corrected[haveTok.start+len(haveTok.text):]) {
 			continue
 		}
 
@@ -903,6 +893,11 @@ func RepairModalPerfectAddition(original, corrected string) string {
 		out = out[:sp.start] + sp.replacement + out[sp.end:]
 	}
 	return out
+}
+
+func endsClause(after string) bool {
+	after = strings.TrimLeftFunc(after, unicode.IsSpace)
+	return after == "" || clauseTerminators[after[0]]
 }
 
 // NamedOverEditRule pairs a stable identifier with a repair function. The ID

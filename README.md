@@ -338,7 +338,7 @@ Rule keys are case-sensitive. At startup, the bridge logs the setting and each u
 
 | Service | Host | Endpoint |
 |---|---|---|
-| Bridge REST | `localhost:8000` | `/correct`, `/correct/stream`, `/rephrase`, `/tone`, `/complete`, `/synonyms`, `/dictionary`, `/signal`, `/health`, `/stats`, `/v2/check`, `/v2/languages` |
+| Bridge REST | `localhost:8000` | `/correct`, `/correct/stream`, `/rephrase`, `/tone`, `/complete`, `/synonyms`, `/dictionary`, `/dictionary/{word}`, `/signal`, `/health`, `/stats`, `/v2/check`, `/v2/languages` |
 | Bridge gRPC | `localhost:8082` | LT `RemoteRule` (only used by the optional LanguageTool profile) |
 | LanguageTool | `localhost:8081` | optional compose profile, for LT's native Java rules on top |
 | llama.cpp | internal only | clients hit the bridge, never the LLM |
