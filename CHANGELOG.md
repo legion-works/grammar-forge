@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.20.1](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.20.0...grammar-forge-v0.20.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **bridge:** find short Afrikaans texts with a large word list ([6a48c63](https://github.com/legion-works/grammar-forge/commit/6a48c6360a98a1ffc8e176c21d768b4b493728f3))
+
 ## [0.20.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.19.1...grammar-forge-v0.20.0) (2026-12-27)
 
 
