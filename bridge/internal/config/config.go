@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -241,6 +242,7 @@ type Config struct {
 	FastPathPairedCapitalizationMinConfidence float64
 	FastPathSpellingFilter                    bool
 	GECToRMinConfidence                       float64
+	GECToRChatMinConfidence                   correction.GECToRChatLimits
 	FastPathSkipUnfinishedWord                bool
 	FastPathSkipNonProseSpelling              bool
 	FastPathSkipNameSpelling                  bool
@@ -539,6 +541,7 @@ func Load(getenv Getenv) Config {
 		FastPathPairedCapitalizationMinConfidence: validatePairedCapitalizationConfidence(getFloat("GF_FASTPATH_PAIRED_CAPITALIZATION_MIN_CONFIDENCE", pairedCapitalizationDefaultConfidence)),
 		FastPathSpellingFilter:                    getBool("GF_FASTPATH_SPELL_RANKING", false),
 		GECToRMinConfidence:                       validateGECToRMinConfidence(getFloat("GF_GECTOR_MIN_CONFIDENCE", 0)),
+		GECToRChatMinConfidence:                   parseGECToRChatLimits(get("GF_GECTOR_CHAT_MIN_CONFIDENCE", "")),
 		FastPathSkipUnfinishedWord:                getBool("GF_FASTPATH_SKIP_UNFINISHED_WORD", false),
 		FastPathSkipNonProseSpelling:              getBool("GF_FASTPATH_SKIP_NON_PROSE_SPELLING", false),
 		FastPathSkipNameSpelling:                  getBool("GF_FASTPATH_SKIP_NAME_SPELLING", true),
@@ -583,6 +586,34 @@ func Load(getenv Getenv) Config {
 
 func warnUnreadable(setting, want, requested, used string) {
 	slog.Warn("cannot read setting; it must be "+want, "setting", setting, "requested", requested, "used", used)
+}
+
+// parseGECToRChatLimits uses no limit at all if one pair is incorrect. A part of
+// the limits would hide the error from the user.
+func parseGECToRChatLimits(value string) correction.GECToRChatLimits {
+	if value == "" {
+		return nil
+	}
+	limits := correction.GECToRChatLimits{}
+	for _, pair := range strings.Split(value, ",") {
+		name, limit, _ := strings.Cut(pair, "=")
+		kind := correction.GECToREditKind(strings.TrimSpace(name))
+		minimum, ok := parseGECToRChatLimit(strings.TrimSpace(limit))
+		if _, repeated := limits[kind]; !ok || repeated || !slices.Contains(correction.GECToREditKinds, kind) {
+			warnUnreadable("GF_GECTOR_CHAT_MIN_CONFIDENCE", "a list of kind=limit, with a limit from 0 to 1 or off", value, "off")
+			return nil
+		}
+		limits[kind] = minimum
+	}
+	return limits
+}
+
+func parseGECToRChatLimit(limit string) (float64, bool) {
+	if limit == "off" {
+		return correction.GECToRKindOff, true
+	}
+	minimum, err := strconv.ParseFloat(limit, 64)
+	return minimum, err == nil && minimum >= 0 && minimum <= 1
 }
 
 const pairedCapitalizationDefaultConfidence = 0.85

@@ -229,6 +229,7 @@ func main() {
 	svc.SetFastPathPairedCapitalization(cfg.FastPathPairedCapitalization, cfg.FastPathPairedCapitalizationMinConfidence)
 	svc.SetFastPathSpellingFilter(cfg.FastPathSpellingFilter)
 	svc.SetGECToRMinConfidence(cfg.GECToRMinConfidence)
+	svc.SetGECToRChatMinConfidence(cfg.GECToRChatMinConfidence)
 	svc.SetFastPathSkipUnfinishedWord(cfg.FastPathSkipUnfinishedWord)
 	svc.SetFastPathSkipNonProseSpelling(cfg.FastPathSkipNonProseSpelling)
 	svc.SetFastPathSkipNameSpelling(cfg.FastPathSkipNameSpelling)

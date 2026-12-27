@@ -178,6 +178,7 @@ type Service struct {
 	pairedCapitalization   *pairedCapitalizationConfig
 	fastPathSpellingFilter bool
 	gectorMinConfidence    float64
+	gectorChatLimits       GECToRChatLimits
 	longerWords            LongerWordFinder
 	skipNonProseSpelling   bool
 	skipAfrikaans          bool
@@ -1408,7 +1409,7 @@ func (s *Service) runFastConcurrent(ctx context.Context, req Request, repair fun
 					s.log.Warn("fast corrector failed", "model", c.Name(), "err", err)
 					return
 				}
-				sugs = s.dropLowConfidenceGECToR(sugs)
+				sugs = s.dropLowConfidenceGECToR(req, sugs)
 				// Remove bad spans before the merge. Otherwise a bad span can
 				// win a merge or style conflict against a correct suggestion.
 				results[i] = fastCorrectorResult{suggestions: repair(s.dropInvalidSpans(req.Text, sugs)), completed: true}

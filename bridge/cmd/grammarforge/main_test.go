@@ -86,6 +86,7 @@ func TestStartupLogsSettingWarningsAsJSON(t *testing.T) {
 		t.Run(tc.level, func(t *testing.T) {
 			t.Setenv("GF_LOG_LEVEL", tc.level)
 			t.Setenv("GF_GECTOR_MIN_CONFIDENCE", "high")
+			t.Setenv("GF_GECTOR_CHAT_MIN_CONFIDENCE", "words=0.9")
 			t.Setenv("GF_GECTOR_PASSES", "9")
 			t.Setenv("GF_AFRIKAANS_SENTENCES", "off")
 			dir := t.TempDir()
@@ -94,6 +95,7 @@ func TestStartupLogsSettingWarningsAsJSON(t *testing.T) {
 			output := runRejectedStartup(t, dir, filepath.Join(dir, "user-dict.txt"))
 
 			require.Regexp(t, `(?m)^\{.*"level":"WARN".*"setting":"GF_GECTOR_MIN_CONFIDENCE"`, output)
+			require.Regexp(t, `(?m)^\{.*"level":"WARN".*"setting":"GF_GECTOR_CHAT_MIN_CONFIDENCE"`, output)
 			require.Regexp(t, `(?m)^\{.*"level":"WARN","msg":"GF_GECTOR_PASSES out of range`, output)
 			require.Regexp(t, `(?m)^\{.*"level":"WARN","msg":"GF_AFRIKAANS_SENTENCES must be skip or check`, output)
 			require.Contains(t, output, `"level":"ERROR"`)

@@ -310,6 +310,17 @@ The fast-path test used `GF_FASTPATH_CHAT_FILTERS` and `GF_FASTPATH_PAIRED_CAPIT
 
 A value of `0.8` or more decreased F0.5 on the two corpora. The test did not use LLM escalation. With escalation on, a hidden edit can change the escalation decision. `GF_FASTPATH_SPELL_RANKING` ignores hidden edits when it looks for a conflicting GECToR candidate.
 
+`GF_GECTOR_CHAT_MIN_CONFIDENCE` gives this filter a higher limit for each type of edit in chat messages. The source of these requests is `opencode` or `vencord`. Each edit has the first type that applies:
+
+1. `punctuation`: the letters and digits stay the same, for example a comma or `dont` → `don't`.
+2. `case`: a `GECTOR_TRANSFORM_CASE_*` rule, or only capital letters change.
+3. `append`: the rule `GECTOR_APPEND`.
+4. `delete`: the rule `GECTOR_DELETE`, or an empty replacement.
+5. `form`: the other `GECTOR_TRANSFORM_*` rules.
+6. `replace`: all other edits.
+
+If GECToR changes the two parts of a contraction, the edit has the lower confidence of the two. With this setting, chat messages and other requests do not share entries in the sentence cache.
+
 **Advisory suggestions (`POST /correct`, `POST /correct/stream`):**
 
 - Without advisory mode, the bridge skips Harper lints that have no candidate. With `advisory: true`, it keeps these lints and some ambiguous Harper spelling suggestions. Advisory mode does not use `GF_FASTPATH_SPELL_RANKING` to select them.

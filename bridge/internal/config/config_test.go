@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/grammarforge/bridge/internal/correction"
 )
 
 func TestFastPathPairedCapitalizationConfig(t *testing.T) {
@@ -141,6 +143,51 @@ func TestGECToRMinConfidence(t *testing.T) {
 			return tc.value, key == "GF_GECTOR_MIN_CONFIDENCE" && tc.value != ""
 		})
 		require.Equal(t, tc.want, cfg.GECToRMinConfidence, tc.value)
+	}
+}
+
+func TestGECToRChatMinConfidence(t *testing.T) {
+	const setting = "GF_GECTOR_CHAT_MIN_CONFIDENCE"
+	for _, tc := range []struct {
+		value string
+		want  correction.GECToRChatLimits
+		warns bool
+	}{
+		{"", nil, false},
+		{"replace=0.95,form=0.95,case=0.90,punctuation=off", correction.GECToRChatLimits{
+			correction.GECToRReplace: .95, correction.GECToRForm: .95, correction.GECToRCase: .9, correction.GECToRPunctuation: correction.GECToRKindOff,
+		}, false},
+		{" append = 0 , delete = 1 ", correction.GECToRChatLimits{correction.GECToRAppend: 0, correction.GECToRDelete: 1}, false},
+		{"replace=0.95,words=0.9", nil, true},
+		{"replace=0.95,form=1.1", nil, true},
+		{"replace=-0.1", nil, true},
+		{"replace=NaN", nil, true},
+		{"replace=high", nil, true},
+		{"replace=", nil, true},
+		{"replace", nil, true},
+		{"replace=0.95,", nil, true},
+		{"replace=0.95,replace=0.9", nil, true},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+
+			cfg := Load(func(key string) (string, bool) { return tc.value, key == setting })
+
+			require.Equal(t, tc.want, cfg.GECToRChatMinConfidence)
+			if !tc.warns {
+				require.Empty(t, logs.String())
+				return
+			}
+			var line struct{ Level, Setting, Requested, Used string }
+			require.NoError(t, json.Unmarshal(logs.Bytes(), &line), "want one log line, got %q", logs.String())
+			require.Equal(t, "WARN", line.Level)
+			require.Equal(t, setting, line.Setting)
+			require.Equal(t, tc.value, line.Requested)
+			require.Equal(t, "off", line.Used)
+		})
 	}
 }
 
