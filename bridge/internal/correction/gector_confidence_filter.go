@@ -2,6 +2,7 @@ package correction
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -57,7 +58,7 @@ func (s *Service) usesGECToRChatLimits(source Source) bool {
 // GECToR edit could already have removed a Harper edit on the same span.
 func (s *Service) dropLowConfidenceGECToR(req Request, suggestions []Suggestion) []Suggestion {
 	chat := s.usesGECToRChatLimits(req.Source)
-	return filterSuggestions(suggestions, func(suggestion Suggestion) bool {
+	low := func(suggestion Suggestion) bool {
 		if suggestion.Model != ModelGECToR {
 			return false
 		}
@@ -66,7 +67,24 @@ func (s *Service) dropLowConfidenceGECToR(req Request, suggestions []Suggestion)
 			minimum = max(minimum, s.gectorChatLimits[gectorEditKind(req.Text[span.Start:span.End], suggestion)])
 		}
 		return suggestion.Confidence < minimum
+	}
+	if !chat {
+		return filterSuggestions(suggestions, low)
+	}
+	// Different limits can hide a new full stop and keep the capital letter after it, or the reverse.
+	return filterSuggestions(suggestions, func(suggestion Suggestion) bool {
+		return low(suggestion) || slices.ContainsFunc(suggestions, func(other Suggestion) bool {
+			return (startsNewSentence(req.Text, suggestion, other) || startsNewSentence(req.Text, other, suggestion)) && low(other)
+		})
 	})
+}
+
+// startsNewSentence is true if the first edit ends a sentence and the second
+// edit gives the next word a capital letter.
+func startsNewSentence(text string, punctuation, capital Suggestion) bool {
+	span := capital.Span
+	return span.ValidateText(text) == nil && capitalizesFirstRune(text[span.Start:span.End], capital.Replacement) &&
+		createsCapitalizationBoundary(text, punctuation, span.Start)
 }
 
 func gectorEditKind(original string, suggestion Suggestion) GECToREditKind {

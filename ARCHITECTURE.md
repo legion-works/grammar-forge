@@ -319,7 +319,7 @@ A value of `0.8` or more decreased F0.5 on the two corpora. The test did not use
 5. `form`: the other `GECTOR_TRANSFORM_*` rules.
 6. `replace`: all other edits.
 
-If GECToR changes the two parts of a contraction, the edit has the lower confidence of the two. With this setting, chat messages and other requests do not share entries in the sentence cache.
+If GECToR changes the two parts of a contraction, the edit has the lower confidence of the two. If GECToR adds a full stop and gives the next word a capital letter, the bridge shows the two edits or none of them. With this setting, chat messages and other requests do not share entries in the sentence cache.
 
 **Advisory suggestions (`POST /correct`, `POST /correct/stream`):**
 

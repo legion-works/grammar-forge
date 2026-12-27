@@ -99,6 +99,79 @@ func TestGECToRChatMinConfidence(t *testing.T) {
 	require.True(t, math.IsInf(GECToRKindOff, 1))
 }
 
+// GECToR can change a comma into a full stop and give the next word a capital letter.
+// One of these edits without the other makes the sentence incorrect.
+func TestGECToRChatMinConfidenceKeepsSentenceBoundariesTogether(t *testing.T) {
+	t.Parallel()
+	live := GECToRChatLimits{GECToRReplace: .95, GECToRForm: .95, GECToRCase: .9, GECToRPunctuation: GECToRKindOff}
+	capitals := GECToRChatLimits{GECToRCase: .9}
+	for _, tc := range []struct {
+		name, text string
+		edits      sentenceEditCorrector
+		source     Source
+		limits     GECToRChatLimits
+		want       []string
+	}{
+		{
+			"hidden full stop", "The disk is full, see the logs.",
+			sentenceEditCorrector{{",", ".", .96}, {"see", "See", .92}},
+			SourceOpenCode, live,
+			[]string{},
+		},
+		{
+			"full stop after a word", "The disk is full see the logs.",
+			sentenceEditCorrector{{"full", "full.", .96}, {"see", "See", .92}},
+			SourceVencord, live,
+			[]string{},
+		},
+		{
+			"hidden capital letter", "The disk is full, see the logs.",
+			sentenceEditCorrector{{",", ".", .96}, {"see", "See", .88}},
+			SourceOpenCode, capitals,
+			[]string{},
+		},
+		{
+			"both edits stay", "The disk is full, see the logs.",
+			sentenceEditCorrector{{",", ".", .96}, {"see", "See", .92}},
+			SourceOpenCode, capitals,
+			[]string{".", "See"},
+		},
+		{
+			"browser", "The disk is full, see the logs.",
+			sentenceEditCorrector{{",", ".", .96}, {"see", "See", .92}},
+			SourceBrowser, live,
+			[]string{".", "See"},
+		},
+		{
+			"capital letter later in the text", "The disk is full, in london too.",
+			sentenceEditCorrector{{",", ".", .96}, {"london", "London", .92}},
+			SourceOpenCode, live,
+			[]string{"London"},
+		},
+		{
+			"edit without a capital letter", "The disk is full, sea the logs.",
+			sentenceEditCorrector{{",", ".", .96}, {"sea", "see", .96}},
+			SourceOpenCode, live,
+			[]string{"see"},
+		},
+		{
+			"hidden comma before a name", "In june london is warm.",
+			sentenceEditCorrector{{"june", "june,", .96}, {"london", "London", .92}},
+			SourceOpenCode, live,
+			[]string{"London"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			svc := NewService(fakePB{}, []Corrector{tc.edits}, nil, &fakeStore{}, "m", fastPolicy())
+			svc.SetGECToRChatMinConfidence(tc.limits)
+			got, err := svc.Correct(t.Context(), Request{Text: tc.text, Source: tc.source})
+			require.NoError(t, err)
+			require.Equal(t, tc.want, replacementsOf(got))
+		})
+	}
+}
+
 // A sentence from the browser must not give its answer to a chat message.
 func TestGECToRChatMinConfidenceKeepsCachedSourcesApart(t *testing.T) {
 	t.Parallel()
