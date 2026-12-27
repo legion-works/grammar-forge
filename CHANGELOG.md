@@ -16,6 +16,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.20.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.19.1...grammar-forge-v0.20.0) (2026-12-27)
+
+
+### Features
+
+* **bridge:** set GECToR confidence limits for each type of edit in chat ([7988722](https://github.com/legion-works/grammar-forge/commit/79887227b7553e69a2997a21589746932301ba87))
+* **opencode:** apply the nearest correction without a cursor movement ([9dcd4d6](https://github.com/legion-works/grammar-forge/commit/9dcd4d6516747827f7d6fbfdecb0224d2a814372))
+* **vencord:** apply the mark at the caret with the accept key ([9aad0bc](https://github.com/legion-works/grammar-forge/commit/9aad0bc4b5ef8c0fda80eaea941d40268fd2637e))
+
+
+### Bug Fixes
+
+* **bridge:** keep a new full stop and its capital letter together ([94545a5](https://github.com/legion-works/grammar-forge/commit/94545a513ec402eaa32bb5be4d5f0bf9d1d04c23))
+* **vencord:** keep the text right after two fast accept keys ([abdd11f](https://github.com/legion-works/grammar-forge/commit/abdd11f4cd4ac534f2c1e709b7bbb8fcb2f542e8))
+
 ## [0.19.1](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.19.0...grammar-forge-v0.19.1) (2026-12-26)
 
 
