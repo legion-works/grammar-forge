@@ -64,9 +64,12 @@ grammar-forge/
 - Local CGo builds use native libraries in this directory. Git ignores the binaries. Docker builds get their own libraries.
 - `harper-c/Cargo.toml` pins the Git revision of `harper-core` 3.3.0. `bridge/internal/harperffi/harper.go` sets the default rule list before it applies the environment overrides.
 
+**`bridge/licenses/`:**
+- Contains: `LGPL-2.1.txt`, the licence of the Afrikaans word list, and `afrikaans_lexicon-NOTICE.txt`, its copyright notice from `THIRD_PARTY_NOTICES.md`. The Docker image contains the two files. The macOS package contains the licence and `THIRD_PARTY_NOTICES.md`.
+
 **`bridge/scripts/`:**
 - Purpose: Bridge-side helper scripts.
-- Contains: `fetch-thesaurus.sh` (downloads Moby Thesaurus II), `build-dialect-lexicon.sh` (build-time-only maintainer script — downloads `varcon-2020.12.07.tar.gz` with a pinned SHA-256, verifies-before-extracts, filters VarCon's A/B-tagged cluster lines into the sorted `american<TAB>british` TSV at `bridge/internal/correction/dialect_lexicon_british.txt`; the runtime path never fetches VarCon at runtime or inside the Docker build).
+- Contains: `fetch-thesaurus.sh` (downloads Moby Thesaurus II), `build-dialect-lexicon.sh` (build-time-only maintainer script — downloads `varcon-2020.12.07.tar.gz` with a pinned SHA-256, verifies-before-extracts, filters VarCon's A/B-tagged cluster lines into the sorted `american<TAB>british` TSV at `bridge/internal/correction/dialect_lexicon_british.txt`; the runtime path never fetches VarCon at runtime or inside the Docker build), `build-afrikaans-lexicon.sh` (maintainer script that makes `bridge/internal/correction/afrikaans_lexicon.txt` from pinned files of LibreOffice and Harper).
 
 **`clients/browser/`:**
 - Purpose: WXT MV3 browser extension. Single content-script orchestrator (`src/entrypoints/content/index.ts`) wires `input → api → overlay → signal`.
@@ -154,6 +157,7 @@ grammar-forge/
 - `bridge/internal/correction/fast_path_spelling_filter.go`: Tests Harper spelling suggestions for ambiguity. `GF_FASTPATH_SPELL_RANKING` can remove them from the fast path.
 - `bridge/internal/correction/spelling_noise_filter.go`: Hides Harper `SpellCheck` and GECToR suggestions for an unfinished last word (`GF_FASTPATH_SKIP_UNFINISHED_WORD`). Hides `SpellCheck` suggestions for non-prose words (`GF_FASTPATH_SKIP_NON_PROSE_SPELLING`). Hides `SpellCheck` suggestions for unknown names (`GF_FASTPATH_SKIP_NAME_SPELLING`).
 - `bridge/internal/correction/afrikaans.go`: Finds sentences in Afrikaans, which the service does not check (`GF_AFRIKAANS_SENTENCES`). `afrikaans_words.txt` contains the word groups.
+- `bridge/internal/correction/afrikaans_lexicon.go`: Looks for words in `afrikaans_lexicon.txt` (149,000 words), for sentences that the small list does not identify. The bridge searches the embedded text and does not make a map.
 - `bridge/internal/correction/advisory.go`: Keeps advisories out of LLM routing. It adds the advisories that do not conflict with the selected edits.
 - `bridge/internal/correction/dialect_lexicon.go`: Embedded VarCon-derived British lexicon (`dialect_lexicon_british.txt`, 12,888 pairs, lazily parsed via `sync.Once`); constructor is `BritishLexicon() map[string]string`.
 - `bridge/internal/correction/dialect_repair.go`: `NewDialectSpellingRepair(lexicon)` — appendable `OverEditRule` reverting LLM Americanization of British input (`GF_DIALECT_SPELLING_GUARD`, British-only).

@@ -266,9 +266,17 @@ The engines know only English. In a sentence in Afrikaans, they put a mark on al
 - South African English uses loan words such as `braai`, `lekker`, and `ja`. They count only if the sentence has no English grammar word and no unknown word.
 - A word with a capital letter that is not the first word can be a name. It counts only if it is an English grammar word.
 
-A short sentence without a known Afrikaans word stays English, and its marks stay. A sentence with parts in the two languages gets one decision. The list has many words that Dutch also uses, thus the bridge also skips most Dutch sentences. It checks German sentences as English.
+A second step starts if the first step does not find Afrikaans and the sentence has no English grammar word. `usesAfrikaansLexicon` in `afrikaans_lexicon.go` looks for each word in a large word list. This step is for short texts, such as `Gestoorde lisensies`. A minimum of two of three words must be only Afrikaans. The words of the two languages, the names, and the words of the small list do not change this limit.
 
-In a test with 1,700 sentences in Afrikaans, the rule found 1,613. It found 96% of the Tatoeba sentences with four or more words, and 82% of the shorter sentences. It did not select one of 17,790 English sentences.
+The marks in the list prevent an error with typing errors in English. A word is near to English if it has less than five letters, or if one edit changes it to an English word in lower case. For example, `plase` can be `please`. Contractions without the apostrophe, such as `doesnt`, are also English words here. One word that is not near to English is sufficient. Words that are near to English are sufficient only in a sentence of three or more words. There must be two of them, or one that is not a name together with a usual word of the small list.
+
+For a compound with a hyphen that is not in the list, the bridge looks for the parts. One part can be unknown, as in `WhatsApp-nommer`, if a different part is not near to English. A compound with more than four parts is an unknown word.
+
+`bridge/scripts/build-afrikaans-lexicon.sh` makes `afrikaans_lexicon.txt` from the LibreOffice dictionary and the words of the pinned Harper library. Thus, make the file again after a Harper update. The bridge does a binary search in the embedded text, thus the 149,000 words use no memory for a map. To limit the time, the second step does not read sentences of more than 1,000 words.
+
+A sentence with parts in the two languages gets one decision. The list has many words that Dutch also uses, thus the bridge also skips most Dutch sentences. It checks German sentences as English.
+
+In a test with 1,700 texts in Afrikaans, the two steps found 1,678. The first step alone found 1,608. The two steps did not select one of 17,635 English texts. They selected 4 of 167,999 different parts of English sentences with one to four words, such as `biodiesel`.
 
 **Optional fast-path filters and repairs:**
 

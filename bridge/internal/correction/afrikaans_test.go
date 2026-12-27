@@ -55,6 +55,31 @@ func TestIsAfrikaansSentence(t *testing.T) {
 		{"short sentence with one unknown word", "Jy skarrel!", true},
 		{"German with a word of Afrikaans", "alles gut", false},
 		{"German", "Der Hund ist groß und schläft.", false},
+
+		{"button of a web page", "Voeg by mandjie", true},
+		{"heading", "Gestoorde lisensies", true},
+		{"one long word", "Gebruikersnaam", true},
+		{"one unknown word for two Afrikaans words", "Gestoorde lisensies zzyx", true},
+		{"word of the two languages", "Gestoorde produk hand", true},
+		{"compound that is not in the list", "Vergunning-aansoek", true},
+		{"compound with a name", "WhatsApp-nommer", true},
+		{"compound with four parts", "gestoorde-lisensies-mandjie-produkte", true},
+		{"compound with five parts", "gestoorde-lisensies-mandjie-produkte-lisensies", false},
+		{"unknown name", "Gestoorde Zzyxland", true},
+		{"three words near to English", "lae prys tred", true},
+		{"one word near to English and a usual word", "Tom is dik.", true},
+		{"name near to English", "My name is Zorin El - Vashka.", false},
+		{"English grammar word", "the gestoorde lisensies", false},
+		{"one unknown word for one Afrikaans word", "gestoorde zzyx", false},
+		{"as many unknown words", "gestoorde lisensies hand water zzyx zzyy", false},
+		{"only words of the two languages", "hand water", false},
+		{"typing error for please", "plase", false},
+		{"typing error for trend", "tred", false},
+		{"typing error for week", "wek", false},
+		{"typing error for telemetry", "telemetrie status", false},
+		{"typing error for doesn't", "dosent", false},
+		{"two typing errors", "plase tred", false},
+		{"compound with a typing error", "zzyx-tred", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, isAfrikaansSentence(tc.text), tc.text)
@@ -77,6 +102,35 @@ func TestAfrikaansWordListHasEachWordOnce(t *testing.T) {
 	}
 	require.Len(t, afrikaansWordGroups(), len(seen))
 	require.Greater(t, len(seen), 500)
+}
+
+func TestAfrikaansLexiconGivesEachWord(t *testing.T) {
+	t.Parallel()
+	results := map[string]lexiconResult{"": onlyAfrikaans, "~": nearEnglish, "=": alsoEnglish}
+	previous, count := "", 0
+	for line := range strings.Lines(afrikaansLexicon) {
+		line = strings.TrimSuffix(line, "\n")
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		word := lexiconEntry(line)
+		if word <= previous || searchAfrikaansLexicon(word) != results[line[len(word):]] {
+			t.Fatalf("line %q after %q: the search gives %d", line, previous, searchAfrikaansLexicon(word))
+		}
+		previous = word
+		count++
+	}
+	require.Greater(t, count, 100_000)
+	for _, word := range []string{"", "#", "a#", "zzyx", "êzzyx", "\U0001f600"} {
+		require.Equal(t, notInLexicon, searchAfrikaansLexicon(word), word)
+	}
+}
+
+func TestAfrikaansLexiconIsNotUsedForVeryLongSentences(t *testing.T) {
+	t.Parallel()
+	require.True(t, isAfrikaansSentence(strings.Repeat("gestoorde ", 1000)))
+	require.False(t, isAfrikaansSentence(strings.Repeat("gestoorde ", 1001)))
+	require.False(t, isAfrikaansSentence(strings.Repeat("gestoorde-", 20_000)+"lisensies"), "one word with many parts")
 }
 
 // markEachWord gives one suggestion for each word and records the texts that it gets.

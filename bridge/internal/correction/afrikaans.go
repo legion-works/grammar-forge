@@ -2,6 +2,7 @@ package correction
 
 import (
 	_ "embed"
+	"iter"
 	"slices"
 	"strings"
 	"sync"
@@ -87,28 +88,20 @@ func dropSuggestionsInSentences(suggestions []Suggestion, sentences []Span) []Su
 //
 // An error here hides real corrections in an English sentence. Thus words that English text can also have
 // are not sufficient: a weak word counts only adjacent to other proof, and a loan word counts only if
-// the sentence has no English and no unknown word.
+// the sentence has no English and no unknown word. A sentence without this proof can still have it in the
+// large word list.
 func isAfrikaansSentence(sentence string) bool {
 	groups := afrikaansWordGroups()
-	afrikaans, weak, loan, shared, english, unknown := 0, 0, 0, 0, 0, 0
-	first := true
-	for token := range strings.FieldsSeq(sentence) {
-		word, capital := sentenceWord(token)
-		if word == "" {
-			continue
-		}
-		start := first
-		first = false
-		if !isPlainWord(word) {
-			continue
-		}
-		group := groups[word]
+	words, afrikaans, weak, loan, shared, english, unknown := 0, 0, 0, 0, 0, 0, 0
+	for word := range sentenceWords(sentence) {
+		words++
+		group := groups[word.text]
 		switch {
 		case group == englishGrammar:
 			english++
 		case group == afrikaansBoth:
 			shared++
-		case capital && !start:
+		case word.name:
 			// A name shows no language. "Groot" and "Van" are also in English text.
 		case group == afrikaansWord:
 			afrikaans++
@@ -121,13 +114,43 @@ func isAfrikaansSentence(sentence string) bool {
 		}
 	}
 	if afrikaans == 0 && (weak < 2 || english > 0) {
-		return loan > 0 && english == 0 && unknown == 0
+		if loan > 0 && english == 0 && unknown == 0 {
+			return true
+		}
+	} else {
+		limit := maxUnknownPerAfrikaansWord
+		if afrikaans+weak+loan+shared+english+unknown <= shortSentenceWords {
+			limit = maxUnknownPerAfrikaansWordShort
+		}
+		if afrikaans+weak > english && unknown <= limit*(afrikaans+weak) {
+			return true
+		}
 	}
-	limit := maxUnknownPerAfrikaansWord
-	if afrikaans+weak+loan+shared+english+unknown <= shortSentenceWords {
-		limit = maxUnknownPerAfrikaansWordShort
+	return english == 0 && usesAfrikaansLexicon(sentence, words)
+}
+
+type sentenceToken struct {
+	text string
+	// name is true for a word with a capital letter that is not the first word.
+	name bool
+}
+
+// sentenceWords gives the words of a sentence without numbers, identifiers, and punctuation.
+func sentenceWords(sentence string) iter.Seq[sentenceToken] {
+	return func(yield func(sentenceToken) bool) {
+		first := true
+		for token := range strings.FieldsSeq(sentence) {
+			word, capital := sentenceWord(token)
+			if word == "" {
+				continue
+			}
+			name := capital && !first
+			first = false
+			if isPlainWord(word) && !yield(sentenceToken{text: word, name: name}) {
+				return
+			}
+		}
 	}
-	return afrikaans+weak > english && unknown <= limit*(afrikaans+weak)
 }
 
 // sentenceWord removes the punctuation around a word and changes it to lower case with ASCII apostrophes.

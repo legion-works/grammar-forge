@@ -125,6 +125,8 @@ RUN ldconfig
 RUN mkdir -p /data
 COPY --from=bridge /out/grammarforge /usr/local/bin/grammarforge
 COPY --from=bridge /out/semverify-probe /usr/local/bin/semverify-probe
+# The binary contains a word list with this licence.
+COPY licenses/ /usr/share/doc/grammarforge/licenses/
 COPY models/ /models/
 ENV GF_GECTOR_MODEL_DIR=/models/gector \
     GF_DB_PATH=/data/corrections.db

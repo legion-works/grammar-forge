@@ -119,7 +119,7 @@ grep -Ev '^#|  id2label.json$' "$ROOT/scripts/gector-ci.sha256" > "$package/shar
 cp "$ROOT/bridge/models/gector/config.json" "$package/share/gector/config.json"
 (cd "$package/share/gector" && grep '  config.json$' SHA256SUMS | shasum -a 256 -c -)
 
-cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$package/licenses/"
+cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$ROOT/bridge/licenses/LGPL-2.1.txt" "$package/licenses/"
 cp "$ORT_DIR/LICENSE" "$package/licenses/onnxruntime-LICENSE"
 cp "$ORT_DIR/ThirdPartyNotices.txt" "$package/licenses/onnxruntime-ThirdPartyNotices.txt"
 

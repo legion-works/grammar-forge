@@ -107,3 +107,57 @@ PURPOSE ARE DISCLAIMED.
 The embedded lexicon is regenerated only by the maintainer on vocabulary
 bumps; it is NOT fetched at runtime or inside the Docker build, so the
 embedded payload is the only network side-effect on first publish.
+
+## Afrikaans dictionary of LibreOffice (`af_ZA`)
+
+- Source: https://github.com/LibreOffice/dictionaries/tree/892f0f402cf8347aa3273f774365c094c310cf1b/af_ZA
+- Commit: `892f0f402cf8347aa3273f774365c094c310cf1b`
+- Files and pinned SHA-256:
+  - `af_ZA.dic`: `8d806f90146059ea18b49c2352d188bd27dcc571a06815794facaa176aa5a5de`
+  - `af_ZA.aff`: `fdfcdd04d700fc4ac94be63930167fa942ee5ffb471b52a6f4e0c68362dd63d2`
+- Embedded at: `bridge/internal/correction/afrikaans_lexicon.txt`
+- License: GNU Lesser General Public License, version 2.1 or (at your option) any
+  later version. The full text is in `bridge/licenses/LGPL-2.1.txt`. The Docker image has it in
+  `/usr/share/doc/grammarforge/licenses/`, and the macOS package in `licenses/`.
+
+### Copyright notices
+
+```
+Afrikaans Wordlist
+Copyright (C) 1993, 2003 Bernard A Nieuwoudt
+Copyright (C) 1998 Danie Viljoen
+
+af_ZA.aff - Afrikaans (af) affix file for use in hunspell
+Copyright (C) 2024 Kris van der Merwe
+... created from the original Afrikaans ispell affix file by Dwayne Bailey and by Reinier de Vos
+
+MySpell Affix File
+Copyright (C) 2003 Dwayne Bailey under the LGPL
+based on the original ispell list by Renier de Vos which was released under
+the BSD license.
+
+This library is free software; you can redistribute it and/or
+modify it under the terms of the GNU Lesser General Public
+License as published by the Free Software Foundation; either
+version 2.1 of the License, or (at your option) any later version.
+
+This library is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+Lesser General Public License for more details.
+```
+
+### Modifications
+
+`afrikaans_lexicon.txt` is a changed version, made on 27 December 2026 with
+`bridge/scripts/build-afrikaans-lexicon.sh`. The script:
+
+1. Uses the affix file to write all words with their endings (`unmunch`).
+2. Changes the words to lower case and removes entries with digits or other marks.
+3. Adds some English words with a hyphen that have an Afrikaans part.
+4. Marks the words that are also in the English dictionary of Harper (`=`).
+5. Marks the words that are short or one edit from an English word (`~`).
+6. Sorts the words.
+
+The English side comes from `harper-core` (https://github.com/Automattic/harper,
+commit `4550b4729f43b331cd24b0ec60d487e739a3b35e`, Apache-2.0).

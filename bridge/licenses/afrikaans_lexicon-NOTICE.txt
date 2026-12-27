@@ -1,0 +1,38 @@
+Notice for the Afrikaans word list in the grammarforge binary (bridge/internal/correction/afrikaans_lexicon.txt).
+The licence is in LGPL-2.1.txt. The sources are at https://github.com/legion-works/grammar-forge
+
+Afrikaans Wordlist
+Copyright (C) 1993, 2003 Bernard A Nieuwoudt
+Copyright (C) 1998 Danie Viljoen
+
+af_ZA.aff - Afrikaans (af) affix file for use in hunspell
+Copyright (C) 2024 Kris van der Merwe
+... created from the original Afrikaans ispell affix file by Dwayne Bailey and by Reinier de Vos
+
+MySpell Affix File
+Copyright (C) 2003 Dwayne Bailey under the LGPL
+based on the original ispell list by Renier de Vos which was released under
+the BSD license.
+
+This library is free software; you can redistribute it and/or
+modify it under the terms of the GNU Lesser General Public
+License as published by the Free Software Foundation; either
+version 2.1 of the License, or (at your option) any later version.
+
+This library is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+Lesser General Public License for more details.
+
+afrikaans_lexicon.txt is a changed version, made on 27 December 2026 with
+bridge/scripts/build-afrikaans-lexicon.sh. The script:
+
+1. Uses the affix file to write all words with their endings (unmunch).
+2. Changes the words to lower case and removes entries with digits or other marks.
+3. Adds some English words with a hyphen that have an Afrikaans part.
+4. Marks the words that are also in the English dictionary of Harper (=).
+5. Marks the words that are short or one edit from an English word (~).
+6. Sorts the words.
+
+The English side comes from harper-core (https://github.com/Automattic/harper,
+commit 4550b4729f43b331cd24b0ec60d487e739a3b35e, Apache-2.0).
