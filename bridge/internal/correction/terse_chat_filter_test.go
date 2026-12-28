@@ -121,3 +121,43 @@ func TestFastPathTerseChatFilterUsesWholeRequestWithCache(t *testing.T) {
 	hits, _ := svc.sentenceCache.stats()
 	require.Positive(t, hits)
 }
+
+func TestTerseChatFilterKeepsBeWithALimitOfItsOwn(t *testing.T) {
+	t.Parallel()
+	const text = "make sure they not late"
+	insertion := func(word, replacement string) Suggestion {
+		start := strings.Index(text, word)
+		return Suggestion{
+			Span: Span{start, start + len(word)}, Replacement: replacement,
+			Model: ModelGECToR, RuleID: "GECTOR_APPEND", Confidence: .95,
+		}
+	}
+	be, article := insertion("they", "they are"), insertion("sure", "sure that")
+	own, other := GECToRChatLimits{GECToRBe: .85}, GECToRChatLimits{GECToRForm: .85}
+	for _, tc := range []struct {
+		name   string
+		source Source
+		limits GECToRChatLimits
+		want   []string
+	}{
+		{"limit for be", SourceOpenCode, own, []string{"they are"}},
+		{"different limit", SourceOpenCode, other, []string{}},
+		{"browser", SourceBrowser, own, []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			svc := NewService(fakePB{}, []Corrector{
+				fakeCorrector{name: string(ModelGECToR), sugs: []Suggestion{article, be}},
+			}, nil, &fakeStore{}, "m", fastPolicy())
+			svc.SetFastPathTerseChatFilter(true)
+			svc.SetGECToRChatMinConfidence(tc.limits)
+			var previews []Correction
+			final, err := svc.CorrectStaged(context.Background(), Request{Text: text, Source: tc.source}, func(preview Correction) {
+				previews = append(previews, preview)
+			})
+			require.NoError(t, err)
+			require.Equal(t, tc.want, replacementsOf(previews[len(previews)-1]), "preview")
+			require.Equal(t, tc.want, replacementsOf(final), "final response")
+		})
+	}
+}

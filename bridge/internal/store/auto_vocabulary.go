@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/grammarforge/bridge/internal/correction"
 )
@@ -44,7 +45,8 @@ func (s *SQLite) AutoVocabularyWords(ctx context.Context, rules correction.AutoV
 	type wordHistory struct {
 		flags    int
 		accepted bool
-		typo     bool
+		near     bool // a candidate is near the word
+		slip     bool // a candidate differs only by a letter too many, a letter too few, or an exchange
 	}
 	history := make(map[string]wordHistory)
 	for rows.Next() {
@@ -59,7 +61,10 @@ func (s *SQLite) AutoVocabularyWords(ctx context.Context, rules correction.AutoV
 		entry := history[word]
 		entry.flags += flags
 		entry.accepted = entry.accepted || accepted
-		entry.typo = entry.typo || (rules.TypoGuard && candidate != "" && withinOneSpellingEdit(word, strings.ToLower(candidate)))
+		if rules.TypoGuard && candidate != "" {
+			entry.near = entry.near || withinOneSpellingEdit(word, strings.ToLower(candidate)) || correction.IsNearSpelling(word, candidate)
+			entry.slip = entry.slip || isSpellingSlip(word, strings.ToLower(candidate))
+		}
 		history[word] = entry
 	}
 	if err := rows.Err(); err != nil {
@@ -71,11 +76,12 @@ func (s *SQLite) AutoVocabularyWords(ctx context.Context, rules correction.AutoV
 		if entry.accepted {
 			continue
 		}
-		byIgnored := rules.MinIgnored > 0 && ignored[word] >= rules.MinIgnored
+		// The user can leave the same typing error in more than one message. It must not become a word.
+		byIgnored := rules.MinIgnored > 0 && ignored[word] >= rules.MinIgnored && !entry.slip
 		if byIgnored {
 			ignoredWords++
 		}
-		if byIgnored || (rules.MinFlags > 0 && entry.flags >= rules.MinFlags && !entry.typo) {
+		if byIgnored || (rules.MinFlags > 0 && entry.flags >= rules.MinFlags && !entry.near) {
 			words[word] = struct{}{}
 		}
 	}
@@ -104,6 +110,22 @@ func (s *SQLite) ignoredCorrections(ctx context.Context) (map[string]int, error)
 		}
 	}
 	return counts, rows.Err()
+}
+
+// isSpellingSlip is true for one letter too many, one letter too few, or an exchange of two adjacent letters.
+// A different letter does not count, because it often makes a different word: "wifi" and "wife".
+func isSpellingSlip(word, candidate string) bool {
+	left, right := letters(word), letters(candidate)
+	if string(left) == string(right) || !withinOneSpellingEdit(string(left), string(right)) {
+		return false
+	}
+	slices.Sort(left)
+	slices.Sort(right)
+	return len(left) != len(right) || slices.Equal(left, right)
+}
+
+func letters(word string) []rune {
+	return slices.DeleteFunc([]rune(word), func(r rune) bool { return !unicode.IsLetter(r) })
 }
 
 func withinOneSpellingEdit(word, candidate string) bool {

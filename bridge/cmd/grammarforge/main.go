@@ -233,6 +233,7 @@ func main() {
 	svc.SetFastPathSkipUnfinishedWord(cfg.FastPathSkipUnfinishedWord)
 	svc.SetFastPathSkipNonProseSpelling(cfg.FastPathSkipNonProseSpelling)
 	svc.SetFastPathSkipNameSpelling(cfg.FastPathSkipNameSpelling)
+	svc.SetFastPathChatSkipDistantSpelling(cfg.FastPathChatSkipDistantSpelling)
 	// Merge-not-replace escalation composition (experimental spike; default
 	// "" keeps the measured replace semantics). See correction.MergeFastEdits*.
 	if cfg.MergeFastEditsMode != "" {

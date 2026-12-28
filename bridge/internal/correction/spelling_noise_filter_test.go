@@ -582,3 +582,73 @@ func TestFastPathSkipNameSpellingHidesAdvisoryWithoutFix(t *testing.T) {
 		requireStagedSuggestions(t, svc, Request{Text: "We use " + word + " daily.", Advisory: true}, visible)
 	}
 }
+
+func TestFastPathChatSkipDistantSpelling(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, word string
+		fixes      []string
+		drop       bool
+	}{
+		{"name", "sonoff", []string{"snuff", "runoff"}, true},
+		{"possessive", "sonoff's", []string{"snuff's"}, true},
+		{"capital letter", "Sonoff", []string{"Snuff"}, true},
+		{"all capitals", "SONOFF", []string{"SNUFF"}, true},
+		{"abbreviation", "usb", []string{"use", "us"}, true},
+		{"one letter changed in a short word", "psu", []string{"psi"}, true},
+		{"one letter too many in a short word", "agy", []string{"ag"}, true},
+		{"no list of fixes", "traefik", nil, true},
+
+		{"one letter too many", "windoow", []string{"window"}, false},
+		{"one letter changed", "windov", []string{"window"}, false},
+		{"exchange", "caht", []string{"cut", "chat"}, false},
+		{"exchange in a short word", "cta", []string{"cat"}, false},
+		{"missing letter in a short word", "wht", []string{"what"}, false},
+		{"two edits in a long word", "colission", []string{"collision"}, false},
+		{"near fix is last", "colission", []string{"condition", "coalition", "collision"}, false},
+		{"only the capital letter", "youtube", []string{"YouTube"}, false},
+		{"missing apostrophe", "dont", []string{"don't"}, false},
+		{"missing space", "alot", []string{"a lot"}, false},
+		{"accent", "sonöff", []string{"snuff"}, false},
+		{"accent in the fix", "cafe", []string{"café"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fixes := tc.fixes
+			corrector := spellingNoiseCorrector{word: tc.word, rule: "SpellCheck", model: ModelHarper, fixes: fixes}
+			for _, enabled := range []bool{false, true} {
+				for _, source := range []Source{SourceOpenCode, SourceVencord, SourceBrowser, ""} {
+					svc := NewService(fakePB{}, []Corrector{corrector}, nil, &fakeStore{}, "m", fastPolicy())
+					svc.SetFastPathChatSkipDistantSpelling(enabled)
+					want := 1
+					if enabled && tc.drop && (source == SourceOpenCode || source == SourceVencord) {
+						want = 0
+					}
+					requireStagedSuggestions(t, svc, Request{Text: "We use " + tc.word + " here.", Source: source}, want)
+				}
+			}
+		})
+	}
+}
+
+func TestDistantSpellingKeepsOtherRules(t *testing.T) {
+	t.Parallel()
+	corrector := spellingNoiseCorrector{word: "sonoff", rule: "OrthographicConsistency", model: ModelHarper, fixes: []string{"snuff"}}
+	svc := NewService(fakePB{}, []Corrector{corrector}, nil, &fakeStore{}, "m", fastPolicy())
+	svc.SetFastPathChatSkipDistantSpelling(true)
+	requireStagedSuggestions(t, svc, Request{Text: "We use sonoff here.", Source: SourceOpenCode}, 1)
+}
+
+func TestUserDictionaryWordIsKnownWithPossessive(t *testing.T) {
+	t.Parallel()
+	for word, want := range map[string]int{"Knysna's": 0, "knysna’s": 0, "Kaysna's": 1} {
+		corrector := spellingNoiseCorrector{word: word, rule: "SpellCheck", model: ModelHarper, fixes: []string{"Known's"}}
+		svc := NewService(fakePB{}, []Corrector{corrector}, nil, &fakeStore{}, "m", fastPolicy())
+		svc.SetWordAllowlist(fakeWords{"knysna": true})
+		requireStagedSuggestions(t, svc, Request{Text: "This is " + word + " bus."}, want)
+	}
+}
+
+type fakeWords map[string]bool
+
+func (words fakeWords) Contains(word string) bool { return words[strings.ToLower(word)] }

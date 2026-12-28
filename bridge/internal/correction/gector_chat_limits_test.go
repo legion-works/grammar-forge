@@ -40,6 +40,61 @@ func TestGECToREditKind(t *testing.T) {
 	}
 }
 
+func TestGECToREditPart(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		original, replacement, ruleID string
+		want                          GECToREditKind
+	}{
+		{"they", "they are", "GECTOR_APPEND", GECToRBe},
+		{"You", "You are", "GECTOR_APPEND", GECToRBe},
+		{"I", "I am", "GECTOR_APPEND", GECToRBe},
+		{"It", "It is", "GECTOR_APPEND", GECToRBe},
+		{"they", "they is", "GECTOR_APPEND", ""},
+		{"it", "it are", "GECTOR_APPEND", ""},
+		{"There", "There is", "GECTOR_APPEND", ""},
+		{"they", "they were", "GECTOR_APPEND", ""},
+		{"runs", "runs out", "GECTOR_APPEND", ""},
+		{"is", "are", "GECTOR_REPLACE", GECToRAgreement},
+		{"are", "is", "GECTOR_REPLACE", GECToRAgreement},
+		{"A", "An", "GECTOR_REPLACE", GECToRAgreement},
+		{"is", "was", "GECTOR_REPLACE", ""},
+		{"windoow", "window", "GECTOR_REPLACE", GECToRTypo},
+		{"gradne", "garden", "GECTOR_REPLACE", GECToRTypo},
+		{"umbrrelly", "umbrella", "GECTOR_REPLACE", GECToRTypo},
+		{"out", "our", "GECTOR_REPLACE", GECToRTypo},
+		{"on", "in", "GECTOR_REPLACE", ""},
+		{"at", "on", "GECTOR_REPLACE", ""},
+		{"round", "around", "GECTOR_REPLACE", ""},
+		{"towards", "toward", "GECTOR_REPLACE", ""},
+		{"cause", "because", "GECTOR_REPLACE", ""},
+		{"banked", "bank", "GECTOR_REPLACE", ""},
+		{"issue", "question", "GECTOR_REPLACE", ""},
+		{"u", "I", "GECTOR_REPLACE", ""},
+		{"go", "goes", "GECTOR_TRANSFORM_VERB_VB_VBZ", ""},
+	} {
+		t.Run(tc.original+" "+tc.replacement, func(t *testing.T) {
+			t.Parallel()
+			kind := gectorEditKind(tc.original, Suggestion{Replacement: tc.replacement, RuleID: tc.ruleID})
+			require.Equal(t, tc.want, gectorEditPart(kind, tc.original, tc.replacement))
+		})
+	}
+}
+
+func TestGECToRChatLimitOfAPart(t *testing.T) {
+	t.Parallel()
+	typo := Suggestion{Replacement: "window", RuleID: "GECTOR_REPLACE"}
+	word := Suggestion{Replacement: "question", RuleID: "GECTOR_REPLACE"}
+	be := Suggestion{Replacement: "they are", RuleID: "GECTOR_APPEND"}
+	limits := GECToRChatLimits{GECToRReplace: GECToRKindOff, GECToRTypo: .9}
+	require.InDelta(t, .9, limits.minimum("windoow", typo), 0)
+	require.True(t, math.IsInf(limits.minimum("issue", word), 1))
+	require.InDelta(t, .95, GECToRChatLimits{GECToRReplace: .95}.minimum("windoow", typo), 0, "no limit for the part")
+	require.Zero(t, limits.minimum("they", be), "no limit for the kind")
+	// A part can have a lower limit than its kind, also zero.
+	require.Zero(t, GECToRChatLimits{GECToRReplace: .95, GECToRTypo: 0}.minimum("windoow", typo))
+}
+
 func TestGECToRChatMinConfidence(t *testing.T) {
 	t.Parallel()
 	const text = "However he go to london with chese."

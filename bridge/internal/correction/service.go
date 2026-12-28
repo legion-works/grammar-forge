@@ -183,6 +183,7 @@ type Service struct {
 	skipNonProseSpelling   bool
 	skipAfrikaans          bool
 	skipNameSpelling       bool
+	skipDistantSpelling    bool
 	// sf collapses concurrent identical-key correctOnce calls onto ONE
 	// execution (singleflight escalation quick-win). Debounce races (a
 	// client re-sending the same keystroke-triggered check before the first
@@ -691,7 +692,7 @@ func (s *Service) correctOnce(ctx context.Context, req Request, terseChat bool) 
 	if mergeInFinalize || terseChat {
 		raw = fastCandidates.fastPathSuggestionsBySegment[0]
 		if terseChat {
-			raw = filterFastPathTerseChat(req.Text, raw)
+			raw = s.filterFastPathTerseChat(req, raw)
 			fastCandidates.fastPathSuggestionsBySegment[0] = raw
 		}
 		// Keep the candidates for this sentence. The text around the sentence
@@ -1104,7 +1105,7 @@ func (s *Service) finalize(ctx context.Context, req Request, candidates correcti
 	if s.chatFilters {
 		chat = newFastPathChatContext(req.Text)
 	}
-	noise := s.newSpellingNoiseFilter(req.Text)
+	noise := s.newSpellingNoiseFilter(req)
 	for _, segmentSuggestions := range candidates.fastPathSuggestionsBySegment {
 		if chat != nil {
 			segmentSuggestions = chat.filter(segmentSuggestions)
@@ -1500,9 +1501,9 @@ func (s *Service) runFastIncremental(ctx context.Context, req Request, onFast fu
 			candidates = chat.filter(candidates)
 		}
 		if terseChat {
-			candidates = filterFastPathTerseChat(req.Text, candidates)
+			candidates = s.filterFastPathTerseChat(req, candidates)
 		}
-		noise := s.newSpellingNoiseFilter(req.Text)
+		noise := s.newSpellingNoiseFilter(req)
 		preview := mergeSuggestions(noise.dropUnfinishedGECToR(candidates))
 		if s.allowlist != nil && len(preview) > 0 {
 			preview = s.dropAllowlisted(req.Text, preview)

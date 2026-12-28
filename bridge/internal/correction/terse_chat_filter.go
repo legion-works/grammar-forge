@@ -11,7 +11,14 @@ func (s *Service) SetFastPathTerseChatFilter(enabled bool) {
 	s.terseChatFilter = enabled
 }
 
-func filterFastPathTerseChat(text string, suggestions []Suggestion) []Suggestion {
+// A limit for GECToRBe selects these edits for chat messages, thus the filter keeps them.
+func (s *Service) filterFastPathTerseChat(req Request, suggestions []Suggestion) []Suggestion {
+	_, keepsBe := s.gectorChatLimits[GECToRBe]
+	keepsBe = keepsBe && s.usesGECToRChatLimits(req.Source)
+	return filterTerseChat(req.Text, suggestions, keepsBe)
+}
+
+func filterTerseChat(text string, suggestions []Suggestion, keepsBe bool) []Suggestion {
 	return filterSuggestions(suggestions, func(suggestion Suggestion) bool {
 		if suggestion.Model != ModelGECToR || suggestion.Span.ValidateText(text) != nil {
 			return false
@@ -19,6 +26,9 @@ func filterFastPathTerseChat(text string, suggestions []Suggestion) []Suggestion
 		original := text[suggestion.Span.Start:suggestion.Span.End]
 		switch suggestion.RuleID {
 		case "GECTOR_APPEND":
+			if keepsBe && gectorEditPart(GECToRAppend, original, suggestion.Replacement) == GECToRBe {
+				return false
+			}
 			word := strings.ToLower(terseChatInsertedWord(original, suggestion.Replacement))
 			return isTerseChatArticle(word) || isTerseChatFunctionWord(word)
 		case "GECTOR_REPLACE":

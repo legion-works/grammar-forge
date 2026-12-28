@@ -1,6 +1,7 @@
 package correction
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -34,6 +35,12 @@ func (s *Service) SetFastPathSkipNameSpelling(enabled bool) {
 	s.skipNameSpelling = enabled
 }
 
+// SetFastPathChatSkipDistantSpelling hides SpellCheck suggestions in chat messages for a word that is not near
+// a dictionary word. Call this method before the service accepts requests.
+func (s *Service) SetFastPathChatSkipDistantSpelling(enabled bool) {
+	s.skipDistantSpelling = enabled
+}
+
 // spellingNoiseFilter keeps its decisions for one request. A user-dictionary reload can change the
 // dictionary answer during the request, but the score, the stored text, and the stored edits must agree.
 //
@@ -42,17 +49,22 @@ func (s *Service) SetFastPathSkipNameSpelling(enabled bool) {
 type spellingNoiseFilter struct {
 	service          *Service
 	text             string
+	skipDistant      bool
 	hiddenSpelling   map[Span]bool
 	lastWordDecided  bool
 	lastWordIsPrefix bool
 }
 
-func (s *Service) newSpellingNoiseFilter(text string) *spellingNoiseFilter {
-	return &spellingNoiseFilter{service: s, text: text, hiddenSpelling: make(map[Span]bool)}
+func (s *Service) newSpellingNoiseFilter(req Request) *spellingNoiseFilter {
+	return &spellingNoiseFilter{
+		service: s, text: req.Text, hiddenSpelling: make(map[Span]bool),
+		skipDistant: s.skipDistantSpelling && isChatSource(req.Source),
+	}
 }
 
 func (f *spellingNoiseFilter) filter(suggestions []Suggestion) []Suggestion {
-	if f.service.longerWords == nil && !f.service.skipNonProseSpelling && !f.service.skipNameSpelling {
+	if f.service.longerWords == nil && !f.service.skipNonProseSpelling && !f.service.skipNameSpelling && !f.skipDistant &&
+		f.service.allowlist == nil {
 		return suggestions
 	}
 	return filterSuggestions(suggestions, f.hides)
@@ -76,7 +88,7 @@ func (f *spellingNoiseFilter) hides(suggestion Suggestion) bool {
 	}
 	hidden, decided := f.hiddenSpelling[suggestion.Span]
 	if !decided {
-		hidden = f.service.isSpellingNoise(f.text, suggestion)
+		hidden = f.service.isSpellingNoise(f.text, suggestion) || (f.skipDistant && isDistantSpelling(f.text, suggestion))
 		f.hiddenSpelling[suggestion.Span] = hidden
 	}
 	return hidden
@@ -139,6 +151,9 @@ func (s *Service) isSpellingNoise(text string, suggestion Suggestion) bool {
 	if s.skipNonProseSpelling && isNonProseWord(text, span) {
 		return true
 	}
+	if s.allowlist != nil && s.allowlist.Contains(withoutPossessive(text[span.Start:span.End])) {
+		return true
+	}
 	return s.skipNameSpelling && isUnknownName(text[span.Start:span.End], suggestion)
 }
 
@@ -165,6 +180,64 @@ func isUnknownName(word string, suggestion Suggestion) bool {
 		}
 	}
 	return true
+}
+
+// isDistantSpelling finds a word that no small typing error can make from its fixes, such as "sonoff" with the
+// fix "snuff". In a chat message this is usually a name, a command, or a word of a different language.
+func isDistantSpelling(text string, suggestion Suggestion) bool {
+	if suggestion.Span.ValidateText(text) != nil {
+		return false
+	}
+	word := withoutPossessive(text[suggestion.Span.Start:suggestion.Span.End])
+	if !isShortASCIISpellingWord(word) {
+		return false
+	}
+	fixes := suggestion.Replacements
+	if len(fixes) == 0 && !suggestion.NoCandidate {
+		fixes = []string{suggestion.Replacement}
+	}
+	return !slices.ContainsFunc(fixes, func(fix string) bool {
+		fix = withoutPossessive(fix)
+		// The distance calculation reads only ASCII letters. Keep a fix with an accent, such as "café" for "cafe".
+		return IsNearSpelling(word, fix) || !isShortASCIISpellingWord(lettersAndDigits(fix))
+	})
+}
+
+// IsNearSpelling is true if fix can be the word that the user wanted to type. The letter case, spaces, and
+// apostrophes make no difference. For more than three letters, the limit is one edit, or a quarter of the word.
+// In a shorter word, one changed letter usually makes a different word, thus only an exchange of two adjacent letters
+// or, with three letters, a missing letter is near.
+func IsNearSpelling(word, fix string) bool {
+	word, fix = strings.ToLower(lettersAndDigits(word)), strings.ToLower(lettersAndDigits(fix))
+	if word == fix {
+		return true
+	}
+	if !isShortASCIISpellingWord(word) || !isShortASCIISpellingWord(fix) {
+		return false
+	}
+	distance := spellingEditDistance(word, fix)
+	if len(word) > 3 {
+		return distance == 1 || 4*distance <= len(word)
+	}
+	return distance == 1 && (isSpellingSlip(word, fix) && len(fix) == len(word) || len(word) == 3 && len(fix) == 4)
+}
+
+// isSpellingSlip is true if one letter too many, one letter too few, or an exchange of two adjacent letters
+// makes word from fix.
+func isSpellingSlip(word, fix string) bool {
+	if spellingEditDistance(word, fix) != 1 {
+		return false
+	}
+	if len(word) != len(fix) {
+		return true
+	}
+	differences := 0
+	for i := range len(word) {
+		if word[i] != fix[i] {
+			differences++
+		}
+	}
+	return differences == 2
 }
 
 func withoutPossessive(word string) string {

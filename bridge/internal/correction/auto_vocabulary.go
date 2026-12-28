@@ -12,7 +12,8 @@ import (
 type AutoVocabularyRules struct {
 	// MinFlags is the minimum number of recorded edits. 0 turns the rule off.
 	MinFlags int
-	// TypoGuard applies only to the MinFlags rule.
+	// TypoGuard keeps typing errors out of the set. For MinFlags, a word that is near a recorded candidate is a
+	// typing error. For MinIgnored, only a letter too many, a letter too few, or an exchange of two letters is one.
 	TypoGuard bool
 	// MinIgnored is the minimum number of corrections with an ignored edit. 0 turns the rule off.
 	MinIgnored int

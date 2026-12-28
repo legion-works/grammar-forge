@@ -114,10 +114,10 @@ func TestAutoVocabularyWordsByIgnoredCorrections(t *testing.T) {
 		{"one message", correction.AutoVocabularyRules{MinIgnored: 1}, []string{"ct", "once", "other", "repeat", "éclat", "évor"}, 6},
 		{"two messages", correction.AutoVocabularyRules{MinIgnored: 2}, []string{"ct", "éclat", "évor"}, 3},
 		{"three messages", correction.AutoVocabularyRules{MinIgnored: 3}, nil, 0},
-		{"guard does not apply", correction.AutoVocabularyRules{MinIgnored: 2, TypoGuard: true}, []string{"ct", "éclat", "évor"}, 3},
+		{"guard keeps a typo", correction.AutoVocabularyRules{MinIgnored: 2, TypoGuard: true}, []string{"éclat", "évor"}, 2},
 		{"flags only", correction.AutoVocabularyRules{MinFlags: 3, TypoGuard: true}, []string{"flagged", "once", "éclat"}, 0},
 		{"flags keep a typo", correction.AutoVocabularyRules{MinFlags: 2, TypoGuard: true}, []string{"flagged", "once", "rejected", "repeat", "éclat", "évor"}, 0},
-		{"two rules", correction.AutoVocabularyRules{MinFlags: 3, TypoGuard: true, MinIgnored: 2}, []string{"ct", "flagged", "once", "éclat", "évor"}, 3},
+		{"two rules", correction.AutoVocabularyRules{MinFlags: 3, TypoGuard: true, MinIgnored: 2}, []string{"flagged", "once", "éclat", "évor"}, 2},
 		{"off", correction.AutoVocabularyRules{}, nil, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -127,6 +127,58 @@ func TestAutoVocabularyWordsByIgnoredCorrections(t *testing.T) {
 			require.Equal(t, test.ignored, ignored)
 		})
 	}
+}
+
+func TestAutoVocabularyTypoGuardForIgnoredWords(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		word, candidate string
+		learned         bool
+	}{
+		{"windoow", "window", false},
+		{"gadren", "garden", false},
+		{"gadden", "garden", true},
+		{"Cta", "cat", false},
+		{"garen", "garden", false},
+		{"cafée", "café", false},
+		// A different letter makes a different word.
+		{"wifi", "wife", true},
+		{"gitea", "gites", true},
+		{"sonoff", "snuff", true},
+		{"aircons", "aircon's", true},
+	} {
+		t.Run(test.word, func(t *testing.T) {
+			t.Parallel()
+			st := newTestStore(t)
+			for range 2 {
+				_, ids, err := st.LogCorrection(t.Context(), correction.Event{Edits: []correction.EditRecord{
+					{Original: test.word, Replacement: test.candidate, RuleID: "SpellCheck", Model: correction.ModelHarper},
+				}})
+				require.NoError(t, err)
+				require.NoError(t, st.LogSignal(t.Context(), ids[0], correction.SignalIgnored, nil))
+			}
+			words, _, err := st.AutoVocabularyWords(t.Context(), correction.AutoVocabularyRules{MinIgnored: 2, TypoGuard: true})
+			require.NoError(t, err)
+			require.Equal(t, test.learned, len(words) == 1)
+			words, _, err = st.AutoVocabularyWords(t.Context(), correction.AutoVocabularyRules{MinIgnored: 2})
+			require.NoError(t, err)
+			require.Len(t, words, 1, "guard off")
+		})
+	}
+}
+
+func TestAutoVocabularyTypoGuardForFlagsUsesTheLengthOfTheWord(t *testing.T) {
+	t.Parallel()
+	st := newTestStore(t)
+	for _, record := range [][2]string{{"colission", "collision"}, {"traefik", "traffic"}} {
+		_, _, err := st.LogCorrection(t.Context(), correction.Event{Edits: []correction.EditRecord{
+			{Original: record[0], Replacement: record[1], RuleID: "SpellCheck", Model: correction.ModelHarper},
+		}})
+		require.NoError(t, err)
+	}
+	words, _, err := st.AutoVocabularyWords(t.Context(), correction.AutoVocabularyRules{MinFlags: 1, TypoGuard: true})
+	require.NoError(t, err)
+	require.Equal(t, []string{"traefik"}, slices.Sorted(maps.Keys(words)))
 }
 
 type spellingCorrector struct{}

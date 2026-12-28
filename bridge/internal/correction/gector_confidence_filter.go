@@ -10,7 +10,8 @@ import (
 // GECToREditKind is a group of GECToR edits with one confidence limit.
 type GECToREditKind string
 
-// The kinds of GECToR edits, in the order in which gectorEditKind tests them.
+// The kinds of GECToR edits, in the order in which gectorEditKind tests them. The last three
+// are parts of append and replace. Without a limit of its own, a part has the limit of its kind.
 const (
 	GECToRPunctuation GECToREditKind = "punctuation"
 	GECToRCase        GECToREditKind = "case"
@@ -18,11 +19,15 @@ const (
 	GECToRDelete      GECToREditKind = "delete"
 	GECToRForm        GECToREditKind = "form"
 	GECToRReplace     GECToREditKind = "replace"
+	GECToRBe          GECToREditKind = "be"
+	GECToRAgreement   GECToREditKind = "agreement"
+	GECToRTypo        GECToREditKind = "typo"
 )
 
 // GECToREditKinds are the names that a setting can use.
 var GECToREditKinds = []GECToREditKind{
 	GECToRPunctuation, GECToRCase, GECToRAppend, GECToRDelete, GECToRForm, GECToRReplace,
+	GECToRBe, GECToRAgreement, GECToRTypo,
 }
 
 // GECToRChatLimits gives the minimum confidence for each kind. A kind that is
@@ -51,7 +56,11 @@ func (s *Service) SetGECToRChatMinConfidence(limits GECToRChatLimits) {
 // usesGECToRChatLimits also selects the cache key, because these limits make the
 // answer for a sentence different between the clients.
 func (s *Service) usesGECToRChatLimits(source Source) bool {
-	return len(s.gectorChatLimits) > 0 && (source == SourceOpenCode || source == SourceVencord)
+	return len(s.gectorChatLimits) > 0 && isChatSource(source)
+}
+
+func isChatSource(source Source) bool {
+	return source == SourceOpenCode || source == SourceVencord
 }
 
 // dropLowConfidenceGECToR must run before the merge. After the merge, a hidden
@@ -64,7 +73,7 @@ func (s *Service) dropLowConfidenceGECToR(req Request, suggestions []Suggestion)
 		}
 		minimum := s.gectorMinConfidence
 		if span := suggestion.Span; chat && span.ValidateText(req.Text) == nil {
-			minimum = max(minimum, s.gectorChatLimits[gectorEditKind(req.Text[span.Start:span.End], suggestion)])
+			minimum = max(minimum, s.gectorChatLimits.minimum(req.Text[span.Start:span.End], suggestion))
 		}
 		return suggestion.Confidence < minimum
 	}
@@ -102,6 +111,72 @@ func gectorEditKind(original string, suggestion Suggestion) GECToREditKind {
 		return GECToRForm
 	default:
 		return GECToRReplace
+	}
+}
+
+func (limits GECToRChatLimits) minimum(original string, suggestion Suggestion) float64 {
+	kind := gectorEditKind(original, suggestion)
+	if minimum, ok := limits[gectorEditPart(kind, original, suggestion.Replacement)]; ok {
+		return minimum
+	}
+	return limits[kind]
+}
+
+// gectorEditPart finds the edits that are usually correct in a kind that is usually incorrect in chat messages.
+// It gives an empty result for the other edits.
+func gectorEditPart(kind GECToREditKind, original, replacement string) GECToREditKind {
+	before, after := strings.ToLower(strings.TrimSpace(original)), strings.ToLower(strings.TrimSpace(replacement))
+	switch {
+	case kind == GECToRAppend && addsBeAfterPronoun(before, after):
+		return GECToRBe
+	case kind == GECToRReplace && slices.Contains(agreementPairs, [2]string{min(before, after), max(before, after)}):
+		return GECToRAgreement
+	case kind == GECToRReplace && isTypoRepair(before, after):
+		return GECToRTypo
+	default:
+		return ""
+	}
+}
+
+// Each pair is in alphabetical order.
+var agreementPairs = [][2]string{
+	{"a", "an"}, {"are", "is"}, {"do", "does"}, {"has", "have"}, {"that", "those"}, {"these", "this"}, {"was", "were"},
+}
+
+func addsBeAfterPronoun(before, after string) bool {
+	switch before {
+	case "i":
+		return after == "i am"
+	case "he", "she", "it":
+		return after == before+" is"
+	case "you", "we", "they":
+		return after == before+" are"
+	default:
+		return false
+	}
+}
+
+// isTypoRepair is false for two prepositions, because "on" and "in" are one letter apart and both are words.
+// It is false for a word that contains the other one: "cause" and "because" are two words, not a typing error.
+func isTypoRepair(before, after string) bool {
+	if !isShortASCIISpellingWord(before) || !isShortASCIISpellingWord(after) || (isPreposition(before) && isPreposition(after)) {
+		return false
+	}
+	distance := spellingEditDistance(before, after)
+	return len(before) >= 2 && distance == 1 ||
+		len(before) >= 5 && distance == 2 && !strings.Contains(before, after) && !strings.Contains(after, before)
+}
+
+func isPreposition(word string) bool {
+	switch word {
+	case "about", "above", "across", "after", "against", "along", "among", "around", "as", "at", "before", "behind",
+		"below", "beside", "besides", "between", "beyond", "by", "despite", "down", "during", "except", "for", "from",
+		"in", "inside", "into", "like", "near", "of", "off", "on", "onto", "outside", "over", "past", "per",
+		"regarding", "round", "since", "than", "through", "throughout", "till", "to", "toward", "towards", "under",
+		"until", "up", "upon", "via", "with", "within", "without":
+		return true
+	default:
+		return false
 	}
 }
 
