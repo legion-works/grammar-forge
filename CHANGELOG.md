@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.21.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.20.1...grammar-forge-v0.21.0) (2026-12-28)
+
+
+### Features
+
+* **bridge:** mark more typing errors and fewer names in chat messages ([9f9935f](https://github.com/legion-works/grammar-forge/commit/9f9935fa7ddd5c77a97abe91e5fa474649b73d44))
+
 ## [0.20.1](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.20.0...grammar-forge-v0.20.1) (2026-12-27)
 
 
