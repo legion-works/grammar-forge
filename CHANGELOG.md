@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.23.1](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.23.0...grammar-forge-v0.23.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **bridge:** hide the spelling edit of a name whose capital letters are hidden ([ffbfab1](https://github.com/legion-works/grammar-forge/commit/ffbfab11bf88f43846bb4c7cb94ea5622364db91))
+* **bridge:** keep the spelling edit of a name if one adjacent key is wrong ([27f0dc5](https://github.com/legion-works/grammar-forge/commit/27f0dc554d5ee91e6354c1ac7a18f26eab96b237))
+
 ## [0.23.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.22.0...grammar-forge-v0.23.0) (2026-12-29)
 
 
