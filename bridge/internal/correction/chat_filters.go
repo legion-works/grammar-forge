@@ -53,18 +53,47 @@ func (s *Service) newFastPathChatContext(req Request) *fastPathChatContext {
 func (c *fastPathChatContext) filter(suggestions []Suggestion) []Suggestion {
 	for _, suggestion := range suggestions {
 		if c.isDisabledRule(suggestion) {
-			c.hiddenCapitals = append(c.hiddenCapitals, c.capitalChanges(suggestion)...)
+			places := c.capitalChanges(suggestion)
+			c.hiddenCapitals = append(c.hiddenCapitals, places...)
+			if len(places) > 0 && suggestion.RuleID != "SentenceCapitalization" {
+				c.knownNames = append(c.knownNames, suggestion.Span)
+			}
 		}
 	}
 	return filterSuggestions(suggestions, func(suggestion Suggestion) bool {
-		return c.isDisabledRule(suggestion) || c.repeatsHiddenCapitals(suggestion) || c.suppress(suggestion)
+		return c.isDisabledRule(suggestion) || c.repeatsHiddenCapitals(suggestion) || c.isKnownName(suggestion) || c.suppress(suggestion)
 	})
 }
 
 func (c *fastPathChatContext) isDisabledRule(suggestion Suggestion) bool {
-	return suggestion.Model == ModelHarper && slices.Contains(c.disabledRules, suggestion.RuleID) &&
-		suggestion.Span.ValidateText(c.text) == nil &&
-		!repairsDoubleCapital(c.text[suggestion.Span.Start:suggestion.Span.End], suggestion.Replacement)
+	if suggestion.Model != ModelHarper || len(c.disabledRules) == 0 || suggestion.Span.ValidateText(c.text) != nil {
+		return false
+	}
+	original := c.text[suggestion.Span.Start:suggestion.Span.End]
+	// For some names, Harper gives the correct capital letters as a spelling edit, such as "zigbee" to "Zigbee".
+	return (slices.Contains(c.disabledRules, suggestion.RuleID) ||
+		(suggestion.RuleID == "SpellCheck" && slices.Contains(c.disabledRules, "OrthographicConsistency") &&
+			strings.EqualFold(original, suggestion.Replacement))) &&
+		!repairsDoubleCapital(original, suggestion.Replacement)
+}
+
+// isKnownName finds a spelling edit on a name that only has different capital letters. Harper gives two edits for
+// "york": "York" and "you". Without the first one, the user would see the second one. An edit for a typing slip stays,
+// because many short typing errors are also names: "aws" for "was", "rom" for "from".
+func (c *fastPathChatContext) isKnownName(suggestion Suggestion) bool {
+	if suggestion.Model != ModelHarper || suggestion.RuleID != "SpellCheck" ||
+		!slices.ContainsFunc(c.knownNames, func(span Span) bool {
+			return span.Start <= suggestion.Span.Start && suggestion.Span.End <= span.End
+		}) {
+		return false
+	}
+	original := c.text[suggestion.Span.Start:suggestion.Span.End]
+	return !repairsDoubleCapital(original, suggestion.Replacement) && !repairsSpellingSlip(original, suggestion.Replacement)
+}
+
+func repairsSpellingSlip(original, replacement string) bool {
+	word, fix := strings.ToLower(original), strings.ToLower(replacement)
+	return isShortASCIISpellingWord(word) && isShortASCIISpellingWord(fix) && isSpellingSlip(word, fix)
 }
 
 // repairsDoubleCapital finds a typing error such as "THis" for "This" or "this". It is not a style.
@@ -129,7 +158,8 @@ func (s *Service) SetFastPathChatFilters(enabled bool) {
 
 type fastPathChatContext struct {
 	disabledRules    []string
-	hiddenCapitals   []int // places where a hidden suggestion changes the letter case
+	hiddenCapitals   []int  // places where a hidden suggestion changes the letter case
+	knownNames       []Span // words that a hidden suggestion only gives other capital letters
 	text             string
 	lowercaseChat    bool
 	lowercaseStart   bool

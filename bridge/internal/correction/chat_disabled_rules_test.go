@@ -70,6 +70,125 @@ func TestHarperChatDisabledRulesAlsoHideTheSameGECToREdit(t *testing.T) {
 	}
 }
 
+// Harper gives two edits for "york": "York" and "you". Without the first one, the second one must not appear.
+func TestHarperChatDisabledRulesHideTheSpellingEditOfAName(t *testing.T) {
+	t.Parallel()
+	edit := func(text, word, rule, fix string) Suggestion {
+		start := strings.Index(text, word)
+		require.GreaterOrEqual(t, start, 0)
+		return Suggestion{
+			Span: Span{Start: start, End: start + len(word)}, Replacement: fix, Replacements: []string{fix},
+			Model: ModelHarper, RuleID: rule, Category: CategorySpelling, Confidence: .95,
+		}
+	}
+	for _, tc := range []struct {
+		name, text string
+		rules      []string
+		edits      [][3]string // word, rule, fix
+		want       []string    // fixes that stay
+	}{
+		{
+			"name with a different word", "We moved to york.",
+			[]string{"OrthographicConsistency"},
+			[][3]string{{"york", "OrthographicConsistency", "York"}, {"york", "SpellCheck", "you"}},
+			nil,
+		},
+		{
+			"typing slip that is also a name", "It aws good.",
+			[]string{"OrthographicConsistency"},
+			[][3]string{{"aws", "OrthographicConsistency", "AWS"}, {"aws", "SpellCheck", "was"}},
+			[]string{"was"},
+		},
+		{
+			"missing letter that is also a name", "It came rom him.",
+			[]string{"OrthographicConsistency"},
+			[][3]string{{"rom", "OrthographicConsistency", "ROM"}, {"rom", "SpellCheck", "from"}},
+			[]string{"from"},
+		},
+		{
+			"typing slip with a capital letter", "Btu not now.",
+			[]string{"OrthographicConsistency"},
+			[][3]string{{"Btu", "OrthographicConsistency", "BTU"}, {"Btu", "SpellCheck", "But"}},
+			[]string{"But"},
+		},
+		{
+			"name too long for the distance", "Ask " + strings.Repeat("york", 9) + " now.",
+			[]string{"OrthographicConsistency"},
+			[][3]string{{strings.Repeat("york", 9), "OrthographicConsistency", strings.Repeat("York", 9)}, {strings.Repeat("york", 9), "SpellCheck", strings.Repeat("york", 9) + "s"}},
+			nil,
+		},
+		{
+			"different letter in a name", "Ask claude now.",
+			[]string{"OrthographicConsistency"},
+			[][3]string{{"claude", "OrthographicConsistency", "Claude"}, {"claude", "SpellCheck", "clause"}},
+			nil,
+		},
+		{
+			"part of a name", "Look at google maps.",
+			[]string{"GoogleNames"},
+			[][3]string{{"google maps", "GoogleNames", "Google Maps"}, {"google", "SpellCheck", "goggle"}},
+			nil,
+		},
+		{
+			"name in a spelling edit", "It is a zigbee lamp.",
+			[]string{"OrthographicConsistency"},
+			[][3]string{{"zigbee", "SpellCheck", "Zigbee"}},
+			nil,
+		},
+		{
+			"name in a spelling edit, rule is on", "It is a zigbee lamp.",
+			[]string{"SentenceCapitalization"},
+			[][3]string{{"zigbee", "SpellCheck", "Zigbee"}},
+			[]string{"Zigbee"},
+		},
+		{
+			"typing error at the start of a sentence", "It is good. exomplo two is not.",
+			[]string{"SentenceCapitalization", "OrthographicConsistency"},
+			[][3]string{{"exomplo", "SentenceCapitalization", "Exomplo"}, {"exomplo", "SpellCheck", "example"}},
+			[]string{"example"},
+		},
+		{
+			"two capital letters in a longer hidden edit", "THis works.",
+			[]string{"OrthographicConsistency"},
+			[][3]string{{"THis works", "OrthographicConsistency", "this works"}, {"THis", "SpellCheck", "This"}},
+			[]string{"This"},
+		},
+		{
+			"typing error at a different place", "We moved to york, it is exomplo two.",
+			[]string{"OrthographicConsistency"},
+			[][3]string{{"york", "OrthographicConsistency", "York"}, {"exomplo", "SpellCheck", "example"}},
+			[]string{"example"},
+		},
+		{
+			"two capital letters in a spelling edit", "THis is good.",
+			[]string{"OrthographicConsistency"},
+			[][3]string{{"THis", "SpellCheck", "This"}},
+			[]string{"This"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var edits []Suggestion
+			for _, e := range tc.edits {
+				edits = append(edits, edit(tc.text, e[0], e[1], e[2]))
+			}
+			svc := newChatDisabledRulesService(fakeCorrector{name: string(ModelHarper), sugs: edits})
+			svc.SetHarperChatDisabledRules(tc.rules)
+			var previews []Correction
+			final, err := svc.CorrectStaged(t.Context(), Request{Text: tc.text, Source: SourceOpenCode}, func(c Correction) { previews = append(previews, c) })
+			require.NoError(t, err)
+			require.NotEmpty(t, previews)
+			for name, correction := range map[string]Correction{"preview": previews[len(previews)-1], "final response": final} {
+				var fixes []string
+				for _, suggestion := range correction.Suggestions {
+					fixes = append(fixes, suggestion.Replacement)
+				}
+				require.Equal(t, tc.want, fixes, name)
+			}
+		})
+	}
+}
+
 func TestHarperChatDisabledRulesKeepGECToREdits(t *testing.T) {
 	t.Parallel()
 	svc := newChatDisabledRulesService(spellingNoiseCorrector{word: "helo", rule: "Spaces", model: ModelGECToR, fixes: []string{"hello"}})
