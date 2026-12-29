@@ -16,6 +16,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.23.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.22.0...grammar-forge-v0.23.0) (2026-12-29)
+
+
+### Features
+
+* **bridge:** hide selected Harper rules in chat messages only ([3103d6d](https://github.com/legion-works/grammar-forge/commit/3103d6dc9ed906e8f083723bbaa1da44ddcf7665))
+
+
+### Bug Fixes
+
+* **bridge:** put a word of the user dictionary first if it is in the list ([c430280](https://github.com/legion-works/grammar-forge/commit/c430280b92d94ebd795638298873a09637c43e59))
+
 ## [0.22.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.21.0...grammar-forge-v0.22.0) (2026-12-29)
 
 
