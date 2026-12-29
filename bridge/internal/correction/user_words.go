@@ -70,7 +70,9 @@ func (f *spellingNoiseFilter) nearestUserWord(word string, fixes []string) strin
 	if f.userWords == nil {
 		f.userWords = append([]string{}, lister.Words()...)
 	}
+	promotable := func(userWord string) bool { return len(userWord) >= 5 && isShortASCIISpellingWord(userWord) }
 	nearest := len(base)
+	var listed []string
 	for _, fix := range fixes {
 		letters := lettersAndDigits(withoutPossessive(fix))
 		if !isShortASCIISpellingWord(letters) {
@@ -78,13 +80,19 @@ func (f *spellingNoiseFilter) nearestUserWord(word string, fixes []string) strin
 			return ""
 		}
 		// A user word in the list must not compete with itself, or it stays behind a farther word.
-		if !f.service.allowlist.Contains(withoutPossessive(fix)) {
-			nearest = min(nearest, spellingEditDistance(base, letters))
+		i := slices.IndexFunc(f.userWords, func(userWord string) bool {
+			return promotable(userWord) && strings.EqualFold(userWord, withoutPossessive(fix))
+		})
+		if i >= 0 {
+			listed = append(listed, f.userWords[i])
+			continue
 		}
+		nearest = min(nearest, spellingEditDistance(base, letters))
 	}
 	found := ""
-	for _, userWord := range f.userWords {
-		if len(userWord) < 5 || !isShortASCIISpellingWord(userWord) {
+	// If two user words have the same distance, the order of the fixes stays.
+	for _, userWord := range slices.Concat(listed, f.userWords) {
+		if !promotable(userWord) {
 			continue
 		}
 		if base == word && strings.EqualFold(base, userWord+"s") {

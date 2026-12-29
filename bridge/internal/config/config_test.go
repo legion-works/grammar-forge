@@ -323,15 +323,17 @@ func TestLoad_HarperRuleConfigDefaults(t *testing.T) {
 
 func TestLoad_HarperRuleConfigOverrides(t *testing.T) {
 	env := map[string]string{
-		"GF_HARPER_DIALECT":        "british",
-		"GF_HARPER_DISABLED_RULES": "A, B ,,C",
-		"GF_HARPER_ENABLED_RULES":  " SpellCheck ",
-		"GF_HARPER_MAX_INPUT_LEN":  "2048",
+		"GF_HARPER_DIALECT":             "british",
+		"GF_HARPER_DISABLED_RULES":      "A, B ,,C",
+		"GF_HARPER_CHAT_DISABLED_RULES": "D, E",
+		"GF_HARPER_ENABLED_RULES":       " SpellCheck ",
+		"GF_HARPER_MAX_INPUT_LEN":       "2048",
 	}
 	cfg := Load(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
 	require.Equal(t, "british", cfg.HarperDialect)
 	require.Equal(t, []string{"A", "B", "C"}, cfg.HarperDisabledRules,
 		"getCSV must split on comma, trim, and drop empties")
+	require.Equal(t, []string{"D", "E"}, cfg.HarperChatDisabledRules)
 	require.Equal(t, []string{"SpellCheck"}, cfg.HarperEnabledRules)
 	require.Equal(t, 2048, cfg.HarperMaxInputLen)
 }

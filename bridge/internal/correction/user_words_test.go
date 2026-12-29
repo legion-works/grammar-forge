@@ -36,7 +36,7 @@ func requireStagedFixes(t *testing.T, svc *Service, request Request, want []stri
 
 func TestUserDictionaryWordIsTheFirstFix(t *testing.T) {
 	t.Parallel()
-	dictionary := userDictionary{"unifi", "traefik", "Knysna", "gitea", "cudy", "unraid", "websearch", "café"}
+	dictionary := userDictionary{"unifi", "traefik", "Knysna", "gitea", "cudy", "unraid", "websearch", "café", "apple", "apply"}
 	for _, tc := range []struct {
 		name, word string
 		fixes      []string
@@ -56,6 +56,7 @@ func TestUserDictionaryWordIsTheFirstFix(t *testing.T) {
 		{"already in the fixes", "uinifi", []string{"unify", "unifi"}, []string{"unifi", "unify"}},
 		{"already in the fixes, other capital letters", "uinifi", []string{"unify", "Unifi"}, []string{"unifi", "unify"}},
 		{"already in the fixes, same distance", "unifu", []string{"unify", "unifi"}, []string{"unify", "unifi"}},
+		{"two user words in the fixes, same distance", "applx", []string{"apply", "apple"}, []string{"apply", "apple"}},
 		{"maximum of five", "uinifi", []string{"unify", "a", "b", "c", "d"}, []string{"unifi", "unify", "a", "b", "c"}},
 
 		{"fix with the same distance", "unifu", []string{"unify"}, []string{"unify"}},

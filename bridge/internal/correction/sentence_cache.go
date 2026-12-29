@@ -67,8 +67,8 @@ func sentenceCacheKey(baseModel, system, sentence, context string, picky, adviso
 
 func (s *Service) sentenceRequestKey(req Request) string {
 	key := sentenceCacheKey(s.baseModel, s.pb.Build(req).System, req.Text, req.Context, req.Picky, req.Advisory)
-	if s.usesGECToRChatLimits(req.Source) {
-		key += ":chat-limits"
+	if s.usesGECToRChatLimits(req.Source) || (len(s.chatDisabledRules) > 0 && isChatSource(req.Source)) {
+		key += ":chat"
 	}
 	return key
 }

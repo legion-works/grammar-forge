@@ -129,6 +129,8 @@ type Config struct {
 	// The bridge applies Enabled last.
 	HarperDisabledRules []string
 	HarperEnabledRules  []string
+	// HarperChatDisabledRules hides Harper rules only in requests from chat clients.
+	HarperChatDisabledRules []string
 	// HarperMaxInputLen skips Harper entirely for inputs longer than this many
 	// bytes (0 = no limit) to bound worst-case latency on pathological input.
 	HarperMaxInputLen int
@@ -522,6 +524,7 @@ func Load(getenv Getenv) Config {
 		HarperIgnoreLinkTitle:                     getBool("GF_HARPER_IGNORE_LINK_TITLE", false),
 		HarperDialect:                             get("GF_HARPER_DIALECT", "american"),
 		HarperDisabledRules:                       getCSV(EnvHarperDisabledRules),
+		HarperChatDisabledRules:                   getCSV("GF_HARPER_CHAT_DISABLED_RULES"),
 		HarperEnabledRules:                        getCSV(EnvHarperEnabledRules),
 		HarperMaxInputLen:                         getInt("GF_HARPER_MAX_INPUT_LEN", 0),
 		HarperUserDictPath:                        get("GF_HARPER_USER_DICT", "/data/user-dict.txt"),

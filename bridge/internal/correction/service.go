@@ -184,6 +184,7 @@ type Service struct {
 	skipAfrikaans          bool
 	skipNameSpelling       bool
 	skipDistantSpelling    bool
+	chatDisabledRules      []string
 	// sf collapses concurrent identical-key correctOnce calls onto ONE
 	// execution (singleflight escalation quick-win). Debounce races (a
 	// client re-sending the same keystroke-triggered check before the first
@@ -702,7 +703,7 @@ func (s *Service) correctOnce(ctx context.Context, req Request, terseChat bool) 
 			return fastCandidates, nil
 		}
 		if s.chatFilters {
-			raw = newFastPathChatContext(req.Text).filter(raw)
+			raw = s.newFastPathChatContext(req).filter(raw)
 		}
 		fast = mergeSuggestions(raw)
 		all = fast
@@ -1103,7 +1104,7 @@ func (s *Service) finalize(ctx context.Context, req Request, candidates correcti
 	all := candidates.suggestions
 	var chat *fastPathChatContext
 	if s.chatFilters {
-		chat = newFastPathChatContext(req.Text)
+		chat = s.newFastPathChatContext(req)
 	}
 	noise := s.newSpellingNoiseFilter(req)
 	for _, segmentSuggestions := range candidates.fastPathSuggestionsBySegment {
@@ -1475,7 +1476,7 @@ func (s *Service) runFastIncremental(ctx context.Context, req Request, onFast fu
 	terseChat := s.terseChatFilter && !chatHasTerminalPunctuation(req.Text)
 	var chat *fastPathChatContext
 	if s.chatFilters {
-		chat = newFastPathChatContext(req.Text)
+		chat = s.newFastPathChatContext(req)
 	}
 	for i := range results {
 		<-done[i]

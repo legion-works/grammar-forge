@@ -22,7 +22,7 @@ Auto vocabulary is off by default. When it is on, the bridge reads the spelling 
 
 Four more settings hide suggestions at the same point. They do not change other Harper rules. Only `GF_FASTPATH_SKIP_NAME_SPELLING` is on by default. The bridge also hides a `SpellCheck` suggestion if the word without `'s` is in the user dictionary.
 
-Before these filters, the bridge repairs the suggested words. If a word of the user dictionary is nearer to the text than each other suggested word, it becomes the first one. For example, `uinifi` gives `unifi` and not `unify`. The bridge compares only words with a maximum of 32 ASCII letters. The word in the dictionary must have five or more letters. Its distance is one edit, or a maximum of a quarter of the word.
+Before these filters, the bridge repairs the suggested words. The nearest word of the user dictionary becomes the first one if it is nearer than the other suggested words. For example, `uinifi` gives `unifi` and not `unify`. The bridge compares only words with a maximum of 32 ASCII letters. The word in the dictionary must have five or more letters. Its distance is one edit, or a maximum of a quarter of the word.
 
 If only an added `s` is different, the first suggested word is the possessive. For example, `traefiks` gives `traefik's`. The auto vocabulary does not hide the suggestions with a word of the user dictionary. For a word in capital letters, the suggested words also have capital letters.
 
@@ -292,6 +292,7 @@ In a test with 1,700 texts in Afrikaans, the two steps found 1,678. The first st
 - It drops edits in backtick code and on command flags such as `--flags`. It drops all GECToR edits that include a backtick. It also drops edits that change Discord markup markers or change only Unicode format characters. It drops edits on lines that start like code and have three or more code markers. It also drops Harper spelling edits on code identifiers. Examples include `snake_case`, `UPPER_SNAKE`, `camelCase`, `obj.field`, `UTF`, and `UTF-16`.
 - It drops capitalization-only edits from the two engines if the message has no uppercase letters and does not end with a sentence terminator. This includes edits to `i` and proper nouns.
 - It also drops the edit at the start of a sentence if no sentence in the message starts with a capital letter. An example is `is the API up?`. If the message ends with a full stop or an exclamation mark, the edit stays.
+- It drops the edits of the Harper rules in `GF_HARPER_CHAT_DISABLED_RULES` if the source is `opencode` or `vencord`. These rules are usually about style, such as names in lowercase letters. It also drops a GECToR edit that makes the same change of letter case. An edit such as `THis` to `This` stays, because two capital letters at the start are a typing error.
 - It drops a GECToR suggestion to add a comma after an initial `nah`, `yeah`, `yep`, or `nope` only if all these conditions apply:
   - The message does not end with a sentence terminator.
   - The first word after the opener does not end with a comma.

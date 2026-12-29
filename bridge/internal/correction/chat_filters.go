@@ -14,6 +14,7 @@ var (
 	chatIdentifierPattern    = regexp.MustCompile(`^[a-z][a-z0-9]*(?:[_.][a-z][a-z0-9]*)+$|^[A-Z][A-Z0-9]*(?:_[A-Z][A-Z0-9]*)+$|^[a-z][a-z0-9]*(?:[A-Z][a-z0-9]+)+$|^[A-Z]{2,}(?:-[0-9]+)?$`)
 	chatLongFlagPattern      = regexp.MustCompile(`^--[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*$`)
 	chatCodeStatementPattern = regexp.MustCompile(`^[\t ]*(?:[A-Za-z_]\w*[\t ]*(?:\+\+|--)[\t ]*;|(?:const|let|var|return)[\t ]+)`)
+	chatDoubleCapitalPattern = regexp.MustCompile(`^\p{Lu}{2}\p{Ll}+$`)
 	chatFirstPersonPattern   = regexp.MustCompile(`\bI\b`)
 	chatEmphasisWordPattern  = regexp.MustCompile(`^_{1,2}[\pL][\pL\pM]*_{1,2}$`)
 	chatMarkupRunPattern     = regexp.MustCompile(`\*+|_+|~+|\|+`)
@@ -38,8 +39,68 @@ func chatHasTerminalPunctuation(text string) bool {
 
 func chatUppercase(r rune) bool { return unicode.IsUpper(r) || unicode.IsTitle(r) }
 
+// SetHarperChatDisabledRules hides the suggestions of these Harper rules in chat messages. The chat filters must be on.
+func (s *Service) SetHarperChatDisabledRules(rules []string) { s.chatDisabledRules = rules }
+
+func (s *Service) newFastPathChatContext(req Request) *fastPathChatContext {
+	c := newFastPathChatContext(req.Text)
+	if isChatSource(req.Source) {
+		c.disabledRules = s.chatDisabledRules
+	}
+	return c
+}
+
 func (c *fastPathChatContext) filter(suggestions []Suggestion) []Suggestion {
-	return filterSuggestions(suggestions, c.suppress)
+	for _, suggestion := range suggestions {
+		if c.isDisabledRule(suggestion) {
+			c.hiddenCapitals = append(c.hiddenCapitals, c.capitalChanges(suggestion)...)
+		}
+	}
+	return filterSuggestions(suggestions, func(suggestion Suggestion) bool {
+		return c.isDisabledRule(suggestion) || c.repeatsHiddenCapitals(suggestion) || c.suppress(suggestion)
+	})
+}
+
+func (c *fastPathChatContext) isDisabledRule(suggestion Suggestion) bool {
+	return suggestion.Model == ModelHarper && slices.Contains(c.disabledRules, suggestion.RuleID) &&
+		suggestion.Span.ValidateText(c.text) == nil &&
+		!repairsDoubleCapital(c.text[suggestion.Span.Start:suggestion.Span.End], suggestion.Replacement)
+}
+
+// repairsDoubleCapital finds a typing error such as "THis" for "This" or "this". It is not a style.
+func repairsDoubleCapital(original, replacement string) bool {
+	_, size := utf8.DecodeRuneInString(original)
+	return chatDoubleCapitalPattern.MatchString(original) &&
+		(replacement == original[:size]+strings.ToLower(original[size:]) || replacement == strings.ToLower(original))
+}
+
+// repeatsHiddenCapitals finds a GECToR edit that replaces a hidden Harper edit with the same change of letter case.
+// The preview filters the two engines one after the other, thus the places stay in the context.
+func (c *fastPathChatContext) repeatsHiddenCapitals(suggestion Suggestion) bool {
+	if suggestion.Model != ModelGECToR || len(c.hiddenCapitals) == 0 || suggestion.Span.ValidateText(c.text) != nil ||
+		repairsDoubleCapital(c.text[suggestion.Span.Start:suggestion.Span.End], suggestion.Replacement) {
+		return false
+	}
+	places := c.capitalChanges(suggestion)
+	return len(places) > 0 && !slices.ContainsFunc(places, func(place int) bool { return !slices.Contains(c.hiddenCapitals, place) })
+}
+
+// capitalChanges gives the places in the text where an edit changes the letter case. It gives no places if the edit
+// also changes the letters.
+func (c *fastPathChatContext) capitalChanges(suggestion Suggestion) []int {
+	original := c.text[suggestion.Span.Start:suggestion.Span.End]
+	if !strings.EqualFold(original, suggestion.Replacement) {
+		return nil
+	}
+	var places []int
+	letters, i := []rune(suggestion.Replacement), 0
+	for offset, letter := range original {
+		if letters[i] != letter {
+			places = append(places, suggestion.Span.Start+offset)
+		}
+		i++
+	}
+	return places
 }
 
 func filterSuggestions(suggestions []Suggestion, drop func(Suggestion) bool) []Suggestion {
@@ -67,6 +128,8 @@ func (s *Service) SetFastPathChatFilters(enabled bool) {
 }
 
 type fastPathChatContext struct {
+	disabledRules    []string
+	hiddenCapitals   []int // places where a hidden suggestion changes the letter case
 	text             string
 	lowercaseChat    bool
 	lowercaseStart   bool
