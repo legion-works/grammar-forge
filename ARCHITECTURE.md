@@ -22,7 +22,7 @@ Auto vocabulary is off by default. When it is on, the bridge reads the spelling 
 
 Four more settings hide suggestions at the same point. They do not change other Harper rules. Only `GF_FASTPATH_SKIP_NAME_SPELLING` is on by default. The bridge also hides a `SpellCheck` suggestion if the word without `'s` is in the user dictionary.
 
-Before these filters, the bridge repairs the suggested words. If a word of the user dictionary is nearer to the text than each suggested word, it becomes the first one. For example, `uinifi` gives `unifi` and not `unify`. The bridge compares only words with a maximum of 32 ASCII letters. The word in the dictionary must have five or more letters. Its distance is one edit, or a maximum of a quarter of the word.
+Before these filters, the bridge repairs the suggested words. If a word of the user dictionary is nearer to the text than each other suggested word, it becomes the first one. For example, `uinifi` gives `unifi` and not `unify`. The bridge compares only words with a maximum of 32 ASCII letters. The word in the dictionary must have five or more letters. Its distance is one edit, or a maximum of a quarter of the word.
 
 If only an added `s` is different, the first suggested word is the possessive. For example, `traefiks` gives `traefik's`. The auto vocabulary does not hide the suggestions with a word of the user dictionary. For a word in capital letters, the suggested words also have capital letters.
 

@@ -53,7 +53,9 @@ func TestUserDictionaryWordIsTheFirstFix(t *testing.T) {
 		{"missing apostrophe, near fix", "giteas", []string{"gites"}, []string{"gitea's", "gites"}},
 		{"missing apostrophe, capital letter", "Knysnas", []string{"Known"}, []string{"Knysna's", "Known"}},
 		{"possessive in capitals", "UINIFI'S", []string{"Unify's"}, []string{"UNIFI'S", "UNIFY'S"}},
-		{"already in the fixes", "uinifi", []string{"unify", "unifi"}, []string{"unify", "unifi"}},
+		{"already in the fixes", "uinifi", []string{"unify", "unifi"}, []string{"unifi", "unify"}},
+		{"already in the fixes, other capital letters", "uinifi", []string{"unify", "Unifi"}, []string{"unifi", "unify"}},
+		{"already in the fixes, same distance", "unifu", []string{"unify", "unifi"}, []string{"unify", "unifi"}},
 		{"maximum of five", "uinifi", []string{"unify", "a", "b", "c", "d"}, []string{"unifi", "unify", "a", "b", "c"}},
 
 		{"fix with the same distance", "unifu", []string{"unify"}, []string{"unify"}},
@@ -103,7 +105,7 @@ func TestUserDictionaryFixWinsAgainstLearnedWords(t *testing.T) {
 		fixes, want []string
 	}{
 		{"traefiks", []string{"traffics"}, []string{"traefik's", "traffics"}},
-		{"traefikk", []string{"traffic", "traefik"}, []string{"traffic", "traefik"}},
+		{"traefikk", []string{"traffic", "traefik"}, []string{"traefik", "traffic"}},
 		{"beedees", []string{"beady's", "Beedee's"}, []string{"beady's", "Beedee's"}},
 		{"sonoffs", []string{"snuffs"}, nil},
 	} {

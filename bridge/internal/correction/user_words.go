@@ -38,7 +38,7 @@ func (f *spellingNoiseFilter) repairFixes(suggestions []Suggestion) []Suggestion
 		fixes = slices.Clone(fixes)
 		if userWord != "" {
 			f.userFixes[suggestion.Span] = true
-			fixes = slices.DeleteFunc(fixes, func(fix string) bool { return fix == userWord })
+			fixes = slices.DeleteFunc(fixes, func(fix string) bool { return strings.EqualFold(fix, userWord) })
 			fixes = slices.Insert(fixes, 0, userWord)
 			fixes = fixes[:min(len(fixes), maxSpellingFixes)]
 		}
@@ -77,7 +77,10 @@ func (f *spellingNoiseFilter) nearestUserWord(word string, fixes []string) strin
 			// The distance calculation reads only ASCII letters, thus this fix can be nearer than a user word.
 			return ""
 		}
-		nearest = min(nearest, spellingEditDistance(base, letters))
+		// A user word in the list must not compete with itself, or it stays behind a farther word.
+		if !f.service.allowlist.Contains(withoutPossessive(fix)) {
+			nearest = min(nearest, spellingEditDistance(base, letters))
+		}
 	}
 	found := ""
 	for _, userWord := range f.userWords {
