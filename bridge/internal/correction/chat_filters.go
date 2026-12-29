@@ -93,7 +93,7 @@ func (c *fastPathChatContext) isKnownName(suggestion Suggestion) bool {
 
 func repairsSpellingSlip(original, replacement string) bool {
 	word, fix := strings.ToLower(original), strings.ToLower(replacement)
-	return isShortASCIISpellingWord(word) && isShortASCIISpellingWord(fix) && isSpellingSlip(word, fix)
+	return isShortASCIISpellingWord(word) && isShortASCIISpellingWord(fix) && (isSpellingSlip(word, fix) || isNeighbourKeySlip(word, fix))
 }
 
 // repairsDoubleCapital finds a typing error such as "THis" for "This" or "this". It is not a style.

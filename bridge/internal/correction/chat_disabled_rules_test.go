@@ -118,9 +118,27 @@ func TestHarperChatDisabledRulesHideTheSpellingEditOfAName(t *testing.T) {
 			nil,
 		},
 		{
-			"different letter in a name", "Ask claude now.",
+			"adjacent key that makes a name", "I do this evert day.",
 			[]string{"OrthographicConsistency"},
-			[][3]string{{"claude", "OrthographicConsistency", "Claude"}, {"claude", "SpellCheck", "clause"}},
+			[][3]string{{"evert", "OrthographicConsistency", "Evert"}, {"evert", "SpellCheck", "every"}},
+			[]string{"every"},
+		},
+		{
+			"adjacent key and a different letter", "Ask evwrt now.",
+			[]string{"OrthographicConsistency"},
+			[][3]string{{"evwrt", "OrthographicConsistency", "Evwrt"}, {"evwrt", "SpellCheck", "every"}},
+			nil,
+		},
+		{
+			"adjacent key in a short name", "Ask jon now.",
+			[]string{"OrthographicConsistency"},
+			[][3]string{{"jon", "OrthographicConsistency", "Jon"}, {"jon", "SpellCheck", "job"}},
+			nil,
+		},
+		{
+			"different letter in a name", "Ask terra now.",
+			[]string{"OrthographicConsistency"},
+			[][3]string{{"terra", "OrthographicConsistency", "Terra"}, {"terra", "SpellCheck", "terry"}},
 			nil,
 		},
 		{

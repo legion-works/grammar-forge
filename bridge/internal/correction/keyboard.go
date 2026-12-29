@@ -22,3 +22,16 @@ func IsNeighbourKey(a, b rune) bool {
 	rows, columns := first[0]-second[0], first[1]-second[1]
 	return max(rows, -rows) <= 1 && max(columns, -columns) <= 4
 }
+
+// isNeighbourKeySlip is true if the two lowercase words only have one different letter and its key touches the correct
+// key, such as "evert" and "every". Words of three letters or fewer do not count, because too many of them are names.
+func isNeighbourKeySlip(word, fix string) bool {
+	if len(word) != len(fix) || len(word) < 4 {
+		return false
+	}
+	first := 0
+	for first < len(word) && word[first] == fix[first] {
+		first++
+	}
+	return first < len(word) && word[first+1:] == fix[first+1:] && IsNeighbourKey(rune(word[first]), rune(fix[first]))
+}
