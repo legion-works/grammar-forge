@@ -99,7 +99,7 @@ describe("OpenCode 2 setup", () => {
         }
     });
 
-    it.each(["2.3.2", "2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.5.0", "2.5.1", "2.6.0", "2.6.1", "2.6.3", "2.6.4", "2.6.5", "2.6.6", "2.6.7"])("allows %s and claims full-width card slots instead of the prompt footer row", (version) => {
+    it.each(["2.3.2", "2.4.2", "2.4.3", "2.4.4", "2.4.5", "2.4.6", "2.5.0", "2.5.1", "2.6.0", "2.6.1", "2.6.3", "2.6.4", "2.6.5", "2.6.6", "2.6.7", "2.7.0"])("allows %s and claims full-width card slots instead of the prompt footer row", (version) => {
         const context = host(version);
         expect(setupModule).toHaveProperty("setupOc2");
         const cleanup = setupModule.setupOc2(context);
@@ -108,6 +108,94 @@ describe("OpenCode 2 setup", () => {
             "prompt.footer.status", "session.composer.top", "home.footer",
         ]);
         cleanup?.();
+    });
+
+    it("shows the status only in the chat with the input line in use", async () => {
+        const { createRoot } = await import("solid-js");
+        const mainEditor = Object.assign(fakeEditor(), { parent: { id: "prompt", parent: { id: "session-pane" } } });
+        const sideEditor = Object.assign(fakeEditor("She go"), { parent: { id: "prompt", parent: { id: "right-pane" } } });
+        const renderer = new FakeRenderer(mainEditor);
+        const context = host("2.7.0", { realtimeDelayMs: 5 }, renderer);
+        const current = vi.fn(() => ({ type: "session", sessionID: "main" }));
+        Object.assign(context.ui, { router: { current } });
+        vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+        vi.useFakeTimers();
+        const stop = setupModule.setupOc2(context);
+        try {
+            const claim = context.ui.slot.mock.calls.map(([call]) => call).find((call) => call.append === "prompt.footer.status");
+            if (claim?.append !== "prompt.footer.status") throw new Error("no status slot");
+            await vi.advanceTimersByTimeAsync(50);
+            await createRoot(async (dispose) => {
+                const status = (sessionID: string) =>
+                    claim.render({ sessionID, mode: "normal", showDetails: true }) as unknown as { text: string };
+                const main = status("main");
+                expect(main.text).toBe("GrammarForge: bridge unavailable");
+                await createRoot(async (closeSideChat) => {
+                    const side = status("side");
+                    expect([main.text, side.text]).toEqual(["GrammarForge: bridge unavailable", ""]);
+                    renderer.focus(sideEditor);
+                    await vi.advanceTimersByTimeAsync(50);
+                    expect(main.text).toBe("");
+                    expect(side.text).toContain("GrammarForge");
+                    renderer.focus(mainEditor);
+                    await vi.advanceTimersByTimeAsync(50);
+                    expect(side.text).toBe("");
+                    expect(main.text).toContain("GrammarForge");
+                    renderer.focus(sideEditor);
+                    await vi.advanceTimersByTimeAsync(50);
+                    closeSideChat();
+                });
+                expect(main.text).toContain("GrammarForge");
+                dispose();
+            });
+        } finally {
+            stop?.();
+            vi.useRealTimers();
+        }
+    });
+
+    it("shows the card only in the chat with the input line in use", async () => {
+        const { createRoot } = await import("solid-js");
+        vi.stubEnv("no_proxy", "*");
+        const mainEditor = Object.assign(fakeEditor(), { cursorOffset: 4, parent: { id: "session-pane" } });
+        const sideEditor = Object.assign(fakeEditor(), { cursorOffset: 4, parent: { id: "right-pane" } });
+        const renderer = new FakeRenderer(mainEditor);
+        const context = host("2.7.0", { realtimeDelayMs: 5 }, renderer);
+        Object.assign(context.ui, { router: { current: () => ({ type: "session", sessionID: "main" }) } });
+        const blockedFetch = globalThis.fetch;
+        const originalBun = Reflect.get(globalThis, "Bun");
+        vi.stubGlobal("Bun", { stringWidth: (value: string) => value.length });
+        vi.stubGlobal("fetch", vi.fn(async () => Response.json({ original: "He go", score: 80, suggestions: [
+            { span: { start: 3, end: 5 }, replacement: "goes", model: "harper", category: "grammar" },
+        ] })));
+        vi.useFakeTimers();
+        const stop = setupModule.setupOc2(context);
+        try {
+            const claim = context.ui.slot.mock.calls.map(([call]) => call).find((call) => call.append === "session.composer.top");
+            if (claim?.append !== "session.composer.top") throw new Error("no card slot");
+            await createRoot(async (dispose) => {
+                const [main, side] = ["main", "side"].map((sessionID) => claim.render({ sessionID }) as unknown as () => unknown);
+                const pin = async (editor: typeof mainEditor) => {
+                    await vi.advanceTimersByTimeAsync(50);
+                    editor.editBuffer.emit("cursor-changed");
+                    await vi.advanceTimersByTimeAsync(0);
+                };
+                await pin(mainEditor);
+                expect(main?.()).toMatchObject({ width: "100%", height: 3 });
+                expect(side?.()).toBeNull();
+                renderer.focus(sideEditor);
+                await pin(sideEditor);
+                expect(main?.()).toBeNull();
+                expect(side?.()).toMatchObject({ width: "100%", height: 3 });
+                dispose();
+            });
+        } finally {
+            stop?.();
+            vi.useRealTimers();
+            vi.stubGlobal("fetch", blockedFetch);
+            if (originalBun === undefined) Reflect.deleteProperty(globalThis, "Bun");
+            else vi.stubGlobal("Bun", originalBun);
+        }
     });
 
     it("warns once and continues on an untested version", () => {

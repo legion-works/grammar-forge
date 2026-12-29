@@ -9,6 +9,7 @@ import { composerHotkeyDefaults } from "./hotkey-defaults";
 import { hostKeybinds } from "./host-keybinds.generated";
 import { createDetailsPanelController } from "./details-panel-view";
 import { renderCardSlot, type CardTheme } from "./oc2-card";
+import { createChatSelector } from "./oc2-chats";
 import { renderStatusSlot, type BridgeState } from "./oc2-status";
 import type { TuiApi } from "./opencode-types";
 import { resolveSettings, startOrchestrator } from "./orchestrator";
@@ -42,6 +43,7 @@ export interface Oc2Context {
     ui: {
         toast: { show(options: { message: string; variant: ToastVariant }): void };
         slot(claim: SlotClaim): () => void;
+        router?: { current(): { type: string; sessionID?: string } };
     };
 }
 
@@ -161,7 +163,8 @@ export function setupOc2(context: Oc2Context): (() => void) | undefined {
             return;
         }
 
-        const adapter = createComposerAdapter(context.renderer, stopWithToast);
+        const chats = createChatSelector(() => context.ui.router?.current());
+        const adapter = createComposerAdapter(context.renderer, stopWithToast, chats.follow);
         if (stopped) return;
         disposers.add(adapter.dispose);
         const controller = createDetailsPanelController();
@@ -224,22 +227,26 @@ export function setupOc2(context: Oc2Context): (() => void) | undefined {
         const onStatusError = () => queueMicrotask(() => stopWithToast("the status slot failed"));
         disposers.add(context.ui.slot({
             append: "prompt.footer.status",
-            render: ({ mode }) => {
-                if (stopped || mode !== "normal") return null;
+            render: (input) => {
+                if (stopped || input.mode !== "normal") return null;
                 return catchError(() => renderStatusSlot(
                     controller, bridge, () => context.theme?.text.muted, settings.applyPinnedHotkey,
+                    chats.claim(() => input.sessionID),
                 ), onStatusError) ?? null;
             },
         }));
-        const renderCard = () => {
+        const renderCard = (readSession: () => string | undefined) => {
             if (stopped) return null;
             return catchError(
-                () => renderCardSlot(controller, () => context.theme, () => Boolean(adapter.prompt.ref())),
+                () => {
+                    const isActive = chats.claim(readSession);
+                    return renderCardSlot(controller, () => context.theme, () => isActive() && Boolean(adapter.prompt.ref()));
+                },
                 () => queueMicrotask(() => stopWithToast("the suggestion card failed")),
             ) ?? null;
         };
-        disposers.add(context.ui.slot({ append: "session.composer.top", render: renderCard }));
-        disposers.add(context.ui.slot({ append: "home.footer", render: renderCard }));
+        disposers.add(context.ui.slot({ append: "session.composer.top", render: (input) => renderCard(() => input.sessionID) }));
+        disposers.add(context.ui.slot({ append: "home.footer", render: () => renderCard(() => undefined) }));
         logDebug("OC2 plugin ready", { version: context.app.version });
         return cleanup;
     } catch {

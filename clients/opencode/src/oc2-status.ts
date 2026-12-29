@@ -10,6 +10,7 @@ export function renderStatusSlot(
     bridge: () => BridgeState,
     foreground: () => unknown,
     applyKey: string,
+    isActive = () => true,
 ) {
     const [status, setStatus] = createSignal(controller.currentStatus());
     const [view, setView] = createSignal(controller.currentView());
@@ -25,6 +26,7 @@ export function renderStatusSlot(
         if (color !== undefined) setProp(node, "fg", color);
     });
     insert(node, () => {
+        if (!isActive()) return "";
         const state = bridge();
         const text = status();
         const pinned = view();

@@ -231,7 +231,9 @@ function pairReplacementSteps(editor: Editor, release: (operation: string, actio
     };
 }
 
-export function createComposerAdapter(host: unknown, onFailure: (reason: string) => void) {
+export function createComposerAdapter(
+    host: unknown, onFailure: (reason: string) => void, onAttach?: (editor: unknown) => void,
+) {
     const renderer = host as Renderer;
     const changes = new Set<Listener>();
     const cursors = new Set<Listener>();
@@ -536,6 +538,7 @@ export function createComposerAdapter(host: unknown, onFailure: (reason: string)
             detach();
             attached = attach(candidate, partTypeId, issueTypeId);
             attached.listen();
+            onAttach?.(candidate);
             logDebug("OC2 composer attached");
         }
         attached?.observe(true, true);
