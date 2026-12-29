@@ -99,14 +99,16 @@ func (vocabulary *autoVocabulary) recordAccept(ctx context.Context, editID int64
 	return nil
 }
 
-func (vocabulary *autoVocabulary) filter(text string, normal, combined []Suggestion) ([]Suggestion, []Suggestion) {
+// filter keeps a suggestion with a fix from the user dictionary. The user added that word, but the vocabulary
+// only learned the word in the text, possibly from a typing error that stayed in two messages.
+func (vocabulary *autoVocabulary) filter(text string, normal, combined []Suggestion, userFixes map[Span]bool) ([]Suggestion, []Suggestion) {
 	vocabulary.mu.RLock()
 	defer vocabulary.mu.RUnlock()
 	if len(vocabulary.words) == 0 {
 		return normal, combined
 	}
 	drop := func(suggestion Suggestion) bool {
-		if suggestion.RuleID != "SpellCheck" {
+		if suggestion.RuleID != "SpellCheck" || userFixes[suggestion.Span] {
 			return false
 		}
 		_, known := vocabulary.words[strings.ToLower(text[suggestion.Span.Start:suggestion.Span.End])]

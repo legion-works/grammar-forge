@@ -1136,6 +1136,8 @@ func (s *Service) finalize(ctx context.Context, req Request, candidates correcti
 	if s.allowlist != nil && len(all) > 0 {
 		all = s.dropAllowlisted(req.Text, all)
 	}
+	// A rejection has the replacement that the user saw, thus repair the suggested words first.
+	all = noise.repairFixes(all)
 	// Drop suggestions matching the user's rejected personalization
 	// pairs. Hardens the prompt-level "Do NOT change" lines against LLM
 	// non-compliance: if the user has rejected "setup"->"set up" three
@@ -1184,7 +1186,7 @@ func (s *Service) finalize(ctx context.Context, req Request, candidates correcti
 	all = s.appendAdvisorySuggestions(ctx, req.Text, normal, candidates.advisoryCandidates, chat)
 	if s.autoVocabulary != nil {
 		// The sentence cache must not retain a decision that a later accept can change.
-		normal, all = s.autoVocabulary.filter(req.Text, normal, all)
+		normal, all = s.autoVocabulary.filter(req.Text, normal, all, noise.userFixes)
 	}
 	normal, all = noise.filter(normal), noise.filter(all)
 	result := Correction{Original: req.Text, Suggestions: all, Score: score(req.Text, normal)}
@@ -1508,9 +1510,10 @@ func (s *Service) runFastIncremental(ctx context.Context, req Request, onFast fu
 		if s.allowlist != nil && len(preview) > 0 {
 			preview = s.dropAllowlisted(req.Text, preview)
 		}
+		preview = noise.repairFixes(preview)
 		combined := s.appendAdvisorySuggestions(ctx, req.Text, preview, advisories, chat)
 		if s.autoVocabulary != nil {
-			preview, combined = s.autoVocabulary.filter(req.Text, preview, combined)
+			preview, combined = s.autoVocabulary.filter(req.Text, preview, combined, noise.userFixes)
 		}
 		preview, combined = noise.filter(preview), noise.filter(combined)
 		onFast(Correction{Original: req.Text, Suggestions: combined, Score: score(req.Text, preview)})

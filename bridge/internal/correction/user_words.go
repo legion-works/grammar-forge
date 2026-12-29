@@ -1,0 +1,107 @@
+package correction
+
+import (
+	"slices"
+	"strings"
+)
+
+// wordLister gives the words of the user dictionary.
+type wordLister interface {
+	Words() []string
+}
+
+const maxSpellingFixes = 5
+
+// repairFixes changes the suggested words of SpellCheck suggestions. It must run before the filters that compare
+// the word with its fixes.
+func (f *spellingNoiseFilter) repairFixes(suggestions []Suggestion) []Suggestion {
+	repaired := suggestions
+	for i, suggestion := range suggestions {
+		if suggestion.RuleID != "SpellCheck" || suggestion.NoCandidate || suggestion.Span.ValidateText(f.text) != nil {
+			continue
+		}
+		word := f.text[suggestion.Span.Start:suggestion.Span.End]
+		fixes := suggestion.Replacements
+		if len(fixes) == 0 {
+			fixes = []string{suggestion.Replacement}
+		}
+		if f.service.allowlist != nil && slices.ContainsFunc(fixes, func(fix string) bool {
+			return f.service.allowlist.Contains(fix) || f.service.allowlist.Contains(withoutPossessive(fix))
+		}) {
+			f.userFixes[suggestion.Span] = true
+		}
+		userWord := f.nearestUserWord(word, fixes)
+		capitals := isCapitals(word)
+		if userWord == "" && !capitals {
+			continue
+		}
+		fixes = slices.Clone(fixes)
+		if userWord != "" {
+			f.userFixes[suggestion.Span] = true
+			fixes = slices.DeleteFunc(fixes, func(fix string) bool { return fix == userWord })
+			fixes = slices.Insert(fixes, 0, userWord)
+			fixes = fixes[:min(len(fixes), maxSpellingFixes)]
+		}
+		if capitals {
+			// Harper gives "Judgement" for "JUSGEMENT".
+			for j, fix := range fixes {
+				if upper := strings.ToUpper(fix); upper != word {
+					fixes[j] = upper
+				}
+			}
+		}
+		if &repaired[0] == &suggestions[0] {
+			repaired = slices.Clone(suggestions)
+		}
+		repaired[i].Replacement, repaired[i].Replacements = fixes[0], fixes
+	}
+	return repaired
+}
+
+// nearestUserWord finds a word of the user dictionary that is nearer to the word in the text than each fix.
+// Harper does not suggest these words: it gives "unify" for "uinifi", also with "unifi" in the user dictionary.
+// A user word with an added "s" is usually a possessive without its apostrophe.
+func (f *spellingNoiseFilter) nearestUserWord(word string, fixes []string) string {
+	base := withoutPossessive(word)
+	lister, ok := f.service.allowlist.(wordLister)
+	if !ok || len(base) < 4 || !isShortASCIISpellingWord(base) {
+		return ""
+	}
+	if f.userWords == nil {
+		f.userWords = append([]string{}, lister.Words()...)
+	}
+	nearest := len(base)
+	for _, fix := range fixes {
+		letters := lettersAndDigits(withoutPossessive(fix))
+		if !isShortASCIISpellingWord(letters) {
+			// The distance calculation reads only ASCII letters, thus this fix can be nearer than a user word.
+			return ""
+		}
+		nearest = min(nearest, spellingEditDistance(base, letters))
+	}
+	found := ""
+	for _, userWord := range f.userWords {
+		if len(userWord) < 5 || !isShortASCIISpellingWord(userWord) {
+			continue
+		}
+		if base == word && strings.EqualFold(base, userWord+"s") {
+			return matchCase(base[:len(userWord)], userWord) + "'s"
+		}
+		// The difference in length is the minimum distance.
+		if difference := len(base) - len(userWord); max(difference, -difference) >= nearest {
+			continue
+		}
+		if distance := spellingEditDistance(base, userWord); distance < nearest && (distance == 1 || 4*distance <= len(base)) {
+			nearest, found = distance, userWord
+		}
+	}
+	if found == "" {
+		return ""
+	}
+	return matchCase(base, found) + word[len(base):]
+}
+
+func isCapitals(word string) bool {
+	letters := lettersAndDigits(word)
+	return len(letters) > 1 && isShortASCIISpellingWord(letters) && letters == strings.ToUpper(letters)
+}

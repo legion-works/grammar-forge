@@ -113,11 +113,21 @@ func (s *SQLite) ignoredCorrections(ctx context.Context) (map[string]int, error)
 }
 
 // isSpellingSlip is true for one letter too many, one letter too few, or an exchange of two adjacent letters.
-// A different letter does not count, because it often makes a different word: "wifi" and "wife".
+// A different letter counts only if its key touches the correct key: "evert" and "every". Other letters often
+// make a different word: "wifi" and "wife". In a word of three letters or fewer, it never counts.
 func isSpellingSlip(word, candidate string) bool {
 	left, right := letters(word), letters(candidate)
 	if string(left) == string(right) || !withinOneSpellingEdit(string(left), string(right)) {
 		return false
+	}
+	if len(left) == len(right) && len(left) > 3 {
+		first := 0
+		for left[first] == right[first] {
+			first++
+		}
+		if correction.IsNeighbourKey(left[first], right[first]) {
+			return true
+		}
 	}
 	slices.Sort(left)
 	slices.Sort(right)

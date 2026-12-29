@@ -137,13 +137,15 @@ func TestAutoVocabularyTypoGuardForIgnoredWords(t *testing.T) {
 	}{
 		{"windoow", "window", false},
 		{"gadren", "garden", false},
-		{"gadden", "garden", true},
+		{"gargen", "garden", true},
+		{"gadden", "garden", false},
+		{"evert", "every", false},
 		{"Cta", "cat", false},
 		{"garen", "garden", false},
 		{"cafée", "café", false},
-		// A different letter makes a different word.
+		// A different letter makes a different word, but not if the two keys touch.
 		{"wifi", "wife", true},
-		{"gitea", "gites", true},
+		{"tge", "the", true},
 		{"sonoff", "snuff", true},
 		{"aircons", "aircon's", true},
 	} {

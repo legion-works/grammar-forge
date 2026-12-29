@@ -95,7 +95,9 @@ func (c *fastPathChatContext) suppress(suggestion Suggestion) bool {
 		return true
 	}
 	if suggestion.Model == ModelHarper {
-		return isChatDictionaryTerm(original) || (suggestion.Category == CategorySpelling && c.hasCodeIdentifier(span))
+		return isChatDictionaryTerm(original) ||
+			(suggestion.Category == CategorySpelling && c.hasCodeIdentifier(span) &&
+				(!c.isShouted(span) || changesOnlyCapitals(original, suggestion)))
 	}
 	if suggestion.Model != ModelGECToR {
 		return false
@@ -275,6 +277,65 @@ func (c *fastPathChatContext) hasCodeIdentifier(span Span) bool {
 	return c.anyIntersectingToken(span, func(_ int, token string) bool {
 		return chatIdentifierPattern.MatchString(token)
 	})
+}
+
+// One word in capital letters is usually an abbreviation. But if the words on its two sides are also in capital
+// letters, the user shouts, and the word is prose. At the end of a line, the two nearest words decide.
+// A word of less than four letters stays an abbreviation, such as "PTY".
+func (c *fastPathChatContext) isShouted(span Span) bool {
+	word := c.text[span.Start:span.End]
+	if len(word) < 4 || !isCapitals(word) || !c.anyIntersectingToken(span, func(_ int, token string) bool { return token == word }) {
+		return false
+	}
+	return shouts(nearestLineWords(c.text[:span.Start], true), nearestLineWords(c.text[span.End:], false))
+}
+
+// changesOnlyCapitals finds a word that Harper knows with other capital letters, such as "LEDs" for "LEDS".
+func changesOnlyCapitals(original string, suggestion Suggestion) bool {
+	return strings.EqualFold(original, suggestion.Replacement) ||
+		slices.ContainsFunc(suggestion.Replacements, func(fix string) bool { return strings.EqualFold(original, fix) })
+}
+
+// nearestLineWords gives a maximum of two words with two or more letters, the nearest word first. It reads only
+// as far as necessary, because a line can be very long.
+func nearestLineWords(text string, backward bool) []string {
+	decode, trim := utf8.DecodeRuneInString, strings.TrimLeftFunc
+	if backward {
+		decode, trim = utf8.DecodeLastRuneInString, strings.TrimRightFunc
+	}
+	cut := func(size int) (part, rest string) {
+		if backward {
+			return text[len(text)-size:], text[:len(text)-size]
+		}
+		return text[:size], text[size:]
+	}
+	var words []string
+	for text != "" && len(words) < 2 {
+		r, size := decode(text)
+		if r == '\n' {
+			break
+		}
+		if unicode.IsLetter(r) {
+			size = len(text) - len(trim(text, func(r rune) bool {
+				return unicode.IsLetter(r) || r == '\'' || r == '’'
+			}))
+		}
+		var part string
+		part, text = cut(size)
+		if utf8.RuneCountInString(lettersAndDigits(part)) > 1 {
+			words = append(words, part)
+		}
+	}
+	return words
+}
+
+// shouts reads the nearest word of each side, or two words of one side if the other side has none.
+func shouts(before, after []string) bool {
+	nearest := slices.Concat(before[:min(1, len(before))], after[:min(1, len(after))])
+	if len(nearest) == 1 {
+		nearest = slices.Concat(before[:min(2, len(before))], after[:min(2, len(after))])
+	}
+	return len(nearest) == 2 && strings.ToUpper(nearest[0]) == nearest[0] && strings.ToUpper(nearest[1]) == nearest[1]
 }
 
 // Backticks identify code when a token has no other code markers.

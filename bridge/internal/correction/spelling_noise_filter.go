@@ -51,13 +51,15 @@ type spellingNoiseFilter struct {
 	text             string
 	skipDistant      bool
 	hiddenSpelling   map[Span]bool
+	userWords        []string
+	userFixes        map[Span]bool
 	lastWordDecided  bool
 	lastWordIsPrefix bool
 }
 
 func (s *Service) newSpellingNoiseFilter(req Request) *spellingNoiseFilter {
 	return &spellingNoiseFilter{
-		service: s, text: req.Text, hiddenSpelling: make(map[Span]bool),
+		service: s, text: req.Text, hiddenSpelling: make(map[Span]bool), userFixes: make(map[Span]bool),
 		skipDistant: s.skipDistantSpelling && isChatSource(req.Source),
 	}
 }
@@ -241,7 +243,12 @@ func isSpellingSlip(word, fix string) bool {
 }
 
 func withoutPossessive(word string) string {
-	return strings.TrimSuffix(strings.TrimSuffix(word, "'s"), "’s")
+	for _, ending := range []string{"'s", "’s", "'S", "’S"} {
+		if base, ok := strings.CutSuffix(word, ending); ok {
+			return base
+		}
+	}
+	return word
 }
 
 // A word with more than one capital letter is an abbreviation or an identifier, not a usual name.
