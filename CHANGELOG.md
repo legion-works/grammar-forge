@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.22.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.21.0...grammar-forge-v0.22.0) (2026-12-29)
+
+
+### Features
+
+* **bridge:** suggest words of the user dictionary and check text in capitals ([bd6e15e](https://github.com/legion-works/grammar-forge/commit/bd6e15e39d77d3c24a3ae4163b6f6d5159818397))
+
 ## [0.21.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.20.1...grammar-forge-v0.21.0) (2026-12-28)
 
 
