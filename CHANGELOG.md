@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.24.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.23.1...grammar-forge-v0.24.0) (2026-12-30)
+
+
+### Features
+
+* **bridge:** put the nearer word first in spelling suggestions ([58b4471](https://github.com/legion-works/grammar-forge/commit/58b44713c13603aa2cddae12dfdde31bad1d0e25))
+* **opencode:** support OpenCode 2.7.0 and two chats at the same time ([cdfb8d5](https://github.com/legion-works/grammar-forge/commit/cdfb8d5b14c2868a2e383de0058427137b880b2e))
+
 ## [0.23.1](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.23.0...grammar-forge-v0.23.1) (2026-12-29)
 
 
