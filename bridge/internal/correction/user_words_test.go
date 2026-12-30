@@ -107,7 +107,7 @@ func TestUserDictionaryFixWinsAgainstLearnedWords(t *testing.T) {
 	}{
 		{"traefiks", []string{"traffics"}, []string{"traefik's", "traffics"}},
 		{"traefikk", []string{"traffic", "traefik"}, []string{"traefik", "traffic"}},
-		{"beedees", []string{"beady's", "Beedee's"}, []string{"beady's", "Beedee's"}},
+		{"beedees", []string{"beady's", "Beedee's"}, []string{"Beedee's", "beady's"}},
 		{"sonoffs", []string{"snuffs"}, nil},
 	} {
 		corrector := spellingNoiseCorrector{word: tc.word, rule: "SpellCheck", model: ModelHarper, fixes: tc.fixes}

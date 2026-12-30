@@ -45,7 +45,8 @@ CREATE TABLE IF NOT EXISTS edits (
     signal        TEXT,
     signal_ts     INTEGER,
     applied_replacement TEXT,
-    advisory      INTEGER NOT NULL DEFAULT 0
+    advisory      INTEGER NOT NULL DEFAULT 0,
+    listed_replacement TEXT -- The first word of the engine if the bridge put a nearer word first.
 );
 CREATE INDEX IF NOT EXISTS idx_edits_correction ON edits(correction_id);
 CREATE INDEX IF NOT EXISTS idx_edits_category   ON edits(category);
@@ -109,6 +110,7 @@ func migrateAdvisoryEdits(db *sql.DB) error {
 	for _, column := range []struct{ name, statement string }{
 		{"applied_replacement", `ALTER TABLE edits ADD COLUMN applied_replacement TEXT`},
 		{"advisory", `ALTER TABLE edits ADD COLUMN advisory INTEGER NOT NULL DEFAULT 0`},
+		{"listed_replacement", `ALTER TABLE edits ADD COLUMN listed_replacement TEXT`},
 	} {
 		var exists bool
 		if err := conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info('edits') WHERE name = ?)`, column.name).Scan(&exists); err != nil {
@@ -164,10 +166,10 @@ func (s *SQLite) LogCorrection(ctx context.Context, ev correction.Event) (int64,
 	for _, e := range ev.Edits {
 		r, err := tx.ExecContext(
 			ctx,
-			`INSERT INTO edits (correction_id, span_start, span_end, original, replacement, model, category, rule_id, confidence, advisory)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO edits (correction_id, span_start, span_end, original, replacement, model, category, rule_id, confidence, advisory, listed_replacement)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''))`,
 			id, e.SpanStart, e.SpanEnd, e.Original, e.Replacement,
-			string(e.Model), e.Category, e.RuleID, e.Confidence, e.Advisory,
+			string(e.Model), e.Category, e.RuleID, e.Confidence, e.Advisory, e.ListedReplacement,
 		)
 		if err != nil {
 			return 0, nil, fmt.Errorf("insert edit: %w", err)

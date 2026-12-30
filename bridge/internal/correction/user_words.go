@@ -25,17 +25,25 @@ func (f *spellingNoiseFilter) repairFixes(suggestions []Suggestion) []Suggestion
 		if len(fixes) == 0 {
 			fixes = []string{suggestion.Replacement}
 		}
-		if f.service.allowlist != nil && slices.ContainsFunc(fixes, func(fix string) bool {
-			return f.service.allowlist.Contains(fix) || f.service.allowlist.Contains(withoutPossessive(fix))
-		}) {
+		if slices.ContainsFunc(fixes, f.isUserWord) {
 			f.userFixes[suggestion.Span] = true
 		}
 		userWord := f.nearestUserWord(word, fixes)
 		capitals := isCapitals(word)
-		if userWord == "" && !capitals {
+		nearer := 0
+		if userWord == "" && !f.isUserWord(fixes[0]) {
+			nearer = nearerFix(word, fixes)
+		}
+		if userWord == "" && nearer == 0 && !capitals {
 			continue
 		}
 		fixes = slices.Clone(fixes)
+		listed := ""
+		if nearer > 0 {
+			listed = fixes[0]
+			fix := fixes[nearer]
+			fixes = slices.Insert(slices.Delete(fixes, nearer, nearer+1), 0, fix)
+		}
 		if userWord != "" {
 			f.userFixes[suggestion.Span] = true
 			fixes = slices.DeleteFunc(fixes, func(fix string) bool { return strings.EqualFold(fix, userWord) })
@@ -53,9 +61,14 @@ func (f *spellingNoiseFilter) repairFixes(suggestions []Suggestion) []Suggestion
 		if &repaired[0] == &suggestions[0] {
 			repaired = slices.Clone(suggestions)
 		}
-		repaired[i].Replacement, repaired[i].Replacements = fixes[0], fixes
+		repaired[i].Replacement, repaired[i].Replacements, repaired[i].ListedReplacement = fixes[0], fixes, listed
 	}
 	return repaired
+}
+
+func (f *spellingNoiseFilter) isUserWord(fix string) bool {
+	dictionary := f.service.allowlist
+	return dictionary != nil && (dictionary.Contains(fix) || dictionary.Contains(withoutPossessive(fix)))
 }
 
 // nearestUserWord finds a word of the user dictionary that is nearer to the word in the text than each fix.

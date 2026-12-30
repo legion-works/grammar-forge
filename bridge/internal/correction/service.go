@@ -1201,15 +1201,16 @@ func (s *Service) finalize(ctx context.Context, req Request, candidates correcti
 			original = req.Text[sg.Span.Start:sg.Span.End]
 		}
 		edits[i] = EditRecord{
-			SpanStart:   sg.Span.Start,
-			SpanEnd:     sg.Span.End,
-			Original:    original,
-			Replacement: sg.Replacement,
-			Model:       sg.Model,
-			Category:    sg.Category,
-			RuleID:      sg.RuleID,
-			Confidence:  sg.Confidence,
-			Advisory:    sg.Applyable != nil && !*sg.Applyable,
+			SpanStart:         sg.Span.Start,
+			SpanEnd:           sg.Span.End,
+			Original:          original,
+			Replacement:       sg.Replacement,
+			ListedReplacement: sg.ListedReplacement,
+			Model:             sg.Model,
+			Category:          sg.Category,
+			RuleID:            sg.RuleID,
+			Confidence:        sg.Confidence,
+			Advisory:          sg.Applyable != nil && !*sg.Applyable,
 		}
 	}
 	_, editIDs, err := s.store.LogCorrection(ctx, Event{

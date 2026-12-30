@@ -13,8 +13,9 @@ import (
 	"github.com/grammarforge/bridge/internal/correction"
 )
 
+// The typo guard compares the word with the first word of the engine, also if the bridge put a nearer word first.
 const autoVocabularyQuery = `
-	SELECT original, CASE WHEN ? THEN replacement ELSE '' END AS first_candidate,
+	SELECT original, CASE WHEN ? THEN COALESCE(listed_replacement, replacement) ELSE '' END AS first_candidate,
 	       COUNT(*), MAX(CASE WHEN signal = 'accepted' THEN 1 ELSE 0 END)
 	FROM edits
 	WHERE model = 'harper' AND rule_id = 'SpellCheck'

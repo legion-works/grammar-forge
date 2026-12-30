@@ -24,6 +24,8 @@ Four more settings hide suggestions at the same point. They do not change other 
 
 Before these filters, the bridge repairs the suggested words. The nearest word of the user dictionary becomes the first one if it is nearer than the other suggested words. For example, `uinifi` gives `unifi` and not `unify`. The bridge compares only words with a maximum of 32 ASCII letters. The word in the dictionary must have five or more letters. Its distance is one edit, or a maximum of a quarter of the word.
 
+If no word of the user dictionary becomes the first one, the bridge can put a nearer word of Harper first. A word that is only an exchange of two adjacent letters comes first: `cahce` gives `cache` and not `chance`. If the first word has two or more edits, a word with one edit comes before it: `subaget` gives `subagent` and not `subset`. A first word that is in the user dictionary stays first. In `edits.listed_replacement`, the store keeps the first word of Harper if a different word came first. The typo guard of the auto vocabulary reads that word, thus the new order does not change which words the bridge learns.
+
 If only an added `s` is different, the first suggested word is the possessive. For example, `traefiks` gives `traefik's`. The auto vocabulary does not hide the suggestions with a word of the user dictionary. For a word in capital letters, the suggested words also have capital letters.
 
 The settings:
@@ -135,8 +137,8 @@ Harper alone used 2.195 ms of CPU time for each CoNLL-14 sentence, compared with
 - Depends on: `correction` (implements `correction.Store`).
 - Used by: `bridge/cmd/grammarforge/main.go`, `personalization`.
 
-New databases have `edits.advisory` and `edits.applied_replacement`. The store adds missing columns when it opens a database from a previous version.
-The migration does not change values in other columns. Rows from the previous schema have `advisory = 0` and `applied_replacement = NULL`.
+New databases have `edits.advisory`, `edits.applied_replacement`, and `edits.listed_replacement`. The store adds missing columns when it opens a database from a previous version.
+The migration does not change values in other columns. Rows from the previous schema have `advisory = 0`, `applied_replacement = NULL`, and `listed_replacement = NULL`.
 New advisory rows have `advisory = 1`.
 
 The latest signal replaces the previous signal. Only an `accepted` signal with a replacement stores that text. All other signals clear it.

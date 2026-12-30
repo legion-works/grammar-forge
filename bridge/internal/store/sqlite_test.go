@@ -55,6 +55,9 @@ func TestOpenMigratesLegacyEditsWithoutChangingRows(t *testing.T) {
 				require.Equal(t, tc.advisory, advisory)
 				require.Equal(t, tc.applied, applied)
 				require.EqualValues(t, 12, signalTS)
+				var listed sql.NullString
+				require.NoError(t, opened.db.QueryRow(`SELECT listed_replacement FROM edits WHERE id = 11`).Scan(&listed))
+				require.False(t, listed.Valid)
 				examples, err := opened.PersonalizationExamples(t.Context())
 				require.NoError(t, err)
 				var want []correction.EditPair

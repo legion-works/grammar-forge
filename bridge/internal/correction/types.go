@@ -122,6 +122,9 @@ type Suggestion struct {
 	Applyable *bool `json:"applyable,omitempty"`
 	// NoCandidate distinguishes a lint without an edit from a deletion.
 	NoCandidate bool `json:"-"`
+	// ListedReplacement is the first word of the engine if a different word is first now. The typo guard of the
+	// automatic vocabulary reads it: a nearer first word must not change which words the bridge learns.
+	ListedReplacement string `json:"-"`
 }
 
 // MarshalJSON includes an empty candidate list for an advisory without an edit.

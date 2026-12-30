@@ -236,6 +236,61 @@ func TestIgnoredMarksHideAWordInEveryStageUntilAnAccept(t *testing.T) {
 	check(true, 1)
 }
 
+type wordCorrector struct {
+	word  string
+	fixes []string
+}
+
+func (wordCorrector) Name() correction.Model { return correction.ModelHarper }
+
+func (c wordCorrector) Correct(_ context.Context, request correction.Request) ([]correction.Suggestion, error) {
+	start := strings.Index(request.Text, c.word)
+	return []correction.Suggestion{{
+		Span: correction.Span{Start: start, End: start + len(c.word)}, Replacement: c.fixes[0], Replacements: c.fixes,
+		Model: correction.ModelHarper, RuleID: "SpellCheck", Confidence: .95,
+	}}, nil
+}
+
+// "nerved" has one different letter, and its key is adjacent. If the typo guard read it, the bridge would not learn "nerfed".
+func TestNearerFirstWordDoesNotChangeWhichWordsAreLearned(t *testing.T) {
+	t.Parallel()
+	for name, rules := range map[string]correction.AutoVocabularyRules{
+		"ignored": {MinIgnored: 2, TypoGuard: true}, "flags": {MinFlags: 2, TypoGuard: true},
+	} {
+		for _, tc := range []struct {
+			corrector wordCorrector
+			first     string
+			marks     int
+		}{
+			{wordCorrector{"nerfed", []string{"need", "nerved"}}, "nerved", 0},
+			{wordCorrector{"NERFED", []string{"need", "nerved"}}, "NERVED", 0},
+			{wordCorrector{"cahce", []string{"cache", "chance"}}, "cache", 1},
+		} {
+			t.Run(name+" "+tc.corrector.word, func(t *testing.T) {
+				t.Parallel()
+				st := newTestStore(t)
+				svc := correction.NewService(prompt.New("chat_instruct"), []correction.Corrector{tc.corrector}, nil, st, "test",
+					correction.EscalationPolicy{MinConfidence: .7, MaxSentenceLen: 1000})
+				request := correction.Request{Text: "They use " + tc.corrector.word + " here."}
+				for range 2 {
+					result, err := svc.Correct(t.Context(), request)
+					require.NoError(t, err)
+					require.Len(t, result.Suggestions, 1)
+					require.Equal(t, tc.first, result.Suggestions[0].Replacement)
+					require.NoError(t, svc.Signal(t.Context(), result.Suggestions[0].ID, correction.SignalIgnored, nil))
+				}
+				words, _, err := st.AutoVocabularyWords(t.Context(), rules)
+				require.NoError(t, err)
+				require.Len(t, words, 1-tc.marks)
+				svc.StartAutoVocabulary(t.Context(), st, rules, time.Hour)
+				result, err := svc.Correct(t.Context(), request)
+				require.NoError(t, err)
+				require.Len(t, result.Suggestions, tc.marks)
+			})
+		}
+	}
+}
+
 func TestLogAutoVocabularyAcceptReturnsOriginalOnlyForSpellCheck(t *testing.T) {
 	t.Parallel()
 	st := newTestStore(t)

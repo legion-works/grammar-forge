@@ -210,11 +210,13 @@ type EditRecord struct {
 	SpanEnd     int
 	Original    string
 	Replacement string
-	Model       Model
-	Category    string
-	RuleID      string
-	Confidence  float64
-	Advisory    bool
+	// ListedReplacement is Suggestion.ListedReplacement.
+	ListedReplacement string
+	Model             Model
+	Category          string
+	RuleID            string
+	Confidence        float64
+	Advisory          bool
 }
 
 // WordAllowlist reports whether a word is in the user dictionary. Injected
