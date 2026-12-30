@@ -1016,3 +1016,10 @@ func TestLoadDefaultsGiveNoWarning(t *testing.T) {
 
 	require.Empty(t, logs.String())
 }
+
+func TestLoad_FastPathChatSkipCapitals(t *testing.T) {
+	for value, want := range map[string]bool{"": false, "false": false, "true": true} {
+		cfg := Load(func(k string) (string, bool) { return value, k == "GF_FASTPATH_CHAT_SKIP_CAPITALS" && value != "" })
+		require.Equal(t, want, cfg.FastPathChatSkipCapitals, "value %q", value)
+	}
+}

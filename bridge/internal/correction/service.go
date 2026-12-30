@@ -185,6 +185,7 @@ type Service struct {
 	skipNameSpelling       bool
 	skipDistantSpelling    bool
 	chatDisabledRules      []string
+	skipChatCapitals       bool
 	// sf collapses concurrent identical-key correctOnce calls onto ONE
 	// execution (singleflight escalation quick-win). Debounce races (a
 	// client re-sending the same keystroke-triggered check before the first

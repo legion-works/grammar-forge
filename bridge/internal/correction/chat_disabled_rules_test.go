@@ -166,6 +166,12 @@ func TestHarperChatDisabledRulesHideTheSpellingEditOfAName(t *testing.T) {
 			[]string{"example"},
 		},
 		{
+			"typing error in a heading", "## Task exomplo two",
+			[]string{"UseTitleCase"},
+			[][3]string{{"Task exomplo two", "UseTitleCase", "Task Exomplo Two"}, {"exomplo", "SpellCheck", "example"}},
+			[]string{"example"},
+		},
+		{
 			"two capital letters in a longer hidden edit", "THis works.",
 			[]string{"OrthographicConsistency"},
 			[][3]string{{"THis works", "OrthographicConsistency", "this works"}, {"THis", "SpellCheck", "This"}},
@@ -224,4 +230,124 @@ func TestHarperChatDisabledRulesSelectTheCacheKey(t *testing.T) {
 	require.Equal(t, key(SourceVencord), key(SourceOpenCode))
 	svc.SetHarperChatDisabledRules(nil)
 	require.Equal(t, key(SourceBrowser), key(SourceOpenCode))
+}
+
+func newChatSkipCapitalsService(correctors ...Corrector) *Service {
+	svc := NewService(fakePB{}, correctors, nil, &fakeStore{}, "m", fastPolicy())
+	svc.SetFastPathChatFilters(true)
+	svc.SetFastPathChatSkipCapitals(true)
+	return svc
+}
+
+func TestFastPathChatSkipCapitals(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, text, word, rule, fix string
+		model                       Model
+		source                      Source
+		want                        int
+	}{
+		{"name in OpenCode", "Ask claude now.", "claude", "OrthographicConsistency", "Claude", ModelHarper, SourceOpenCode, 0},
+		{"name in Discord", "Ask claude now.", "claude", "OrthographicConsistency", "Claude", ModelHarper, SourceVencord, 0},
+		{"name in the browser", "Ask claude now.", "claude", "OrthographicConsistency", "Claude", ModelHarper, SourceBrowser, 1},
+		{"no source", "Ask claude now.", "claude", "OrthographicConsistency", "Claude", ModelHarper, "", 1},
+		{"rule that is not known", "Ask claude now.", "claude", "NewRule", "Claude", ModelHarper, SourceOpenCode, 0},
+		{"two words", "In south africa now.", "south africa", "Countries", "South Africa", ModelHarper, SourceOpenCode, 0},
+		{"spelling edit", "A zigbee lamp.", "zigbee", "SpellCheck", "Zigbee", ModelHarper, SourceOpenCode, 0},
+		{"grammar model", "Ask claude now.", "claude", "GECTOR_TRANSFORM_CASE_CAPITAL", "Claude", ModelGECToR, SourceOpenCode, 0},
+		{"small letters", "See the Features now.", "Features", "GECTOR_TRANSFORM_CASE_LOWER", "features", ModelGECToR, SourceOpenCode, 0},
+		{"two capital letters", "THis works well.", "THis", "OrthographicConsistency", "This", ModelHarper, SourceOpenCode, 1},
+		{"two capital letters, grammar model", "THis works well.", "THis", "GECTOR_REPLACE", "This", ModelGECToR, SourceOpenCode, 1},
+		{"different letters", "Ask helo now.", "helo", "SpellCheck", "Hello", ModelHarper, SourceOpenCode, 1},
+		{"capital letter and a space", "Use the i phone now.", "i phone", "AppleNames", "iPhone", ModelHarper, SourceOpenCode, 1},
+		{"spaces", "Two  spaces here.", "  ", "Spaces", " ", ModelHarper, SourceOpenCode, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			svc := newChatSkipCapitalsService(spellingNoiseCorrector{word: tc.word, rule: tc.rule, model: tc.model, fixes: []string{tc.fix}})
+			requireStagedSuggestions(t, svc, Request{Text: tc.text, Source: tc.source}, tc.want)
+			svc.SetFastPathChatSkipCapitals(false)
+			requireStagedSuggestions(t, svc, Request{Text: tc.text, Source: tc.source}, 1)
+		})
+	}
+}
+
+// Harper gives "York" and "you" for "york". GECToR does not know names, thus its hidden edit must not hide a spelling edit.
+func TestFastPathChatSkipCapitalsHidesTheSpellingEditOfAName(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		edit spellingNoiseCorrector
+		want []string // fixes that stay
+	}{
+		{"name of Harper", spellingNoiseCorrector{word: "york", rule: "OrthographicConsistency", model: ModelHarper, fixes: []string{"York"}}, nil},
+		{"start of a sentence", spellingNoiseCorrector{word: "york", rule: "SentenceCapitalization", model: ModelHarper, fixes: []string{"York"}}, []string{"you"}},
+		{"capital letter of GECToR", spellingNoiseCorrector{word: "york", rule: "GECTOR_TRANSFORM_CASE_CAPITAL", model: ModelGECToR, fixes: []string{"York"}}, []string{"you"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			svc := newChatSkipCapitalsService(tc.edit, spellingNoiseCorrector{word: "york", rule: "SpellCheck", model: ModelHarper, fixes: []string{"you"}})
+			request := Request{Text: "We moved to york.", Source: SourceOpenCode}
+			requireStagedSuggestions(t, svc, request, len(tc.want))
+			final, err := svc.Correct(t.Context(), request)
+			require.NoError(t, err)
+			var fixes []string
+			for _, suggestion := range final.Suggestions {
+				fixes = append(fixes, suggestion.Replacement)
+			}
+			require.Equal(t, tc.want, fixes)
+		})
+	}
+}
+
+func TestFastPathChatSkipCapitalsSelectsTheCacheKey(t *testing.T) {
+	t.Parallel()
+	svc := newChatSkipCapitalsService()
+	key := func(source Source) string {
+		return svc.sentenceRequestKey(Request{Text: "Ask claude now.", Source: source})
+	}
+	require.NotEqual(t, key(SourceBrowser), key(SourceOpenCode))
+	svc.SetFastPathChatSkipCapitals(false)
+	require.Equal(t, key(SourceBrowser), key(SourceOpenCode))
+}
+
+func TestFastPathChatFiltersHideEditsOfEmojiCodes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, text, word, rule, fix string
+		model                       Model
+		want                        int
+	}{
+		{"code at the end", "I am a user :swet", "swet", "SpellCheck", "set", ModelHarper, 0},
+		{"code at the start", ":roif", "roif", "SpellCheck", "roof", ModelHarper, 0},
+		{"different rule", "It is a box :tire", "tire", "NounVerbSpelling", "tyre", ModelHarper, 0},
+		{"grammar model", "I am a user :swet", "swet", "GECTOR_REPLACE", "sweat", ModelGECToR, 0},
+		{"edit with the colon", "I am a user :swet", ":swet", "GECTOR_REPLACE", "sweet", ModelGECToR, 0},
+		{"edit of the colon", "I am a user :swet", ":", "GECTOR_DELETE", "", ModelGECToR, 0},
+		{"code with two colons", "It is :swet: here", "swet", "SpellCheck", "set", ModelHarper, 0},
+		{"edit of the last colon", "It is :swet: here", ": here", "GECTOR_REPLACE", " here", ModelGECToR, 0},
+		{"second word of the code", "It is :big_swet here", "swet", "GECTOR_REPLACE", "sweat", ModelGECToR, 0},
+		{"code with a hyphen", "It is :flag-swet here", "swet", "SpellCheck", "set", ModelHarper, 0},
+		{"code directly after a code", "Good :thumbsup::skni-tone-1:", "skni", "SpellCheck", "skin", ModelHarper, 0},
+		{"code after a character without width", "Good \ufeff:swet", "swet", "SpellCheck", "set", ModelHarper, 0},
+		{"usual colon", "I am a user: swet", "swet", "SpellCheck", "set", ModelHarper, 1},
+		{"space after the colon", "I am a user : swet", "swet", "SpellCheck", "set", ModelHarper, 1},
+		{"word before the colon", "I am swet: here", "swet", "SpellCheck", "set", ModelHarper, 1},
+		{"word after the code", "It is :fire: swet", "swet", "SpellCheck", "set", ModelHarper, 1},
+		{"deleted word after a code without the last colon", "That :fire is is great.", " is", "GECTOR_DELETE", "", ModelGECToR, 1},
+		{"word before the code", "It is swet :fire:", "swet", "SpellCheck", "set", ModelHarper, 1},
+		{"word joined to the code", "It is :fire:swet", "swet", "SpellCheck", "set", ModelHarper, 1},
+		{"label", "The note:swet here", "swet", "SpellCheck", "set", ModelHarper, 1},
+		{"number after the colon", "At 10 :30 now", "30", "GECTOR_REPLACE", "31", ModelGECToR, 1},
+		{"number before the colon", "At 10:swet now", "swet", "SpellCheck", "set", ModelHarper, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			svc := NewService(fakePB{}, []Corrector{spellingNoiseCorrector{word: tc.word, rule: tc.rule, model: tc.model, fixes: []string{tc.fix}}}, nil, &fakeStore{}, "m", fastPolicy())
+			svc.SetFastPathChatFilters(true)
+			requireStagedSuggestions(t, svc, Request{Text: tc.text}, tc.want)
+			svc.SetFastPathChatFilters(false)
+			requireStagedSuggestions(t, svc, Request{Text: tc.text}, 1)
+		})
+	}
 }

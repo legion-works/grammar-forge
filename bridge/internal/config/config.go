@@ -249,6 +249,7 @@ type Config struct {
 	FastPathSkipNonProseSpelling              bool
 	FastPathSkipNameSpelling                  bool
 	FastPathChatSkipDistantSpelling           bool
+	FastPathChatSkipCapitals                  bool
 
 	// Phase-2 P4 prompt-cache personalisation. On by default. The cache is
 	// TTL-bounded (no background goroutine) and the snapshot is read
@@ -550,6 +551,7 @@ func Load(getenv Getenv) Config {
 		FastPathSkipNonProseSpelling:              getBool("GF_FASTPATH_SKIP_NON_PROSE_SPELLING", false),
 		FastPathSkipNameSpelling:                  getBool("GF_FASTPATH_SKIP_NAME_SPELLING", true),
 		FastPathChatSkipDistantSpelling:           getBool("GF_FASTPATH_CHAT_SKIP_DISTANT_SPELLING", false),
+		FastPathChatSkipCapitals:                  getBool("GF_FASTPATH_CHAT_SKIP_CAPITALS", false),
 		FastHintsEnabled:                          getBool("GF_FAST_HINTS", false),
 		LLMSentenceContext:                        getBool("GF_LLM_SENTENCE_CONTEXT", false),
 

@@ -235,6 +235,7 @@ func main() {
 	svc.SetFastPathSkipNameSpelling(cfg.FastPathSkipNameSpelling)
 	svc.SetFastPathChatSkipDistantSpelling(cfg.FastPathChatSkipDistantSpelling)
 	svc.SetHarperChatDisabledRules(cfg.HarperChatDisabledRules)
+	svc.SetFastPathChatSkipCapitals(cfg.FastPathChatSkipCapitals)
 	// Merge-not-replace escalation composition (experimental spike; default
 	// "" keeps the measured replace semantics). See correction.MergeFastEdits*.
 	if cfg.MergeFastEditsMode != "" {

@@ -42,26 +42,30 @@ func chatUppercase(r rune) bool { return unicode.IsUpper(r) || unicode.IsTitle(r
 // SetHarperChatDisabledRules hides the suggestions of these Harper rules in chat messages. The chat filters must be on.
 func (s *Service) SetHarperChatDisabledRules(rules []string) { s.chatDisabledRules = rules }
 
+// SetFastPathChatSkipCapitals hides each suggestion in a chat message that only changes the letter case.
+// The chat filters must be on.
+func (s *Service) SetFastPathChatSkipCapitals(enabled bool) { s.skipChatCapitals = enabled }
+
 func (s *Service) newFastPathChatContext(req Request) *fastPathChatContext {
 	c := newFastPathChatContext(req.Text)
 	if isChatSource(req.Source) {
-		c.disabledRules = s.chatDisabledRules
+		c.disabledRules, c.skipCapitals = s.chatDisabledRules, s.skipChatCapitals
 	}
 	return c
 }
 
 func (c *fastPathChatContext) filter(suggestions []Suggestion) []Suggestion {
 	for _, suggestion := range suggestions {
-		if c.isDisabledRule(suggestion) {
+		if c.isDisabledRule(suggestion) || c.isHiddenCapitals(suggestion) {
 			places := c.capitalChanges(suggestion)
 			c.hiddenCapitals = append(c.hiddenCapitals, places...)
-			if len(places) > 0 && suggestion.RuleID != "SentenceCapitalization" {
+			if len(places) > 0 && capitalizesName(suggestion) {
 				c.knownNames = append(c.knownNames, suggestion.Span)
 			}
 		}
 	}
 	return filterSuggestions(suggestions, func(suggestion Suggestion) bool {
-		return c.isDisabledRule(suggestion) || c.repeatsHiddenCapitals(suggestion) || c.isKnownName(suggestion) || c.suppress(suggestion)
+		return c.isDisabledRule(suggestion) || c.isHiddenCapitals(suggestion) || c.repeatsHiddenCapitals(suggestion) || c.isKnownName(suggestion) || c.suppress(suggestion)
 	})
 }
 
@@ -75,6 +79,22 @@ func (c *fastPathChatContext) isDisabledRule(suggestion Suggestion) bool {
 		(suggestion.RuleID == "SpellCheck" && slices.Contains(c.disabledRules, "OrthographicConsistency") &&
 			strings.EqualFold(original, suggestion.Replacement))) &&
 		!repairsDoubleCapital(original, suggestion.Replacement)
+}
+
+// isHiddenCapitals finds an edit that only changes the letter case. It reads the edit, not the name of the rule, thus
+// it also finds the edits of a new Harper rule.
+func (c *fastPathChatContext) isHiddenCapitals(suggestion Suggestion) bool {
+	if !c.skipCapitals || (suggestion.Model != ModelHarper && suggestion.Model != ModelGECToR) || suggestion.Span.ValidateText(c.text) != nil {
+		return false
+	}
+	return len(c.capitalChanges(suggestion)) > 0 &&
+		!repairsDoubleCapital(c.text[suggestion.Span.Start:suggestion.Span.End], suggestion.Replacement)
+}
+
+// capitalizesName is false for the rules that also change words that are not names, and for GECToR, which has no
+// list of names.
+func capitalizesName(suggestion Suggestion) bool {
+	return suggestion.Model == ModelHarper && suggestion.RuleID != "SentenceCapitalization" && suggestion.RuleID != "UseTitleCase"
 }
 
 // isKnownName finds a spelling edit on a name that only has different capital letters. Harper gives two edits for
@@ -158,6 +178,7 @@ func (s *Service) SetFastPathChatFilters(enabled bool) {
 
 type fastPathChatContext struct {
 	disabledRules    []string
+	skipCapitals     bool
 	hiddenCapitals   []int  // places where a hidden suggestion changes the letter case
 	knownNames       []Span // words that a hidden suggestion only gives other capital letters
 	text             string
@@ -184,7 +205,7 @@ func (c *fastPathChatContext) suppress(suggestion Suggestion) bool {
 	if c.isChatCapitalization(span, original, suggestion.Replacement) {
 		return true
 	}
-	if c.insideBacktickCode(span) || c.isExplicitCodeLine(span) || c.isCommandFlag(span) || c.joinsLongFlag(suggestion, original) {
+	if c.isEmojiCode(span) || c.insideBacktickCode(span) || c.isExplicitCodeLine(span) || c.isCommandFlag(span) || c.joinsLongFlag(suggestion, original) {
 		return true
 	}
 	if suggestion.Model == ModelHarper {
@@ -429,6 +450,29 @@ func shouts(before, after []string) bool {
 		nearest = slices.Concat(before[:min(2, len(before))], after[:min(2, len(after))])
 	}
 	return len(nearest) == 2 && strings.ToUpper(nearest[0]) == nearest[0] && strings.ToUpper(nearest[1]) == nearest[1]
+}
+
+// isEmojiCode finds an edit in an emoji code such as ":sweat_smile:". While the user types the code, the last colon
+// is absent. A colon directly before a word is an emoji code only if no letter or digit is before the colon.
+func (c *fastPathChatContext) isEmojiCode(span Span) bool {
+	inName := func(r rune) bool {
+		return unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune("_+-", r)
+	}
+	start := len(strings.TrimRightFunc(c.text[:span.Start], inName))
+	if !strings.HasPrefix(c.text[start:], ":") {
+		if !strings.HasSuffix(c.text[:start], ":") {
+			return false
+		}
+		start--
+	}
+	end := len(c.text) - len(strings.TrimLeftFunc(c.text[start+1:], inName))
+	if strings.HasPrefix(c.text[end:], ":") {
+		end++
+	}
+	before, _ := utf8.DecodeLastRuneInString(c.text[:start])
+	first, _ := utf8.DecodeRuneInString(c.text[start+1:])
+	// The deletion of the word after the code includes the space, thus it starts at the end of the code.
+	return span.Start < end && unicode.IsLetter(first) && !unicode.IsLetter(before) && !unicode.IsDigit(before)
 }
 
 // Backticks identify code when a token has no other code markers.
