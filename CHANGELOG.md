@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.26.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.25.0...grammar-forge-v0.26.0) (2026-12-31)
+
+
+### Features
+
+* **bridge:** add a limit for changes of tense in chats ([c3d74eb](https://github.com/legion-works/grammar-forge/commit/c3d74eb3c7d2fba1aaa30de50a62d8df74e7c243))
+
 ## [0.25.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.24.0...grammar-forge-v0.25.0) (2026-12-30)
 
 
