@@ -157,6 +157,7 @@ func TestGECToRChatMinConfidence(t *testing.T) {
 		{"replace=0.95,form=0.95,case=0.90,punctuation=off", correction.GECToRChatLimits{
 			correction.GECToRReplace: .95, correction.GECToRForm: .95, correction.GECToRCase: .9, correction.GECToRPunctuation: correction.GECToRKindOff,
 		}, false},
+		{"form=0.85,tense=off", correction.GECToRChatLimits{correction.GECToRForm: .85, correction.GECToRTense: correction.GECToRKindOff}, false},
 		{" append = 0 , delete = 1 ", correction.GECToRChatLimits{correction.GECToRAppend: 0, correction.GECToRDelete: 1}, false},
 		{"replace=0.95,words=0.9", nil, true},
 		{"replace=0.95,form=1.1", nil, true},

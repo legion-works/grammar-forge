@@ -10,8 +10,8 @@ import (
 // GECToREditKind is a group of GECToR edits with one confidence limit.
 type GECToREditKind string
 
-// The kinds of GECToR edits, in the order in which gectorEditKind tests them. The last three
-// are parts of append and replace. Without a limit of its own, a part has the limit of its kind.
+// The kinds of GECToR edits, in the order in which gectorEditKind tests them. The last four
+// are parts of append, form, and replace. Without a limit of its own, a part has the limit of its kind.
 const (
 	GECToRPunctuation GECToREditKind = "punctuation"
 	GECToRCase        GECToREditKind = "case"
@@ -22,12 +22,13 @@ const (
 	GECToRBe          GECToREditKind = "be"
 	GECToRAgreement   GECToREditKind = "agreement"
 	GECToRTypo        GECToREditKind = "typo"
+	GECToRTense       GECToREditKind = "tense"
 )
 
 // GECToREditKinds are the names that a setting can use.
 var GECToREditKinds = []GECToREditKind{
 	GECToRPunctuation, GECToRCase, GECToRAppend, GECToRDelete, GECToRForm, GECToRReplace,
-	GECToRBe, GECToRAgreement, GECToRTypo,
+	GECToRBe, GECToRAgreement, GECToRTypo, GECToRTense,
 }
 
 // GECToRChatLimits gives the minimum confidence for each kind. A kind that is
@@ -116,16 +117,16 @@ func gectorEditKind(original string, suggestion Suggestion) GECToREditKind {
 
 func (limits GECToRChatLimits) minimum(original string, suggestion Suggestion) float64 {
 	kind := gectorEditKind(original, suggestion)
-	if minimum, ok := limits[gectorEditPart(kind, original, suggestion.Replacement)]; ok {
+	if minimum, ok := limits[gectorEditPart(kind, original, suggestion)]; ok {
 		return minimum
 	}
 	return limits[kind]
 }
 
-// gectorEditPart finds the edits that are usually correct in a kind that is usually incorrect in chat messages.
+// gectorEditPart finds the edits of a kind that are more or less often correct in chat messages than the others.
 // It gives an empty result for the other edits.
-func gectorEditPart(kind GECToREditKind, original, replacement string) GECToREditKind {
-	before, after := strings.ToLower(strings.TrimSpace(original)), strings.ToLower(strings.TrimSpace(replacement))
+func gectorEditPart(kind GECToREditKind, original string, suggestion Suggestion) GECToREditKind {
+	before, after := strings.ToLower(strings.TrimSpace(original)), strings.ToLower(strings.TrimSpace(suggestion.Replacement))
 	switch {
 	case kind == GECToRAppend && addsBeAfterPronoun(before, after):
 		return GECToRBe
@@ -133,6 +134,8 @@ func gectorEditPart(kind GECToREditKind, original, replacement string) GECToREdi
 		return GECToRAgreement
 	case kind == GECToRReplace && isTypoRepair(before, after):
 		return GECToRTypo
+	case kind == GECToRForm && changesTense(suggestion.RuleID):
+		return GECToRTense
 	default:
 		return ""
 	}
@@ -141,6 +144,13 @@ func gectorEditPart(kind GECToREditKind, original, replacement string) GECToREdi
 // Each pair is in alphabetical order.
 var agreementPairs = [][2]string{
 	{"a", "an"}, {"are", "is"}, {"do", "does"}, {"has", "have"}, {"that", "those"}, {"these", "this"}, {"was", "were"},
+}
+
+// changesTense is true for each change of a verb form, but not for one between "go" and "goes".
+// Such a change depends on the time that the writer means, and a short message frequently does not tell it.
+func changesTense(ruleID string) bool {
+	form, ok := strings.CutPrefix(ruleID, "GECTOR_TRANSFORM_VERB_")
+	return ok && form != "VB_VBZ" && form != "VBZ_VB"
 }
 
 func addsBeAfterPronoun(before, after string) bool {

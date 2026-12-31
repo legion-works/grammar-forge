@@ -72,11 +72,18 @@ func TestGECToREditPart(t *testing.T) {
 		{"issue", "question", "GECTOR_REPLACE", ""},
 		{"u", "I", "GECTOR_REPLACE", ""},
 		{"go", "goes", "GECTOR_TRANSFORM_VERB_VB_VBZ", ""},
+		{"goes", "go", "GECTOR_TRANSFORM_VERB_VBZ_VB", ""},
+		{"book", "books", "GECTOR_TRANSFORM_AGREEMENT_PLURAL", ""},
+		{"book", "Book", "GECTOR_TRANSFORM_CASE_CAPITAL", ""},
+		{"send", "sent", "GECTOR_TRANSFORM_VERB_VB_VBN", GECToRTense},
+		{"take", "took", "GECTOR_TRANSFORM_VERB_VB_VBD", GECToRTense},
+		{"working", "work", "GECTOR_TRANSFORM_VERB_VBG_VB", GECToRTense},
+		{"sees", "seen", "GECTOR_TRANSFORM_VERB_VBZ_VBN", GECToRTense},
 	} {
 		t.Run(tc.original+" "+tc.replacement, func(t *testing.T) {
 			t.Parallel()
 			kind := gectorEditKind(tc.original, Suggestion{Replacement: tc.replacement, RuleID: tc.ruleID})
-			require.Equal(t, tc.want, gectorEditPart(kind, tc.original, tc.replacement))
+			require.Equal(t, tc.want, gectorEditPart(kind, tc.original, Suggestion{Replacement: tc.replacement, RuleID: tc.ruleID}))
 		})
 	}
 }
@@ -93,6 +100,12 @@ func TestGECToRChatLimitOfAPart(t *testing.T) {
 	require.Zero(t, limits.minimum("they", be), "no limit for the kind")
 	// A part can have a lower limit than its kind, also zero.
 	require.Zero(t, GECToRChatLimits{GECToRReplace: .95, GECToRTypo: 0}.minimum("windoow", typo))
+	form := Suggestion{Replacement: "goes", RuleID: "GECTOR_TRANSFORM_VERB_VB_VBZ"}
+	tense := Suggestion{Replacement: "gone", RuleID: "GECTOR_TRANSFORM_VERB_VB_VBN"}
+	forms := GECToRChatLimits{GECToRForm: .85, GECToRTense: GECToRKindOff}
+	require.InDelta(t, .85, forms.minimum("go", form), 0)
+	require.True(t, math.IsInf(forms.minimum("go", tense), 1))
+	require.InDelta(t, .85, GECToRChatLimits{GECToRForm: .85}.minimum("go", tense), 0, "without a limit of its own")
 }
 
 func TestGECToRChatMinConfidence(t *testing.T) {

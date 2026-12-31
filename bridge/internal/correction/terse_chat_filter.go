@@ -26,7 +26,7 @@ func filterTerseChat(text string, suggestions []Suggestion, keepsBe bool) []Sugg
 		original := text[suggestion.Span.Start:suggestion.Span.End]
 		switch suggestion.RuleID {
 		case "GECTOR_APPEND":
-			if keepsBe && gectorEditPart(GECToRAppend, original, suggestion.Replacement) == GECToRBe {
+			if keepsBe && gectorEditPart(GECToRAppend, original, suggestion) == GECToRBe {
 				return false
 			}
 			word := strings.ToLower(terseChatInsertedWord(original, suggestion.Replacement))
