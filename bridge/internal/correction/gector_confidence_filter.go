@@ -74,7 +74,11 @@ func (s *Service) dropLowConfidenceGECToR(req Request, suggestions []Suggestion)
 		}
 		minimum := s.gectorMinConfidence
 		if span := suggestion.Span; chat && span.ValidateText(req.Text) == nil {
-			minimum = max(minimum, s.gectorChatLimits.minimum(req.Text[span.Start:span.End], suggestion))
+			limit := s.gectorChatLimits.minimum(req.Text[span.Start:span.End], suggestion)
+			if requiresVerbForm(req.Text, span, suggestion.RuleID) {
+				limit = s.gectorChatLimits[GECToRForm]
+			}
+			minimum = max(minimum, limit)
 		}
 		return suggestion.Confidence < minimum
 	}

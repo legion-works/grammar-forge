@@ -24,7 +24,7 @@ Four more settings hide suggestions at the same point. They do not change other 
 
 Before these filters, the bridge repairs the suggested words. The nearest word of the user dictionary becomes the first one if it is nearer than the other suggested words. For example, `uinifi` gives `unifi` and not `unify`. The bridge compares only words with a maximum of 32 ASCII letters. The word in the dictionary must have five or more letters. Its distance is one edit, or a maximum of a quarter of the word.
 
-If no word of the user dictionary becomes the first one, the bridge can put a nearer word of Harper first. A word that is only an exchange of two adjacent letters comes first: `cahce` gives `cache` and not `chance`. If the first word has two or more edits, a word with one edit comes before it: `subaget` gives `subagent` and not `subset`. A first word that is in the user dictionary stays first. In `edits.listed_replacement`, the store keeps the first word of Harper if a different word came first. The typo guard of the auto vocabulary reads that word, thus the new order does not change which words the bridge learns.
+If no word of the user dictionary becomes the first one, the bridge can put a nearer word of Harper first. A contraction without its apostrophe comes first: `dont` gives `don't` and not `done`. Then a word that is only an exchange of two adjacent letters comes first: `cahce` gives `cache` and not `chance`. If the first word has two or more edits, a word with one edit comes before it: `subaget` gives `subagent` and not `subset`. A first word that is in the user dictionary stays first. In `edits.listed_replacement`, the store keeps the first word of Harper if a different word came first. The typo guard of the auto vocabulary reads that word, thus the new order does not change which words the bridge learns.
 
 If only an added `s` is different, the first suggested word is the possessive. For example, `traefiks` gives `traefik's`. The auto vocabulary does not hide the suggestions with a word of the user dictionary. For a word in capital letters, the suggested words also have capital letters.
 
@@ -343,11 +343,20 @@ A value of `0.8` or more decreased F0.5 on the two corpora. The test did not use
 5. `form`: the other `GECTOR_TRANSFORM_*` rules.
 6. `replace`: all other edits.
 
-Three more types are parts of `append` and `replace`. In a test with chat messages, most edits of these parts were correct. Most other edits of the two types were incorrect. A part without a limit of its own uses the limit of its type:
+Four more types are parts of `append`, `replace`, and `form`. In a test with chat messages, most edits of `be`, `agreement`, and `typo` were correct. Most other edits of `append` and `replace` were incorrect, and most edits of `tense` too. A part without a limit of its own uses the limit of its type:
 
 - `be`, a part of `append`: `am`, `is`, or `are` after a personal pronoun, for example `they` → `they are`.
 - `agreement`, a part of `replace`: a change between `is` and `are`, `was` and `were`, `has` and `have`, `do` and `does`, `a` and `an`, `this` and `these`, or `that` and `those`.
 - `typo`, a part of `replace`: the two words are one edit apart, or two edits in a word of five or more letters. It does not include a change between two prepositions. With two edits, it does not include a word that contains the other word, such as `cause` → `because`.
+- `tense`, a part of `form`: a different form of a verb, but not a change between `go` and `goes`. In chat messages, GECToR frequently reads an order as the past: `take over again` → `took over again`.
+
+An edit is not a `tense` edit if the sentence decides the form of the verb (`required_verb_form.go`). Then the limit of `form` applies:
+
+- after a modal verb, a form of `do`, or the infinitive `to`: `can you checked` → `check`
+- after a form of `be`: `he is work` → `working`
+- after a form of `have`: `I haven't ran` → `run`
+- without an auxiliary: `I seen it` → `saw`, `he send it` → `sent`
+- with a word for a past time in the same clause: `yesterday I go` → `went`
 
 If GECToR changes the two parts of a contraction, the edit has the lower confidence of the two. If GECToR adds a full stop and gives the next word a capital letter, the bridge shows the two edits or none of them. With this setting, chat messages and other requests do not share entries in the sentence cache.
 

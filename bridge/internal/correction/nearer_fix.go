@@ -7,11 +7,14 @@ import (
 
 // nearerFix returns the position of the suggested word that must be first, or 0 if the order stays.
 // Harper often puts a word with a similar sound before the word that the user wanted to type: "chance" for "cahce".
-// An exchange of two adjacent letters has priority. If the first word has two or more edits, a word with one edit
+// A missing apostrophe has priority ("dont"), then an exchange of two adjacent letters. If the first word has two or more edits, a word with one edit
 // comes before it. An adjacent key has no priority: it gives as many incorrect words as correct ones.
 func nearerFix(word string, fixes []string) int {
 	word = strings.ToLower(word)
 	first := strings.ToLower(fixes[0])
+	if i := slices.IndexFunc(fixes, func(fix string) bool { return isContractionOf(word, strings.ToLower(fix)) }); i >= 0 {
+		return i
+	}
 	if isLetterExchange(word, first) {
 		return 0
 	}
@@ -23,6 +26,12 @@ func nearerFix(word string, fixes []string) int {
 	}
 	// IndexFunc gives 0 if the first word has one edit, and -1 if no word has one.
 	return max(0, slices.IndexFunc(fixes, func(fix string) bool { return isOneEdit(word, strings.ToLower(fix)) }))
+}
+
+// isContractionOf is true if word is fix without its apostrophe. The possessives "phone's" and "users'" are not contractions.
+func isContractionOf(word, fix string) bool {
+	stem, ending, _ := strings.Cut(fix, "'")
+	return stem+ending == word && slices.Contains([]string{"t", "re", "ve", "ll", "m", "d"}, ending)
 }
 
 // isLetterExchange is true if an exchange of two adjacent letters makes word from fix.

@@ -20,6 +20,7 @@ import "C"
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -268,7 +269,7 @@ func (h *Harper) unknownRulesLocked(rules []string) []string {
 			continue
 		}
 		seen[rule] = struct{}{}
-		if h.ruleStateLocked(rule) == -1 {
+		if rule != missingApostropheRule && h.ruleStateLocked(rule) == -1 {
 			unknown = append(unknown, rule)
 		}
 	}
@@ -312,14 +313,23 @@ func freeCString(p *C.char) {
 // (replace/insert-after/remove) is read via harper_get_suggestion.
 func (h *Harper) Correct(_ context.Context, req correction.Request) (suggestions []correction.Suggestion, err error) {
 	onHarperThread(func() { suggestions, err = h.correct(req) })
-	return suggestions, err
+	disabled := slices.Contains(h.opts.DisabledRules, missingApostropheRule) && !slices.Contains(h.opts.EnabledRules, missingApostropheRule)
+	if err != nil || h.isTooLong(req.Text) || disabled {
+		return suggestions, err
+	}
+	// If two edits have the same span, the first one stays. Harper only gives "Lets" for "lets".
+	return append(missingApostrophes(req.Text), suggestions...), nil
+}
+
+func (h *Harper) isTooLong(text string) bool {
+	return h.opts.MaxInputLen > 0 && len(text) > h.opts.MaxInputLen
 }
 
 func (h *Harper) correct(req correction.Request) ([]correction.Suggestion, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	if h.opts.MaxInputLen > 0 && len(req.Text) > h.opts.MaxInputLen {
+	if h.isTooLong(req.Text) {
 		return nil, nil // skip pathologically long inputs (configurable)
 	}
 
