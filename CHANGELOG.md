@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.27.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.26.0...grammar-forge-v0.27.0) (2027-01-01)
+
+
+### Features
+
+* **bridge:** keep chat marks where the sentence requires the verb form ([d6ec9c7](https://github.com/legion-works/grammar-forge/commit/d6ec9c77864791450700939a960bc8197f33ba08))
+
 ## [0.26.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.25.0...grammar-forge-v0.26.0) (2026-12-31)
 
 
