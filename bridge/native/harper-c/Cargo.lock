@@ -750,7 +750,7 @@ version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -794,6 +794,15 @@ dependencies = [
  "getrandom 0.2.17",
  "once_cell",
  "tiny-keccak",
+]
+
+[[package]]
+name = "constant_time_eq"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
 ]
 
 [[package]]
@@ -1664,7 +1673,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2193,8 +2202,8 @@ dependencies = [
 
 [[package]]
 name = "harper-brill"
-version = "3.4.0"
-source = "git+https://github.com/Automattic/harper.git?rev=4550b4729f43b331cd24b0ec60d487e739a3b35e#4550b4729f43b331cd24b0ec60d487e739a3b35e"
+version = "3.5.0"
+source = "git+https://github.com/Automattic/harper.git?rev=73b3e753ac7ed448882c76867b977919943399f4#73b3e753ac7ed448882c76867b977919943399f4"
 dependencies = [
  "harper-pos-utils",
  "serde_json",
@@ -2209,8 +2218,8 @@ dependencies = [
 
 [[package]]
 name = "harper-context-ranker"
-version = "3.4.0"
-source = "git+https://github.com/Automattic/harper.git?rev=4550b4729f43b331cd24b0ec60d487e739a3b35e#4550b4729f43b331cd24b0ec60d487e739a3b35e"
+version = "3.5.0"
+source = "git+https://github.com/Automattic/harper.git?rev=73b3e753ac7ed448882c76867b977919943399f4#73b3e753ac7ed448882c76867b977919943399f4"
 dependencies = [
  "hashbrown 0.16.1",
  "serde",
@@ -2219,8 +2228,8 @@ dependencies = [
 
 [[package]]
 name = "harper-core"
-version = "3.4.0"
-source = "git+https://github.com/Automattic/harper.git?rev=4550b4729f43b331cd24b0ec60d487e739a3b35e#4550b4729f43b331cd24b0ec60d487e739a3b35e"
+version = "3.5.0"
+source = "git+https://github.com/Automattic/harper.git?rev=73b3e753ac7ed448882c76867b977919943399f4#73b3e753ac7ed448882c76867b977919943399f4"
 dependencies = [
  "ammonia",
  "bitflags",
@@ -2251,13 +2260,13 @@ dependencies = [
  "unicode-blocks",
  "unicode-script",
  "unicode-width",
- "zip 8.6.0",
+ "zip 9.10.1",
 ]
 
 [[package]]
 name = "harper-pos-utils"
-version = "3.4.0"
-source = "git+https://github.com/Automattic/harper.git?rev=4550b4729f43b331cd24b0ec60d487e739a3b35e#4550b4729f43b331cd24b0ec60d487e739a3b35e"
+version = "3.5.0"
+source = "git+https://github.com/Automattic/harper.git?rev=73b3e753ac7ed448882c76867b977919943399f4#73b3e753ac7ed448882c76867b977919943399f4"
 dependencies = [
  "burn",
  "burn-ndarray",
@@ -2273,8 +2282,8 @@ dependencies = [
 
 [[package]]
 name = "harper-thesaurus"
-version = "3.4.0"
-source = "git+https://github.com/Automattic/harper.git?rev=4550b4729f43b331cd24b0ec60d487e739a3b35e#4550b4729f43b331cd24b0ec60d487e739a3b35e"
+version = "3.5.0"
+source = "git+https://github.com/Automattic/harper.git?rev=73b3e753ac7ed448882c76867b977919943399f4#73b3e753ac7ed448882c76867b977919943399f4"
 dependencies = [
  "hashbrown 0.16.1",
  "indexmap",
@@ -3021,6 +3030,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
+name = "nix"
+version = "0.31.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cf20d2fde8ff38632c426f1165ed7436270b44f199fc55284c38276f9db47c3d"
+dependencies = [
+ "bitflags",
+ "cfg-if",
+ "cfg_aliases",
+ "libc",
+]
+
+[[package]]
 name = "nom"
 version = "7.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3470,7 +3491,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3803,7 +3824,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4598,6 +4619,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8e28f89b80c87b8fb0cf04ab448d5dd0dd0ade2f8891bae878de66a75a28600e"
 
 [[package]]
+name = "typed-path"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e"
+
+[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5032,7 +5059,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5416,9 +5443,23 @@ dependencies = [
 
 [[package]]
 name = "zeroize"
-version = "1.8.2"
+version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b97154e67e32c85465826e8bcc1c59429aaaf107c1e4a9e53c8d8ccd5eff88d0"
+checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
+dependencies = [
+ "zeroize_derive",
+]
+
+[[package]]
+name = "zeroize_derive"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c50655cbb0fe3fc43170059e702f1ce5e19b84cec58dc87b037a09935c2f328"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
+]
 
 [[package]]
 name = "zerotrie"
@@ -5462,20 +5503,26 @@ dependencies = [
  "crc32fast",
  "indexmap",
  "memchr",
- "typed-path",
+ "typed-path 0.12.3",
 ]
 
 [[package]]
 name = "zip"
-version = "8.6.0"
+version = "9.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d04a6b5381502aa6087c94c669499eb1602eb9c5e8198e534de571f7154809b"
+checksum = "2818a6b0a5ec71ca380f55ac6af397b26bfdb8e3764115e2e628245e096a6611"
 dependencies = [
+ "constant_time_eq",
  "crc32fast",
  "flate2",
+ "getrandom 0.4.3",
  "indexmap",
+ "libc",
  "memchr",
- "typed-path",
+ "nix",
+ "typed-path 0.13.0",
+ "windows-sys 0.61.2",
+ "zeroize",
  "zopfli",
 ]
 

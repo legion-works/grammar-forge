@@ -23,9 +23,9 @@ DIC_SHA256="8d806f90146059ea18b49c2352d188bd27dcc571a06815794facaa176aa5a5de"
 AFF_SHA256="fdfcdd04d700fc4ac94be63930167fa942ee5ffb471b52a6f4e0c68362dd63d2"
 
 # Keep this revision equal to harper-core in native/harper-c/Cargo.toml.
-HARPER_REV="4550b4729f43b331cd24b0ec60d487e739a3b35e"
+HARPER_REV="73b3e753ac7ed448882c76867b977919943399f4"
 # Checksum of the sorted words that the library gives.
-HARPER_WORDS_SHA256="1d78487796acff2cf9ece2a69785945fcd13cd1b04e03336f07b11b2087211c1"
+HARPER_WORDS_SHA256="a7799f09b9b178b3d1c02a167993d2d36d9fa71e3ddac377f16f543167041087"
 
 WORK="${AFRIKAANS_CACHE:-/tmp/afrikaans-lexicon-build}"
 

@@ -160,4 +160,4 @@ Lesser General Public License for more details.
 6. Sorts the words.
 
 The English side comes from `harper-core` (https://github.com/Automattic/harper,
-commit `4550b4729f43b331cd24b0ec60d487e739a3b35e`, Apache-2.0).
+commit `73b3e753ac7ed448882c76867b977919943399f4`, Apache-2.0).

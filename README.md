@@ -28,7 +28,7 @@ GrammarForge runs Harper and GECToR in the Go bridge. For some text, the bridge 
 
 | Stage | Engine | Examples |
 |---|---|---|
-| Fast path | Harper 3.4.0 (Rust, in-process) | grammar, spelling, punctuation |
+| Fast path | Harper 3.5.0 (Rust, in-process) | grammar, spelling, punctuation |
 | Fast path | GECToR-2024 (ONNX INT8, in-process) | agreement, articles, tense, plurals |
 | Escalation | OpenAI-compatible LLM | review of the input text and fast-path edits |
 
