@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.28.1](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.28.0...grammar-forge-v0.28.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **opencode:** keep the cursor at its words when one key applies all fixes ([652face](https://github.com/legion-works/grammar-forge/commit/652face5037e92b8352059667b3b5f547b4204ec))
+* **opencode:** show no notice on an OpenCode version without a live test ([6780e68](https://github.com/legion-works/grammar-forge/commit/6780e681de1261edcd719e6ab01df5150410badd))
+
 ## [0.28.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.27.0...grammar-forge-v0.28.0) (2027-01-01)
 
 
