@@ -198,13 +198,11 @@ describe("OpenCode 2 setup", () => {
         }
     });
 
-    it("warns once and continues on an untested version", () => {
+    it("starts without a notice on an untested version", () => {
         const context = host("999.0.0");
         const cleanup = setupModule.setupOc2(context);
         expect(cleanup).toBeTypeOf("function");
-        expect(context.ui.toast.show).toHaveBeenCalledExactlyOnceWith(
-            expect.objectContaining({ message: "GrammarForge: untested OpenCode 999.0.0", variant: "warning" }),
-        );
+        expect(context.ui.toast.show).not.toHaveBeenCalled();
         expect(context.ui.slot).toHaveBeenCalledTimes(3);
         cleanup?.();
     });

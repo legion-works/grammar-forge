@@ -47,8 +47,8 @@ export interface Oc2Context {
     };
 }
 
-// Versions with a live test of the composer route. Other versions attach with a
-// warning: the capability probe in composer-adapter.ts refuses a changed API.
+// Versions with a live test of the composer route, for the debug log only. A different version gives no
+// notice: the capability probe in composer-adapter.ts refuses a changed API and then tells the user.
 const testedVersions = new Set(testedHostVersions);
 const newestTestedVersion = testedHostVersions.at(-1) ?? "";
 const defaultBridge = "http://127.0.0.1:8000";
@@ -144,10 +144,6 @@ export function setupOc2(context: Oc2Context): (() => void) | undefined {
         const settings = resolveOc2Options(context.options, context.app.version);
         const tested = testedVersions.has(context.app.version);
         logDebug("OC2 host version", { version: context.app.version, tested });
-        if (!tested) {
-            try { context.ui.toast.show({ message: `GrammarForge: untested OpenCode ${context.app.version}`, variant: "warning" }); }
-            catch { logDebug("OC2 version toast failed"); }
-        }
         if (!settings.allowRemoteBridge && !isLocalBridgeUrl(settings.bridgeUrl, "loopback")) {
             stopWithToast("the bridge URL must be loopback unless allowRemoteBridge is true");
             return;
