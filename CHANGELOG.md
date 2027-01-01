@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * publish multi-arch bridge image (amd64 + arm64) ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 * ship Firefox + Vencord release artifacts ([#TBD](https://github.com/legion-works/grammar-forge/commit/TBD))
 
+## [0.28.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.27.0...grammar-forge-v0.28.0) (2027-01-01)
+
+
+### Features
+
+* **bridge:** update Harper to 3.5.0 ([367d166](https://github.com/legion-works/grammar-forge/commit/367d166d85c25e4334108612f7ff1133fd371fd5))
+
 ## [0.27.0](https://github.com/legion-works/grammar-forge/compare/grammar-forge-v0.26.0...grammar-forge-v0.27.0) (2027-01-01)
 
 
