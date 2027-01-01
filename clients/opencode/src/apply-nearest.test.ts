@@ -154,6 +154,27 @@ describeNative("apply key without a pin", () => {
         expect(editor.plainText).toBe("They were late and he goes");
     });
 
+    it.each([
+        ["at the end", 38, 40, "He don't know where the config files are now"],
+        ["between the marks", 12, 13, "He don't know now where the config files are"],
+        ["before the marks", 2, 2, "He now don't know where the config files are"],
+    ])("keeps the cursor at its words when one key applies all fixes, also after undo: %s", async (_, cursor, fixedCursor, typed) => {
+        const text = "He dont know where the config file are";
+        const fixed = "He don't know where the config files are";
+        await start(text, [["dont", "don't"], ["file", "files"]], cursor);
+        expect(press("alt+;")).toBe(true);
+        expect([editor.plainText, editor.cursorOffset]).toEqual([fixed, fixedCursor]);
+        await settle();
+        editor.undo();
+        editor.undo();
+        expect([editor.plainText, editor.cursorOffset]).toEqual([text, cursor]);
+        editor.redo();
+        editor.redo();
+        editor.cursorOffset = fixedCursor;
+        editor.insertText(" now");
+        expect(editor.plainText).toBe(typed);
+    });
+
     it("goes backwards with each press, then takes the marks after the cursor, with one signal for each", async () => {
         const text = "i am. He go. They was late. We has it.";
         await start(text, [["i", "I"], ["go", "goes"], ["was", "were"], ["has", "have"]], 27);

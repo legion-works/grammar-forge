@@ -874,7 +874,7 @@ export function startOrchestrator(
             if (live !== ref) break;
             if (!isSpanStillValid(live.text, item)) continue;
             const ds = composerSpan(live, { start: item.cuStart, end: item.cuEnd });
-            if (!ds || live.replaceRange(ds.start, ds.end, replacement, item.original) === false) continue;
+            if (!ds || live.replaceRange(ds.start, ds.end, replacement, item.original, true) === false) continue;
             if (typeof item.id === "number") {
                 const ev: SignalEvent = {
                     id: item.id,
